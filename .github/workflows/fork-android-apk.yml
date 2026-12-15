@@ -8,9 +8,7 @@ on:
     branches: [main]
     paths:
       - apps/mobile/**
-      - packages/client-runtime/**
-      - packages/contracts/**
-      - packages/shared/**
+      - packages/**
       - pnpm-lock.yaml
       - .github/workflows/fork-android-apk.yml
   workflow_dispatch:
