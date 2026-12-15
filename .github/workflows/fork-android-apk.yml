@@ -5,7 +5,7 @@ name: Fork Android APK
 # user's side picks up. Other refs get a workflow artifact instead.
 on:
   push:
-    branches: [main, feat/fork-android-apk-workflow]
+    branches: [main]
     paths:
       - apps/mobile/**
       - packages/client-runtime/**
@@ -46,7 +46,7 @@ jobs:
         run: |
           base="$(sed -nE 's/.*T3CODE_MOBILE_VERSION \?\? "([^"]+)".*/\1/p' apps/mobile/app.config.ts)"
           [ -n "$base" ] || { echo "::error::No version fallback found in apps/mobile/app.config.ts"; exit 1; }
-          echo "T3CODE_MOBILE_VERSION=$base-fork.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "T3CODE_MOBILE_VERSION=$base-fork.$(date -u +%Y%m%d).$((9000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
