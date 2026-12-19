@@ -531,6 +531,93 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
+  it.effect("keeps watching a pull request whose checks the host cannot list until it merges", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-unread-checks");
+      const projectId = ProjectId.make("pr-watch-unread-checks-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch unread checks",
+        workspaceRoot: "/workspace/watch-unread-checks",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-unread-checks-create"),
+        threadId,
+        projectId,
+        title: "Watch unread checks",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-unread-checks-start"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 16,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/16", source: "agent" },
+      });
+      // The detail GitHub reads for a token without the Checks permission.
+      const open: PullRequestDetail = {
+        ...watchedPullRequestDetail({ projectId, number: 16, at: "2026-10-02T12:00:00.000Z" }),
+        checks: [
+          {
+            name: "Check runs",
+            status: "action-required",
+            description: "This GitHub credential cannot read check runs.",
+            url: null,
+            placeholder: true,
+          },
+        ],
+      };
+      let detail = open;
+      let reads = 0;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.sync(() => {
+                  reads++;
+                  return detail;
+                }),
+            }),
+          ),
+        ),
+      );
+      for (let sweep = 0; sweep < 10; sweep++) {
+        yield* reactor.sweep;
+        yield* TestClock.adjust("10 minutes");
+      }
+      assert.isAbove(reads, 8);
+      assert.isDefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
+
+      detail = { ...open, state: "merged", mergedAt: "2026-10-02T14:00:00.000Z" };
+      yield* reactor.sweep;
+
+      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
+      const wakes = (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.filter(
+        (message) => message.notification != null,
+      );
+      assert.deepEqual(
+        wakes.map((message) => message.notification?.summary),
+        ["#16: merged, stopped watching"],
+      );
+    }),
+  );
+
   it.effect("baselines a new watch across restarts and reports later changes", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

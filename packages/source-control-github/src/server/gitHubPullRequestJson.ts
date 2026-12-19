@@ -1165,11 +1165,23 @@ export function toRepositoryMergeCapabilities(
   };
 }
 
+const UNREADABLE_CHECK_RUNS: PullRequestCheck = {
+  name: "Check runs",
+  status: "action-required",
+  description:
+    "This GitHub credential cannot read check runs. Grant it the Checks permission to see them.",
+  url: null,
+  placeholder: true,
+};
+
 export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullRequestCore | null {
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
   const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
+  const statusCheckRollup = toCheckContexts(nodesOf(contexts));
+  // GitHub nulls each check run a credential without the Checks permission cannot read.
+  const checksRefused = contexts?.nodes?.includes(null) === true;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
   return {
     ...(removal === undefined || !("id" in removal)
@@ -1205,8 +1217,11 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
               ],
       ),
       labels: nodesOf(pr.labels),
-      statusCheckRollup: toCheckContexts(nodesOf(contexts)),
+      statusCheckRollup,
     }),
+    ...(checksRefused
+      ? { checks: [...toChecks(statusCheckRollup), UNREADABLE_CHECK_RUNS], checksState: null }
+      : {}),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
     canEditMaintainerEdits:
@@ -1236,7 +1251,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
             behindBy: pr.baseRef.compare.behindBy,
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
-    checksTruncated: contexts?.pageInfo.hasNextPage === true,
+    checksTruncated: !checksRefused && contexts?.pageInfo.hasNextPage === true,
   };
 }
 
