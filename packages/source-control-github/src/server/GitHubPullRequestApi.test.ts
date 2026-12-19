@@ -3223,6 +3223,65 @@ layer("GitHubPullRequestApi.layer", (it) => {
   );
 
   it.effect.each([false, true])(
+    "reads a merged pull request whose check runs the credential may not read, its checks unknown (reviewer refusal: %s)",
+    (reviewerRefused) =>
+      Effect.gen(function* () {
+        // What GitHub answered a fine-grained token without the Checks permission.
+        const refusedChecks = [0, 1].map((index) => ({
+          type: "FORBIDDEN",
+          message: "Resource not accessible by personal access token",
+          path: [
+            "repository",
+            "pullRequest",
+            "commits",
+            "nodes",
+            0,
+            "commit",
+            "statusCheckRollup",
+            "contexts",
+            "nodes",
+            index,
+          ],
+        }));
+        const core = coreResponse({
+          state: "MERGED",
+          mergedAt: "2026-07-03T00:00:00Z",
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: {
+                    contexts: {
+                      nodes: [null, null],
+                      pageInfo: { hasNextPage: true, endCursor: "c1" },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        });
+        const answers = [
+          ...(reviewerRefused ? [{ ...core, errors: [refusedReviewer, ...refusedChecks] }] : []),
+          { ...core, errors: refusedChecks },
+        ];
+        for (const answer of answers)
+          mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(answer))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.state).toBe("merged");
+        expect(detail.checksState).toBeNull();
+        expect(detail.checks).toEqual([
+          expect.objectContaining({ name: "Check runs", placeholder: true }),
+        ]);
+        expect(variablesOf("PullRequestCore").map((v) => v["requestedReviewers"])).toEqual(
+          reviewerRefused ? [100, 0] : [100],
+        );
+        expect(variablesOf("PullRequestCheckContexts")).toEqual([]);
+      }),
+  );
+
+  it.effect.each([false, true])(
     "continues after the core check page without reading it twice (reviewer refusal: %s)",
     (refused) =>
       Effect.gen(function* () {
