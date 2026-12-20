@@ -53,6 +53,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { OpenInPicker } from "./chat/OpenInPicker";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
+import { ESCAPE_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { ComposerFooterActionsContext } from "./chat/composerFooterActions";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -113,6 +114,15 @@ function shouldCancelBotPaneEscape(event: KeyboardEvent, popup: HTMLDivElement |
 }
 
 /**
+ * Whether a pane that has just folded away keeps its chat for the next open. Not with a popup open
+ * in the chat: kept, it would stay open out of sight and hold the keys of the page behind.
+ */
+function keepsChat(container: HTMLElement, popup: HTMLElement | null): boolean {
+  const layers = container.querySelectorAll(ESCAPE_LAYER_SELECTOR);
+  return !Array.from(layers).some((layer) => layer !== popup);
+}
+
+/**
  * The bot's conversation as a sheet over the main pane, below the title bar. The page waits
  * behind it as it was, its top showing above the sheet. The sidebar stays live beside it: its bot
  * button closes the pane, and choosing a thread or a page there leaves it. Mounted in the main
@@ -151,7 +161,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           modal={false}
           disablePointerDismissal
           onOpenChangeComplete={(nextOpen) => {
-            if (!nextOpen) setPresence("hidden");
+            if (!nextOpen) setPresence(keepsChat(container, popupRef.current) ? "hidden" : "never");
           }}
           onOpenChange={(nextOpen, eventDetails) => {
             if (nextOpen) return;
