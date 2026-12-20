@@ -14,7 +14,7 @@ import {
   SettingsIcon,
   XIcon,
 } from "lucide-react";
-import { Activity, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   closeBotPane,
@@ -131,17 +131,17 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   // After its first open the pane keeps its chat, so opening it again shows the conversation
-  // instead of building the whole chat in the press's frame. Closed, the chat is a hidden thread,
-  // and the work around it, which reads files and polls, stops once the pane has folded away.
+  // instead of building the whole chat in the press's frame. Closed, the chat is a hidden thread;
+  // the rest of the pane, cheap to build and with menus and polls of its own, leaves.
   const [presence, setPresence] = useState<"never" | "shown" | "hidden">("never");
   if (open && presence !== "shown") setPresence("shown");
   const shown = presence === "shown";
-  const workMode = shown ? "visible" : "hidden";
   return (
     <>
       <div
         ref={setContainer}
         hidden={!shown}
+        inert={!shown}
         className="absolute inset-0 z-(--z-sheet) overflow-clip"
       />
       {container === null ? null : (
@@ -189,24 +189,18 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
               )}
             >
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <BotPaneHeader environmentId={target.environmentId} />
+                {shown ? <BotPaneHeader environmentId={target.environmentId} /> : null}
                 <div className="relative flex min-h-0 flex-1">
                   {/* Not in an Activity: hidden, TipTap destroys the composer's editor, and the
                       composer's effects read the destroyed editor when it shows again. */}
                   <HiddenThreadContext value={!open}>
                     <BotPaneBody target={target} />
                   </HiddenThreadContext>
-                  <Activity mode={workMode}>
-                    <BotWorkSidebarRail target={target} />
-                  </Activity>
+                  {shown ? <BotWorkSidebarRail target={target} /> : null}
                 </div>
-                <Activity mode={workMode}>
-                  <BotTokenStrip target={target} />
-                </Activity>
+                {shown ? <BotTokenStrip target={target} /> : null}
               </div>
-              <Activity mode={workMode}>
-                <BotWorkSidebar target={target} />
-              </Activity>
+              {shown ? <BotWorkSidebar target={target} /> : null}
             </DialogPrimitive.Popup>
           </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
@@ -420,8 +414,8 @@ function BotPaneThread({
   const missing = shell === null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the bot thread on its machine when the pane shows a bot that has none yet
   useEffect(() => {
-    if (missing) createBotThread(target);
-  }, [missing, target]);
+    if (missing && open) createBotThread(target);
+  }, [missing, open, target]);
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const openFull = () =>
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
