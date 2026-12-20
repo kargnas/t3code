@@ -14,7 +14,7 @@ import {
   SettingsIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 
 import {
   closeBotPane,
@@ -52,7 +52,7 @@ import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { OpenInPicker } from "./chat/OpenInPicker";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
-import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { ComposerFooterActionsContext } from "./chat/composerFooterActions";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -130,11 +130,19 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const besideSidebar = !isMobile && sidebarState === "expanded";
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement>(null);
+  // After its first open the pane keeps its chat, so opening it again shows the conversation
+  // instead of building the whole chat in the press's frame. Closed, the chat is a hidden thread,
+  // and the work around it, which reads files and polls, stops once the pane has folded away.
+  const [presence, setPresence] = useState<"never" | "shown" | "hidden">("never");
+  if (open && presence !== "shown") setPresence("shown");
+  const shown = presence === "shown";
+  const workMode = shown ? "visible" : "hidden";
   return (
     <>
       <div
         ref={setContainer}
-        className="absolute inset-0 z-(--z-sheet) overflow-clip empty:hidden"
+        hidden={!shown}
+        className="absolute inset-0 z-(--z-sheet) overflow-clip"
       />
       {container === null ? null : (
         <DialogPrimitive.Root
@@ -142,6 +150,9 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           // Not modal: the sidebar beside the pane stays usable, and clicks there never close it.
           modal={false}
           disablePointerDismissal
+          onOpenChangeComplete={(nextOpen) => {
+            if (!nextOpen) setPresence("hidden");
+          }}
           onOpenChange={(nextOpen, eventDetails) => {
             if (nextOpen) return;
             // Base UI's dismiss fires on held Esc repeats, bare IME keyCode 229, already-handled
@@ -159,7 +170,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
             closeBotPane();
           }}
         >
-          <DialogPrimitive.Portal container={container}>
+          <DialogPrimitive.Portal container={container} keepMounted={presence !== "never"}>
             <DialogPrimitive.Backdrop
               forceRender
               data-bot-pane-scrim={besideSidebar || undefined}
@@ -180,12 +191,22 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <BotPaneHeader environmentId={target.environmentId} />
                 <div className="relative flex min-h-0 flex-1">
-                  <BotPaneBody target={target} />
-                  <BotWorkSidebarRail target={target} />
+                  {/* Not in an Activity: hidden, TipTap destroys the composer's editor, and the
+                      composer's effects read the destroyed editor when it shows again. */}
+                  <HiddenThreadContext value={!open}>
+                    <BotPaneBody target={target} />
+                  </HiddenThreadContext>
+                  <Activity mode={workMode}>
+                    <BotWorkSidebarRail target={target} />
+                  </Activity>
                 </div>
-                <BotTokenStrip target={target} />
+                <Activity mode={workMode}>
+                  <BotTokenStrip target={target} />
+                </Activity>
               </div>
-              <BotWorkSidebar target={target} />
+              <Activity mode={workMode}>
+                <BotWorkSidebar target={target} />
+              </Activity>
             </DialogPrimitive.Popup>
           </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
@@ -376,7 +397,7 @@ function BotPaneComposerActions() {
 const BOT_PANE_COMPOSER_ACTIONS = <BotPaneComposerActions />;
 
 // The page behind is inert while the pane is open, so the only composer to focus is the pane's.
-const focusComposerOnMount = (node: HTMLDivElement | null) => {
+const focusComposer = (node: HTMLDivElement | null) => {
   if (node !== null) requestWorkspaceFocus({ area: "composer" });
 };
 
@@ -388,6 +409,7 @@ function BotPaneThread({
   readonly threadRef: ScopedThreadRef;
 }) {
   const navigate = useNavigate();
+  const open = useBotPaneStore((state) => state.open);
   const shell = useQuietThreadShell(threadRef);
   const cleanView = useClientSettings((settings) => settings.botCleanView);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
@@ -423,7 +445,8 @@ function BotPaneThread({
     <div
       data-side-chat-pane={threadRef.threadId}
       className="flex min-h-0 flex-1 flex-col"
-      ref={focusComposerOnMount}
+      // The kept chat does not mount again, so the ref attaches each time the pane opens.
+      ref={open ? focusComposer : undefined}
     >
       <SideThreadPanelContext value={false}>
         <BackgroundThreadContext value>
