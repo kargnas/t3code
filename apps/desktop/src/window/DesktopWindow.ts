@@ -1284,6 +1284,7 @@ export const make = Effect.gen(function* () {
           concealPendingQuitWindow(popout);
         }
         if (floatingBotWindow && !floatingBotWindow.isDestroyed()) {
+          floatingBotMaskHeadrooms = null;
           concealPendingQuitWindow(floatingBotWindow);
         }
       },
@@ -1304,6 +1305,7 @@ export const make = Effect.gen(function* () {
         floatingBotOwner = window.webContents;
         floatingBotBox = popout.getBounds();
         floatingBotHeadroom = 0;
+        floatingBotMaskHeadrooms = null;
         floatingBotGlass?.dispose();
         floatingBotGlass = null;
         floatingBotCollapsedYByDisplay.clear();
