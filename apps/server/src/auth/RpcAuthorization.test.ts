@@ -61,6 +61,7 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.agentFeedbackAnswerRequest)).toBe(
       AuthOrchestrationOperateScope,
     );
+    expect(requiredScopeForRpcMethod(WS_METHODS.botCloseTodos)).toBe(AuthOrchestrationOperateScope);
   });
 
   it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {

@@ -35,25 +35,21 @@ import {
   CircleIcon,
   ClockIcon,
   CornerDownRightIcon,
+  EllipsisIcon,
   EyeIcon,
   ListTreeIcon,
   Trash2Icon,
-  Undo2Icon,
 } from "lucide-react";
 import { type MouseEvent as ReactMouseEvent, useState } from "react";
 
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { useEnvironmentScope } from "../../state/session";
-import {
-  sendWebBotTodoCloseDrafts,
-  useWebBotTodoCloseDrafts,
-  type useBotTodos,
-} from "../botWork/BotTodoClose";
+import { mentionWebBotTodo, useWebBotTodoClose, type useBotTodos } from "../botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "../botWork/BotTodoDelete";
-import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
 import {
@@ -113,18 +109,24 @@ function TodoStatusIcon({
 }
 
 /**
- * Modeled on mobile's `BotWorkPanel` To-dos tab: Open / Waiting for review (+ batched staged close
- * and collapsible review groups) / collapsible Closed to-dos (+ auto-closed badge & reason),
- * folded completed child groups, vertical indent guides, and sticky batched-close footer.
+ * Modeled on mobile's `BotWorkPanel` To-dos tab: Open / Waiting for review (immediate close,
+ * collapsible review groups, and context-menu mention) / collapsible Closed to-dos (+ auto-closed
+ * badge & reason), folded completed child groups, and vertical indent guides.
  */
 export function FloatingBotWorkTodosTab({
   botRef,
   botShell,
   todoState,
+  layoutMode,
+  onCloseSidebar,
+  onFocusComposer,
 }: {
   readonly botRef: ScopedThreadRef;
   readonly botShell: EnvironmentThreadShell | null;
   readonly todoState: ReturnType<typeof useBotTodos>;
+  readonly layoutMode?: "wide" | "narrow";
+  readonly onCloseSidebar?: () => void;
+  readonly onFocusComposer?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -137,17 +139,12 @@ export function FloatingBotWorkTodosTab({
   const { todoFile, file, rawTodos, todos } = todoState;
 
   const {
-    stagedDisplayIds: stagedCloseDisplayIds,
-    stagedCount: stagedCloseCount,
-    allReviewStaged,
-    sending: sendingTodoCloses,
-    toggleDraft: toggleCloseDraft,
-    toggleAllReviewDrafts: toggleAllReviewCloseDrafts,
-    discardDrafts: discardCloseDrafts,
-  } = useWebBotTodoCloseDrafts(botRef.environmentId, todos);
+    canClose: canCloseTodos,
+    closeTodo,
+    closeAllReviewTodos,
+  } = useWebBotTodoClose(botRef.environmentId, rawTodos);
 
   const [closedShown, setClosedShown] = useState(0);
-  const [todoCloseFailure, setTodoCloseFailure] = useState<string | null>(null);
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlyArray<string>>(() =>
     readStoredCollapsedTodos(),
   );
@@ -195,40 +192,43 @@ export function FloatingBotWorkTodosTab({
     });
   };
 
-  const handleToggleCloseTodo = (targetTodo: BotTodo) => {
-    if (!canOperateTodos || todos === null || sendingTodoCloses) return;
-    setTodoCloseFailure(null);
-    toggleCloseDraft(todos, targetTodo);
-  };
-
-  const handleToggleAllReviewCloses = () => {
-    if (!canOperateTodos || todos === null || sendingTodoCloses) return;
-    setTodoCloseFailure(null);
-    toggleAllReviewCloseDrafts(todos);
-  };
-
-  const handleDiscardStagedCloses = () => {
-    if (sendingTodoCloses) return;
-    setTodoCloseFailure(null);
-    discardCloseDrafts();
-  };
-
-  const handleSendStagedCloses = () => {
-    if (!canOperateTodos || todos === null || stagedCloseCount === 0 || sendingTodoCloses) return;
-    setTodoCloseFailure(null);
+  const collapseExpandedGroupsFor = (closedRoot: BotTodo | ReadonlyArray<BotTodo>) => {
+    const roots = Array.isArray(closedRoot) ? closedRoot : [closedRoot];
+    const ids = new Set<string>();
+    const collect = (node: BotTodo) => {
+      ids.add(node.id);
+      for (const child of node.children) collect(child);
+    };
+    for (const root of roots) collect(root);
     setExpandedReviewGroupIds((current) => {
       if (current.size === 0) return current;
       let changed = false;
       const next = new Set<string>();
       for (const id of current) {
-        if (stagedCloseDisplayIds.has(id)) changed = true;
+        if (ids.has(id)) changed = true;
         else next.add(id);
       }
       return changed ? next : current;
     });
-    void sendWebBotTodoCloseDrafts({ botRef, todos, rawTodos }).then((failure) => {
-      if (failure !== null) setTodoCloseFailure(failure);
-    });
+  };
+
+  const handleCloseTodo = (targetTodo: BotTodo) => {
+    if (!canCloseTodos) return;
+    collapseExpandedGroupsFor(targetTodo);
+    void closeTodo(targetTodo);
+  };
+
+  const handleCloseAllReviewTodos = () => {
+    if (!canCloseTodos || todos === null || todos.review.length === 0) return;
+    collapseExpandedGroupsFor(todos.review);
+    void closeAllReviewTodos(todos);
+  };
+
+  const handleMentionTodo = (targetTodo: BotTodo) => {
+    if (!canOperateTodos) return;
+    mentionWebBotTodo(botRef, targetTodo);
+    if (layoutMode === "narrow") onCloseSidebar?.();
+    onFocusComposer?.();
   };
 
   const formatClosedTime = (closedAt: string | null): string | null => {
@@ -241,20 +241,24 @@ export function FloatingBotWorkTodosTab({
     return parts?.label ?? null;
   };
 
-  const makeDeleteHandler = (todo: BotTodo) =>
-    canDeleteBotTodo(todo)
-      ? (event: ReactMouseEvent<HTMLElement>) => {
-          event.preventDefault();
-          void openBotTodoContextMenu({
-            botRef,
-            todo,
-            rawTodos,
-            canDelete: canOperateTodos,
-            position: { x: event.clientX, y: event.clientY },
-            source: event.detail === 0 ? "keyboard" : "mouse",
-          });
-        }
-      : undefined;
+  const makeContextHandler = (todo: BotTodo) => {
+    const closeable = canCloseBotTodo(todo);
+    if (!canDeleteBotTodo(todo) && !closeable) return undefined;
+    return (event: ReactMouseEvent<HTMLElement>) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      void openBotTodoContextMenu({
+        botRef,
+        todo,
+        rawTodos,
+        canDelete: canOperateTodos,
+        canMention: canOperateTodos,
+        onMention: closeable ? handleMentionTodo : undefined,
+        position: { x: event.clientX, y: event.clientY },
+        source: contextMenuSourceOf(event),
+      });
+    };
+  };
 
   const renderTodoTrees = (trees: ReadonlyArray<BotTodo>) =>
     visibleBotTodoRows(trees, collapsedTodos, expandedClosedTodoIds, expandedReviewGroupIds).map(
@@ -298,8 +302,8 @@ export function FloatingBotWorkTodosTab({
           }
         };
         const closeable = canCloseBotTodo(todo);
-        const stagedClose = closeable && stagedCloseDisplayIds.has(todo.id);
-        const onCloseRow = closeable ? () => handleToggleCloseTodo(todo) : undefined;
+        const onCloseRow = closeable ? () => handleCloseTodo(todo) : undefined;
+        const onContextRow = makeContextHandler(todo);
         if (presentation.reviewGroupLevel !== null) {
           return (
             <ReviewGroupTodoRow
@@ -312,10 +316,10 @@ export function FloatingBotWorkTodosTab({
               count={reviewGroupItemCount(todo)}
               expanded={isCollapsed === false}
               onToggle={onToggleRow}
-              canDelete={canOperateTodos}
-              onDeleteContext={makeDeleteHandler(todo)}
-              canClose={canOperateTodos && !sendingTodoCloses}
-              stagedClose={stagedClose}
+              canOperateMenu={canOperateTodos}
+              hasMentionAction={closeable}
+              onContextMenu={onContextRow}
+              canClose={canCloseTodos}
               onClose={onCloseRow}
             />
           );
@@ -330,10 +334,10 @@ export function FloatingBotWorkTodosTab({
             closedTime={closedTime}
             collapsed={isCollapsed}
             onToggle={onToggleRow}
-            canDelete={canOperateTodos}
-            onDeleteContext={makeDeleteHandler(todo)}
-            canClose={canOperateTodos && !sendingTodoCloses}
-            stagedClose={stagedClose}
+            canOperateMenu={canOperateTodos}
+            hasMentionAction={closeable}
+            onContextMenu={onContextRow}
+            canClose={canCloseTodos}
             onClose={onCloseRow}
           />
         );
@@ -365,24 +369,12 @@ export function FloatingBotWorkTodosTab({
               action={
                 <button
                   type="button"
-                  aria-pressed={allReviewStaged}
-                  disabled={!canOperateTodos || sendingTodoCloses}
-                  onClick={handleToggleAllReviewCloses}
-                  className={cn(
-                    "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 px-2 py-0.5 text-3xs font-medium transition-opacity disabled:cursor-default disabled:opacity-45",
-                    allReviewStaged
-                      ? "bg-foreground/[0.04] text-muted-foreground hover:bg-foreground/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
-                      : "bg-foreground/[0.06] text-foreground hover:bg-foreground/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]",
-                  )}
+                  disabled={!canCloseTodos}
+                  onClick={handleCloseAllReviewTodos}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 bg-foreground/[0.06] px-2 py-0.5 text-3xs font-medium text-foreground transition-opacity hover:bg-foreground/[0.1] disabled:cursor-default disabled:opacity-45 dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
                 >
-                  {allReviewStaged ? (
-                    <Undo2Icon aria-hidden className="size-2.5" />
-                  ) : (
-                    <CheckIcon aria-hidden className="size-2.5" />
-                  )}
-                  {allReviewStaged
-                    ? gt({ context: "verb, unstage every review to-do marked to close" })`Undo all`
-                    : gt({ context: "verb, close every to-do waiting for review" })`Close all`}
+                  <CheckIcon aria-hidden className="size-2.5" />
+                  {gt({ context: "verb, close every to-do waiting for review" })`Close all`}
                 </button>
               }
             />
@@ -433,50 +425,6 @@ export function FloatingBotWorkTodosTab({
           <FloatingBotWorkNote>{gt`The to-do list is empty.`}</FloatingBotWorkNote>
         ) : null}
       </div>
-
-      {stagedCloseCount > 0 || todoCloseFailure !== null ? (
-        <div className="flex shrink-0 flex-col gap-1.5 border-t border-border/50 px-3 py-2.5">
-          {todoCloseFailure !== null ? (
-            <p role="alert" className="text-3xs text-destructive-foreground">
-              {todoCloseFailure}
-            </p>
-          ) : null}
-          {stagedCloseCount > 0 ? (
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={sendingTodoCloses}
-                onClick={handleDiscardStagedCloses}
-              >
-                {gt({
-                  context: "verb, discard staged review to-do closes without sending",
-                })`Don't send`}
-              </Button>
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                disabled={(!canOperateTodos && !sendingTodoCloses) || sendingTodoCloses}
-                onClick={handleSendStagedCloses}
-                className="min-w-0 flex-1"
-              >
-                {sendingTodoCloses ? <Spinner size="xs" /> : null}
-                {gt({
-                  context: "button label, send batched close message for staged review to-dos",
-                })`${plural(
-                  { count: stagedCloseCount },
-                  {
-                    one: part`Send ${{ count: stagedCloseCount }}`,
-                    other: part`Send ${{ count: stagedCloseCount }}`,
-                  },
-                )}`}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -553,10 +501,10 @@ function ReviewGroupTodoRow({
   count,
   expanded,
   onToggle,
-  canDelete,
-  onDeleteContext,
+  canOperateMenu,
+  hasMentionAction,
+  onContextMenu,
   canClose,
-  stagedClose,
   onClose,
 }: {
   readonly todo: BotTodo;
@@ -567,10 +515,10 @@ function ReviewGroupTodoRow({
   readonly count: number;
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly canDelete: boolean;
-  readonly onDeleteContext?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
+  readonly canOperateMenu: boolean;
+  readonly hasMentionAction: boolean;
+  readonly onContextMenu?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
   readonly canClose: boolean;
-  readonly stagedClose: boolean;
   readonly onClose?: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -583,24 +531,22 @@ function ReviewGroupTodoRow({
       other: part`${{ count }} items`,
     },
   )}`;
-  const closeGroupLabel = stagedClose
-    ? gt`Keep group “${{ title: todo.title }}” waiting for review`
-    : gt({
-        context: "button label, close every to-do in a review group",
-      })`${plural(
-        { count },
-        {
-          one: part`Close group “${{ title: todo.title }}” (${{ count }} item)`,
-          other: part`Close group “${{ title: todo.title }}” (${{ count }} items)`,
-        },
-      )}`;
+  const closeGroupLabel = gt({
+    context: "button label, close every to-do in a review group",
+  })`${plural(
+    { count },
+    {
+      one: part`Close group “${{ title: todo.title }}” (${{ count }} item)`,
+      other: part`Close group “${{ title: todo.title }}” (${{ count }} items)`,
+    },
+  )}`;
   const showUnder = under !== null && (expanded || depthClamped);
 
   return (
     <div
       data-review-group-level={level}
       data-indent-level={indentLevel}
-      onContextMenu={onDeleteContext}
+      onContextMenu={onContextMenu}
       className={cn("group/todo relative", level === 3 ? "py-0.5" : "py-1")}
       style={{ paddingLeft: indentLevel * TODO_INDENT_PX }}
     >
@@ -629,6 +575,7 @@ function ReviewGroupTodoRow({
           type="button"
           aria-expanded={expanded}
           onClick={onToggle}
+          onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 text-left"
         >
           <span className="flex h-4.5 shrink-0 items-center gap-1">
@@ -642,19 +589,15 @@ function ReviewGroupTodoRow({
               />
             </span>
             <span className="flex w-3.5 justify-center">
-              {stagedClose ? (
-                <CheckCircle2Icon aria-hidden className="size-3.5 text-success-foreground" />
-              ) : (
-                <ListTreeIcon
-                  aria-hidden
-                  className={cn(
-                    level === 3 ? "size-3" : "size-3.5",
-                    "text-warning-foreground",
-                    level === 2 && "opacity-85",
-                    level === 3 && "opacity-75",
-                  )}
-                />
-              )}
+              <ListTreeIcon
+                aria-hidden
+                className={cn(
+                  level === 3 ? "size-3" : "size-3.5",
+                  "text-warning-foreground",
+                  level === 2 && "opacity-85",
+                  level === 3 && "opacity-75",
+                )}
+              />
             </span>
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -665,11 +608,7 @@ function ReviewGroupTodoRow({
                   level === 3 ? "text-2xs" : "text-xs",
                   !expanded && "truncate",
                   expanded && "wrap-anywhere",
-                  stagedClose
-                    ? "text-muted-foreground line-through"
-                    : level === 3
-                      ? "text-foreground/90"
-                      : "text-foreground",
+                  level === 3 ? "text-foreground/90" : "text-foreground",
                 )}
               >
                 {todo.title}
@@ -677,7 +616,7 @@ function ReviewGroupTodoRow({
               <span
                 className={cn(
                   "shrink-0 rounded px-1.5 py-0.5 text-3xs font-semibold tabular-nums",
-                  stagedClose || level === 3
+                  level === 3
                     ? "bg-foreground/[0.06] text-muted-foreground dark:bg-white/[0.08]"
                     : "bg-warning/15 text-warning-foreground",
                 )}
@@ -697,14 +636,27 @@ function ReviewGroupTodoRow({
           </span>
         </button>
 
-        {onDeleteContext !== undefined && canDelete ? (
+        {onContextMenu !== undefined && canOperateMenu ? (
           <button
             type="button"
-            aria-label={gt({ context: "verb, delete the to-do" })`Delete`}
-            onClick={onDeleteContext}
-            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/todo:opacity-100 hover:bg-destructive/15 hover:text-destructive-foreground focus-visible:opacity-100"
+            aria-label={
+              hasMentionAction
+                ? gt({ context: "button label, open to-do actions menu" })`More actions`
+                : gt({ context: "verb, delete the to-do" })`Delete`
+            }
+            onClick={onContextMenu}
+            className={cn(
+              "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/todo:opacity-100 focus-visible:opacity-100",
+              hasMentionAction
+                ? "hover:bg-foreground/10 hover:text-foreground"
+                : "hover:bg-destructive/15 hover:text-destructive-foreground",
+            )}
           >
-            <Trash2Icon aria-hidden className="size-3" />
+            {hasMentionAction ? (
+              <EllipsisIcon aria-hidden className="size-3" />
+            ) : (
+              <Trash2Icon aria-hidden className="size-3" />
+            )}
           </button>
         ) : null}
 
@@ -712,24 +664,12 @@ function ReviewGroupTodoRow({
           <button
             type="button"
             aria-label={closeGroupLabel}
-            aria-pressed={stagedClose}
             disabled={!canClose}
             onClick={onClose}
-            className={cn(
-              "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 px-2 py-0.5 text-3xs font-medium transition-opacity disabled:cursor-default disabled:opacity-45",
-              stagedClose
-                ? "bg-foreground/[0.04] text-muted-foreground hover:bg-foreground/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
-                : "bg-foreground/[0.06] text-foreground hover:bg-foreground/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]",
-            )}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 bg-foreground/[0.06] px-2 py-0.5 text-3xs font-medium text-foreground transition-opacity hover:bg-foreground/[0.1] disabled:cursor-default disabled:opacity-45 dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
           >
-            {stagedClose ? (
-              <Undo2Icon aria-hidden className="size-2.5" />
-            ) : (
-              <CheckIcon aria-hidden className="size-2.5" />
-            )}
-            {stagedClose
-              ? gt({ context: "verb, unstage a review to-do marked to close" })`Undo`
-              : gt({ context: "verb, close a reviewed to-do as done" })`Close`}
+            <CheckIcon aria-hidden className="size-2.5" />
+            {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
           </button>
         )}
       </div>
@@ -744,10 +684,10 @@ function TodoRow({
   closedTime,
   collapsed,
   onToggle,
-  canDelete,
-  onDeleteContext,
+  canOperateMenu,
+  hasMentionAction,
+  onContextMenu,
   canClose,
-  stagedClose,
   onClose,
 }: {
   readonly todo: BotTodo;
@@ -756,10 +696,10 @@ function TodoRow({
   readonly closedTime: string | null;
   readonly collapsed: boolean | null;
   readonly onToggle: () => void;
-  readonly canDelete: boolean;
-  readonly onDeleteContext?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
+  readonly canOperateMenu: boolean;
+  readonly hasMentionAction: boolean;
+  readonly onContextMenu?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
   readonly canClose: boolean;
-  readonly stagedClose: boolean;
   readonly onClose?: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -783,12 +723,11 @@ function TodoRow({
   const showUnder = under !== null && (!closed || textOpen);
   const inlineSummary = closed && !textOpen && summary !== null;
   const showMetaRow = showUnder || showDue || (summary !== null && !inlineSummary);
-  const iconStatus: BotTodoStatus = stagedClose ? "done" : todo.status;
 
   return (
     <div
       data-indent-level={indentLevel}
-      onContextMenu={onDeleteContext}
+      onContextMenu={onContextMenu}
       className={cn(
         "group/todo relative flex items-start rounded-lg transition-colors hover:bg-foreground/[0.04] dark:hover:bg-white/[0.045]",
         closed ? "min-h-7 py-1" : "min-h-9 py-1.5",
@@ -810,7 +749,7 @@ function TodoRow({
         <span className="flex h-4.5 shrink-0 items-center gap-1 pr-1.5">
           <span className="w-4" aria-hidden />
           <span className="flex w-3.5 justify-center">
-            <TodoStatusIcon status={iconStatus} small={closed} />
+            <TodoStatusIcon status={todo.status} small={closed} />
           </span>
         </span>
       ) : (
@@ -833,7 +772,7 @@ function TodoRow({
             />
           </span>
           <span className="flex w-3.5 justify-center">
-            <TodoStatusIcon status={iconStatus} small={closed} />
+            <TodoStatusIcon status={todo.status} small={closed} />
           </span>
         </button>
       )}
@@ -842,6 +781,7 @@ function TodoRow({
         type="button"
         aria-expanded={textOpen}
         onClick={() => setTextOpen(!textOpen)}
+        onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
         className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left"
       >
         <span className={cn("flex gap-1.5", textOpen ? "items-start" : "items-center")}>
@@ -854,9 +794,7 @@ function TodoRow({
                 ? textOpen
                   ? "text-2xs text-foreground"
                   : "text-2xs text-muted-foreground"
-                : stagedClose
-                  ? "text-xs font-medium text-muted-foreground line-through"
-                  : "text-xs font-medium text-foreground",
+                : "text-xs font-medium text-foreground",
               todo.status === "cancelled" && "line-through",
             )}
           >
@@ -908,43 +846,40 @@ function TodoRow({
         ) : null}
       </button>
 
-      {onDeleteContext !== undefined && canDelete ? (
+      {onContextMenu !== undefined && canOperateMenu ? (
         <button
           type="button"
-          aria-label={gt({ context: "verb, delete the to-do" })`Delete`}
-          onClick={onDeleteContext}
-          className="ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/todo:opacity-100 hover:bg-destructive/15 hover:text-destructive-foreground focus-visible:opacity-100"
+          aria-label={
+            hasMentionAction
+              ? gt({ context: "button label, open to-do actions menu" })`More actions`
+              : gt({ context: "verb, delete the to-do" })`Delete`
+          }
+          onClick={onContextMenu}
+          className={cn(
+            "ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/todo:opacity-100 focus-visible:opacity-100",
+            hasMentionAction
+              ? "hover:bg-foreground/10 hover:text-foreground"
+              : "hover:bg-destructive/15 hover:text-destructive-foreground",
+          )}
         >
-          <Trash2Icon aria-hidden className="size-3" />
+          {hasMentionAction ? (
+            <EllipsisIcon aria-hidden className="size-3" />
+          ) : (
+            <Trash2Icon aria-hidden className="size-3" />
+          )}
         </button>
       ) : null}
 
       {onClose === undefined ? null : (
         <button
           type="button"
-          aria-label={
-            stagedClose
-              ? gt`Keep ${{ title: todo.title }} waiting for review`
-              : gt`Close ${{ title: todo.title }}`
-          }
-          aria-pressed={stagedClose}
+          aria-label={gt`Close ${{ title: todo.title }}`}
           disabled={!canClose}
           onClick={onClose}
-          className={cn(
-            "ml-1.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 px-2 py-0.5 text-3xs font-medium transition-opacity disabled:cursor-default disabled:opacity-45",
-            stagedClose
-              ? "bg-foreground/[0.04] text-muted-foreground hover:bg-foreground/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
-              : "bg-foreground/[0.06] text-foreground hover:bg-foreground/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]",
-          )}
+          className="ml-1.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 bg-foreground/[0.06] px-2 py-0.5 text-3xs font-medium text-foreground transition-opacity hover:bg-foreground/[0.1] disabled:cursor-default disabled:opacity-45 dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
         >
-          {stagedClose ? (
-            <Undo2Icon aria-hidden className="size-2.5" />
-          ) : (
-            <CheckIcon aria-hidden className="size-2.5" />
-          )}
-          {stagedClose
-            ? gt({ context: "verb, unstage a review to-do marked to close" })`Undo`
-            : gt({ context: "verb, close a reviewed to-do as done" })`Close`}
+          <CheckIcon aria-hidden className="size-2.5" />
+          {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
         </button>
       )}
     </div>

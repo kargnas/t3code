@@ -1711,6 +1711,10 @@ function FloatingBotAirFloatShell({
     ownerWindow.setTimeout(() => editorRef.current?.focus(), 0);
   });
 
+  const focusComposerAtEnd = useStableCallback(() => {
+    ownerWindow.setTimeout(() => editorRef.current?.focusAtEnd(), 0);
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the blob previews of the messages sent from this panel when it goes away
   useEffect(
     () => () => {
@@ -2024,6 +2028,7 @@ function FloatingBotAirFloatShell({
                   onOpenMain={openInMainApp}
                   onCloseBot={closeFloatingBot}
                   onJumpToMessage={handleJumpToMessage}
+                  onFocusComposer={focusComposerAtEnd}
                   onError={showHudError}
                 />
               </div>

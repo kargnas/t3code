@@ -395,3 +395,39 @@ export const BotSyncFailoverInput = Schema.Struct({
   force: Schema.optionalKey(Schema.Boolean),
 });
 export type BotSyncFailoverInput = typeof BotSyncFailoverInput.Type;
+
+export const BotCloseTodosInput = Schema.Struct({
+  todoIds: Schema.Array(TrimmedNonEmptyString),
+});
+export type BotCloseTodosInput = typeof BotCloseTodosInput.Type;
+
+export const BotCloseTodosResult = Schema.Struct({
+  closedIds: Schema.Array(Schema.String),
+});
+export type BotCloseTodosResult = typeof BotCloseTodosResult.Type;
+
+export class BotCloseTodosError extends Schema.TaggedError<BotCloseTodosError>()(
+  "BotCloseTodosError",
+  {
+    reason: Schema.Literals([
+      "bot_folder_unavailable",
+      "todo_store_missing",
+      "todo_store_invalid",
+      "write_failed",
+    ]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "bot_folder_unavailable":
+        return "Bot folder is unavailable.";
+      case "todo_store_missing":
+        return "Bot to-do list was not found.";
+      case "todo_store_invalid":
+        return "Bot to-do list could not be read.";
+      case "write_failed":
+        return "Failed to update the bot to-do list.";
+    }
+  }
+}

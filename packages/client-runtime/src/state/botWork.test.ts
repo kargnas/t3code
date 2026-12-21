@@ -29,17 +29,16 @@ import {
   BOT_TODOS_MARKER,
   BOT_TODO_MAX_REVIEW_GROUP_DEPTH,
   BOT_TODO_SUMMARY_ORDER,
+  appendBotTodoMention,
   applyPendingBotTodoCloses,
   applyPendingBotTodoDeletes,
-  areAllReviewBotTodosStaged,
   botAgentGroup,
   botQuestionAnswer,
   botQuestionMessageStep,
   botQuestionsByMessage,
   botTaskAgent,
   botThreadAgent,
-  botTodoCloseDraftsAtom,
-  botTodoCloseSendingAtom,
+  botTodoFileRevisionAtom,
   botTodoOpenDescendantCount,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
@@ -49,18 +48,16 @@ import {
   collectBotTodosToDelete,
   collectReviewSectionBotTodoIds,
   collectReopenedRemoteTaskIds,
-  collectStagedBotTodoCloseIds,
   countBotTodos,
   countBotTodoSummary,
   countClosedBotTodosInTrees,
   countReviewBotTodos,
   countReviewBotTodosInTrees,
-  countStagedBotTodosToClose,
   createBotTodoCloser,
   createBotTodoDeleteBatcher,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
-  formatBotTodoCloseMessage,
+  formatBotTodoMention,
   groupBotAgentsByRepository,
   isBotAnswersMessage,
   isBotDeletedTodosMessage,
@@ -73,7 +70,6 @@ import {
   openBotTodoCount,
   parseBotDeletedTodosMessage,
   parseBotQuestionGroups,
-  parseBotTodoCloseMessage,
   selectOfflineSyncedAgents,
   parseBotTodoRuns,
   parseBotTodoTree,
@@ -84,8 +80,6 @@ import {
   reviewBotTodoCount,
   reviewBotTodoIds,
   reviewGroupItemCount,
-  stagedBotTodoCloseDisplayIds,
-  toggleBotTodoCloseDraft,
   toggleCollapsedBotCodingRepo,
   totalBotTodoCount,
   visibleBotTodoRows,
@@ -1579,30 +1573,18 @@ describe("bot to-do deletion", () => {
 });
 
 describe("bot review to-do closing", () => {
-  it("formats and parses [t3-todos v1] close messages and marks them as bot hook messages", () => {
-    const single = formatBotTodoCloseMessage(["todo-1"]);
-    expect(single).toBe(`${BOT_TODOS_MARKER}\nclose todo-1`);
-    expect(isBotTodosMessage(single)).toBe(true);
-    expect(isBotHookMessage(single)).toBe(true);
-    expect(parseBotTodoCloseMessage(single)).toEqual(["todo-1"]);
-
-    const multi = formatBotTodoCloseMessage(["todo-1", "todo-2", "todo-1"]);
-    expect(multi).toBe(`${BOT_TODOS_MARKER}\nclose todo-1\nclose todo-2`);
-    expect(parseBotTodoCloseMessage(multi)).toEqual(["todo-1", "todo-2"]);
-
-    expect(isBotTodosMessage(`quoted\n${single}`)).toBe(false);
+  it("recognizes historical [t3-todos v1] messages as bot hook messages", () => {
+    const legacy = `${BOT_TODOS_MARKER}\nclose todo-1`;
+    expect(isBotTodosMessage(legacy)).toBe(true);
+    expect(isBotHookMessage(legacy)).toBe(true);
+    expect(isBotTodosMessage(`quoted\n${legacy}`)).toBe(false);
     expect(isBotTodosMessage(undefined)).toBe(false);
-    expect(parseBotTodoCloseMessage(BOT_TODOS_MARKER)).toBeNull();
-    expect(parseBotTodoCloseMessage(`${BOT_TODOS_MARKER}\nreopen todo-1`)).toBeNull();
-    expect(parseBotTodoCloseMessage(`${BOT_TODOS_MARKER}\nclose   `)).toBeNull();
 
-    // Queued [t3-todos v1] runs start their own turn so the prompt hook always sees them even
-    // while the bot is answering another turn.
     const queueState = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },
       turnItems: [],
       runs: [{ id: "close-todos", status: "queued", userMessageId: "m-close", ordinal: 1 }],
-      messages: [{ id: "m-close", text: multi }],
+      messages: [{ id: "m-close", text: legacy }],
       providerThreads: [],
       providerTurns: [],
       providerSessions: [],
@@ -1640,233 +1622,21 @@ describe("bot review to-do closing", () => {
     expect(afterDelete.closed[0]?.status).toBe("cancelled");
   });
 
-  it("closes optimistically via queued turns, merges while queued, rolls back on failure, and prunes settled ids", async () => {
+  it("closes immediately via bot.closeTodos (single, multiple, 3-level reviewGroup), bumps file revision, rolls back only failures, and prunes settled ids", async () => {
     const environmentId = EnvironmentId.make("environment-bot-close");
-    const botRef = { environmentId, threadId: botThreadId(environmentId) };
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      id: botRef.threadId,
-    });
     const registry = AtomRegistry.make();
-    let queuedRuns: ReadonlyArray<BotQueuedRunCandidate> = [];
-    let nextMsg = 0;
-
-    const startTurn = vi.fn<
+    const closeTodos = vi.fn<
       (args: {
         readonly environmentId: EnvironmentId;
-        readonly input: {
-          readonly message: { readonly text: string };
-          readonly dispatchMode?: string;
-        };
+        readonly input: { readonly todoIds: ReadonlyArray<string> };
       }) => Promise<AtomCommandResult<unknown, unknown>>
-    >(async () => AsyncResult.success({ sequence: 1 }));
-    const editQueuedRun = vi.fn<
-      (args: {
-        readonly environmentId: EnvironmentId;
-        readonly input: { readonly runId: RunId; readonly text: string };
-      }) => Promise<AtomCommandResult<unknown, unknown>>
-    >(async () => AsyncResult.success({ sequence: 2 }));
+    >(async ({ input }) => AsyncResult.success({ closedIds: [...input.todoIds] }));
 
     const closer = createBotTodoCloser({
       registry,
-      readShell: () => shell,
-      readQueuedRuns: () => queuedRuns,
-      startTurn: startTurn as never,
-      editQueuedRun: editQueuedRun as never,
-      newMessageId: () => MessageId.make(`close-msg-${++nextMsg}`),
+      closeTodos,
     });
 
-    // Single close updates pending atom immediately and sends a queued [t3-todos v1] turn.
-    let resolveFirst!: (value: AtomCommandResult<unknown, unknown>) => void;
-    startTurn.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveFirst = resolve;
-        }),
-    );
-    const firstPromise = closer.close({ botRef, todoIds: ["todo-a"] });
-    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["todo-a"]));
-    // Duplicate close of an already-pending id is a noop.
-    expect(await closer.close({ botRef, todoIds: ["todo-a"] })).toEqual({ _tag: "noop" });
-    resolveFirst(AsyncResult.success({ sequence: 1 }));
-    expect(await firstPromise).toEqual({ _tag: "success", closedIds: ["todo-a"] });
-    expect(startTurn).toHaveBeenCalledTimes(1);
-    expect(startTurn.mock.calls[0]![0].input.dispatchMode).toBe("queue");
-    expect(startTurn.mock.calls[0]![0].input.message.text).toBe(
-      `${BOT_TODOS_MARKER}\nclose todo-a`,
-    );
-
-    // While the bot is replying and the previous close run is still queued, another close merges into it.
-    queuedRuns = [
-      {
-        run: { id: RunId.make("run-queued-close-1"), status: "queued" },
-        message: { text: `${BOT_TODOS_MARKER}\nclose todo-a` },
-      },
-    ];
-    expect(await closer.close({ botRef, todoIds: ["todo-b", "todo-c"] })).toEqual({
-      _tag: "success",
-      closedIds: ["todo-b", "todo-c"],
-    });
-    expect(editQueuedRun).toHaveBeenCalledTimes(1);
-    expect(editQueuedRun.mock.calls[0]![0].input.text).toBe(
-      `${BOT_TODOS_MARKER}\nclose todo-a\nclose todo-b\nclose todo-c`,
-    );
-
-    // If editing the queued run loses a race, fall back to a new queued startTurn with only the new batch.
-    editQueuedRun.mockResolvedValueOnce(
-      AsyncResult.failure(Cause.fail(new Error("Run is no longer queued"))),
-    );
-    expect(await closer.close({ botRef, todoIds: ["todo-d"] })).toEqual({
-      _tag: "success",
-      closedIds: ["todo-d"],
-    });
-    expect(startTurn).toHaveBeenCalledTimes(2);
-    expect(startTurn.mock.calls[1]![0].input.message.text).toBe(
-      `${BOT_TODOS_MARKER}\nclose todo-d`,
-    );
-
-    // On failure, only the failed batch rolls back while previous closed ids stay closed.
-    queuedRuns = [];
-    startTurn.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))));
-    const failure = await closer.close({ botRef, todoIds: ["todo-e", "todo-f"] });
-    expect(failure._tag).toBe("failure");
-    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-e")).toBe(false);
-    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-f")).toBe(false);
-    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-a")).toBe(true);
-
-    // Pruning drops ids once the refreshed list file confirms they left review.
-    const refreshedTree = parseBotTodoTree(
-      JSON.stringify([todo("todo-a", "done"), todo("todo-b", "review")]),
-    )!;
-    closer.prune(environmentId, reviewBotTodoIds(refreshedTree));
-    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["todo-b"]));
-  });
-
-  it("stages review closes locally (reversible, splits/promotes reviewGroup), discards without sending, and batches send with rollback", async () => {
-    const environmentId = EnvironmentId.make("environment-bot-batch-close");
-    const botRef = { environmentId, threadId: botThreadId(environmentId) };
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      id: botRef.threadId,
-    });
-    const registry = AtomRegistry.make();
-    const startTurn = vi.fn<
-      (args: {
-        readonly environmentId: EnvironmentId;
-        readonly input: {
-          readonly message: { readonly text: string };
-          readonly dispatchMode?: string;
-        };
-      }) => Promise<AtomCommandResult<unknown, unknown>>
-    >(async () => AsyncResult.success({ sequence: 1 }));
-    const editQueuedRun = vi.fn(async () => AsyncResult.success({ sequence: 2 }));
-
-    const closer = createBotTodoCloser({
-      registry,
-      readShell: () => shell,
-      readQueuedRuns: () => [],
-      startTurn: startTurn as never,
-      editQueuedRun: editQueuedRun as never,
-      newMessageId: () => MessageId.make("batch-close-msg"),
-    });
-
-    const tree = parseBotTodoTree(
-      JSON.stringify([
-        todo("rg-1", "review", null, { text: "PR 묶음", reviewGroup: true }),
-        todo("rg-1-a", "review", "rg-1", { title: "PR 1" }),
-        todo("rg-1-b", "review", "rg-1", { title: "PR 2" }),
-        todo("rg-1-c", "review", "rg-1", { title: "PR 3" }),
-        todo("solo-1", "review", null, { title: "단독 확인" }),
-      ]),
-    )!;
-    const group = tree.review[0]!;
-    const solo = tree.review[1]!;
-
-    // Staging single items, groups, and close-all never sends a chat message.
-    closer.toggleDraft(environmentId, tree, group);
-    expect(startTurn).not.toHaveBeenCalled();
-    expect(registry.get(botTodoCloseDraftsAtom(environmentId))).toEqual(new Set(["rg-1"]));
-    expect(
-      countStagedBotTodosToClose(tree, registry.get(botTodoCloseDraftsAtom(environmentId))),
-    ).toBe(3);
-    expect(
-      stagedBotTodoCloseDisplayIds(tree, registry.get(botTodoCloseDraftsAtom(environmentId))),
-    ).toEqual(new Set(["rg-1", "rg-1-a", "rg-1-b", "rg-1-c"]));
-
-    // Unchecking one child inside a staged reviewGroup splits the draft into its remaining siblings.
-    const split = toggleBotTodoCloseDraft(
-      tree,
-      registry.get(botTodoCloseDraftsAtom(environmentId)),
-      group.children[0]!,
-    );
-    expect(split).toEqual(new Set(["rg-1-b", "rg-1-c"]));
-    expect(countStagedBotTodosToClose(tree, split)).toBe(2);
-    expect(collectStagedBotTodoCloseIds(tree, split)).toEqual(["rg-1-b", "rg-1-c"]);
-
-    // Checking that child back promotes all siblings back to the reviewGroup parent id.
-    const promoted = toggleBotTodoCloseDraft(tree, split, group.children[0]!);
-    expect(promoted).toEqual(new Set(["rg-1"]));
-
-    // Clicking "Close all" stages everything; clicking it again clears all.
-    closer.toggleAllReviewDrafts(environmentId, tree);
-    expect(
-      areAllReviewBotTodosStaged(tree, registry.get(botTodoCloseDraftsAtom(environmentId))),
-    ).toBe(true);
-    expect(
-      countStagedBotTodosToClose(tree, registry.get(botTodoCloseDraftsAtom(environmentId))),
-    ).toBe(4);
-    expect(
-      collectStagedBotTodoCloseIds(tree, registry.get(botTodoCloseDraftsAtom(environmentId))),
-    ).toEqual(["rg-1", "solo-1"]);
-    closer.toggleAllReviewDrafts(environmentId, tree);
-    expect(registry.get(botTodoCloseDraftsAtom(environmentId)).size).toBe(0);
-
-    // Stage group + solo, then click "Don't send" (discardDrafts) -> clears without sending.
-    closer.toggleDraft(environmentId, tree, group);
-    closer.toggleDraft(environmentId, tree, solo);
-    closer.discardDrafts(environmentId);
-    expect(registry.get(botTodoCloseDraftsAtom(environmentId)).size).toBe(0);
-    expect(startTurn).not.toHaveBeenCalled();
-
-    // Failure on batched send rolls back optimistic closes AND restores the staged drafts so the user can retry.
-    closer.toggleDraft(environmentId, tree, group);
-    closer.toggleDraft(environmentId, tree, solo);
-    startTurn.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))));
-    const failed = await closer.sendDrafts({
-      botRef,
-      tree,
-      reviewIdsInFile: reviewBotTodoIds(tree),
-    });
-    expect(failed._tag).toBe("failure");
-    expect(registry.get(botTodoCloseSendingAtom(environmentId))).toBe(false);
-    expect(registry.get(botTodoPendingClosesAtom(environmentId)).size).toBe(0);
-    expect(registry.get(botTodoCloseDraftsAtom(environmentId))).toEqual(
-      new Set(["rg-1", "solo-1"]),
-    );
-
-    // Retry sends ONE batched [t3-todos v1] message with parent id for reviewGroup + solo id.
-    const sent = await closer.sendDrafts({
-      botRef,
-      tree,
-      reviewIdsInFile: reviewBotTodoIds(tree),
-    });
-    expect(sent).toEqual({ _tag: "success", closedIds: ["rg-1", "solo-1"] });
-    expect(startTurn).toHaveBeenCalledTimes(2);
-    expect(startTurn.mock.calls[1]![0].input.message.text).toBe(
-      `${BOT_TODOS_MARKER}\nclose rg-1\nclose solo-1`,
-    );
-    expect(registry.get(botTodoCloseDraftsAtom(environmentId)).size).toBe(0);
-    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(
-      new Set(["rg-1", "solo-1"]),
-    );
-
-    // Pruning drops staged drafts too if an item leaves review on refresh.
-    closer.toggleDraft(environmentId, tree, solo);
-    closer.prune(environmentId, new Set(["rg-1"]));
-    expect(registry.get(botTodoCloseDraftsAtom(environmentId)).size).toBe(0);
-  });
-
-  it("splits and re-promotes staged closes cleanly across 2-, 3-, and >3-level nested reviewGroups", () => {
     const tree = parseBotTodoTree(
       JSON.stringify([
         todo("rg-l1", "review", null, { title: "1단계", reviewGroup: true }),
@@ -1874,73 +1644,110 @@ describe("bot review to-do closing", () => {
         todo("rg-l3-a", "review", "rg-l2-a", { title: "3단계 A", reviewGroup: true }),
         todo("item-3a-1", "review", "rg-l3-a", { title: "항목 1" }),
         todo("item-3a-2", "review", "rg-l3-a", { title: "항목 2" }),
-        todo("item-2a-direct", "review", "rg-l2-a", { title: "직접 항목" }),
         todo("rg-l2-b", "review", "rg-l1", { title: "2단계 B", reviewGroup: true }),
         todo("item-2b-1", "review", "rg-l2-b", { title: "항목 B1" }),
-        todo("rg-over-1", "review", null, { title: "깊은 1", reviewGroup: true }),
-        todo("rg-over-2", "review", "rg-over-1", { title: "깊은 2", reviewGroup: true }),
-        todo("rg-over-3", "review", "rg-over-2", { title: "깊은 3", reviewGroup: true }),
-        todo("rg-over-4", "review", "rg-over-3", { title: "깊은 4", reviewGroup: true }),
-        todo("item-over-4", "review", "rg-over-4", { title: "깊은 항목 4" }),
-        todo("item-over-4b", "review", "rg-over-4", { title: "깊은 항목 4b" }),
+        todo("solo-1", "review", null, { title: "단독 확인" }),
       ]),
     )!;
 
-    const l1 = tree.review[0]!;
-    const l2a = l1.children[0]!;
-    const l3a = l2a.children[0]!;
-    const item3a1 = l3a.children[0]!;
-    const over1 = tree.review[1]!;
-    const over4 = over1.children[0]!.children[0]!.children[0]!;
-    const itemOver4 = over4.children[0]!;
-
-    // Stage top-level group: sends only rg-l1 and marks every nested group and leaf as checked.
-    const stagedL1 = toggleBotTodoCloseDraft(tree, new Set(), l1);
-    expect(stagedL1).toEqual(new Set(["rg-l1"]));
-    expect(collectStagedBotTodoCloseIds(tree, stagedL1)).toEqual(["rg-l1"]);
-    expect(countStagedBotTodosToClose(tree, stagedL1)).toBe(4);
-    expect(stagedBotTodoCloseDisplayIds(tree, stagedL1)).toEqual(
-      new Set([
-        "rg-l1",
-        "rg-l2-a",
-        "rg-l3-a",
-        "item-3a-1",
-        "item-3a-2",
-        "item-2a-direct",
-        "rg-l2-b",
-        "item-2b-1",
-      ]),
+    // 1. Single close marks pending immediately and persists via closeTodos without any chat turn.
+    let resolveFirst!: (value: AtomCommandResult<unknown, unknown>) => void;
+    closeTodos.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
     );
-
-    // Unchecking a depth-3 leaf unchecks its ancestor groups (rg-l1, rg-l2-a, rg-l3-a) and leaves
-    // only the remaining sibling items and untouched sibling subgroups staged.
-    const splitDeep = toggleBotTodoCloseDraft(tree, stagedL1, item3a1);
-    expect(splitDeep).toEqual(new Set(["item-3a-2", "item-2a-direct", "rg-l2-b"]));
-    expect(collectStagedBotTodoCloseIds(tree, splitDeep)).toEqual([
-      "item-3a-2",
-      "item-2a-direct",
-      "rg-l2-b",
-    ]);
-    expect(countStagedBotTodosToClose(tree, splitDeep)).toBe(3);
-    expect(stagedBotTodoCloseDisplayIds(tree, splitDeep)).toEqual(
-      new Set(["item-3a-2", "item-2a-direct", "rg-l2-b", "item-2b-1"]),
+    const firstPromise = closer.close({
+      environmentId,
+      todoIds: ["item-3a-1"],
+      reviewIdsInFile: reviewBotTodoIds(tree),
+    });
+    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["item-3a-1"]));
+    const afterFirstOptimistic = applyPendingBotTodoCloses(
+      tree,
+      registry.get(botTodoPendingClosesAtom(environmentId)),
     );
+    expect(countReviewBotTodos(afterFirstOptimistic)).toBe(3);
+    expect(reviewGroupItemCount(afterFirstOptimistic.review[0]!)).toBe(2);
+    // Duplicate close of an already-pending id is a noop.
+    expect(await closer.close({ environmentId, todoIds: ["item-3a-1"] })).toEqual({
+      _tag: "noop",
+    });
+    resolveFirst(AsyncResult.success({ closedIds: ["item-3a-1"] }));
+    expect(await firstPromise).toEqual({ _tag: "success", closedIds: ["item-3a-1"] });
+    expect(closeTodos).toHaveBeenCalledTimes(1);
+    expect(closeTodos).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { todoIds: ["item-3a-1"] },
+    });
+    expect(registry.get(botTodoFileRevisionAtom(environmentId))).toBe(1);
 
-    // Checking that leaf back promotes all the way back up rg-l3-a -> rg-l2-a -> rg-l1.
-    expect(toggleBotTodoCloseDraft(tree, splitDeep, item3a1)).toEqual(new Set(["rg-l1"]));
+    // 2. Closing the last sibling in rg-l3-a auto-closes rg-l3-a -> rg-l2-a while keeping rg-l1 open.
+    expect(await closer.close({ environmentId, todoIds: ["item-3a-2"] })).toEqual({
+      _tag: "success",
+      closedIds: ["item-3a-2"],
+    });
+    const afterBubble = applyPendingBotTodoCloses(
+      tree,
+      registry.get(botTodoPendingClosesAtom(environmentId)),
+    );
+    expect(countReviewBotTodos(afterBubble)).toBe(2);
+    expect(reviewGroupItemCount(afterBubble.review[0]!)).toBe(1);
+    expect(registry.get(botTodoFileRevisionAtom(environmentId))).toBe(2);
 
-    // Unchecking a level-2 subgroup under staged rg-l1 keeps only sibling subgroup rg-l2-b.
-    const splitL2 = toggleBotTodoCloseDraft(tree, stagedL1, l2a);
-    expect(splitL2).toEqual(new Set(["rg-l2-b"]));
-    expect(countStagedBotTodosToClose(tree, splitL2)).toBe(1);
+    // 3. Closing multiple items at once ("Close all" -> top group + solo) empties Waiting for review.
+    const remainingIds = collectReviewSectionBotTodoIds(afterBubble);
+    expect(remainingIds).toEqual(["rg-l1", "solo-1"]);
+    expect(await closer.close({ environmentId, todoIds: remainingIds })).toEqual({
+      _tag: "success",
+      closedIds: ["rg-l1", "solo-1"],
+    });
+    const afterAll = applyPendingBotTodoCloses(
+      tree,
+      registry.get(botTodoPendingClosesAtom(environmentId)),
+    );
+    expect(afterAll.review).toEqual([]);
+    expect(countReviewBotTodos(afterAll)).toBe(0);
+    expect(countClosedBotTodosInTrees(afterAll.closed)).toBe(4);
 
-    // Unchecking a leaf inside a 4-level overflow group splits cleanly without re-promoting.
-    const stagedOver = toggleBotTodoCloseDraft(tree, new Set(), over1);
-    expect(stagedOver).toEqual(new Set(["rg-over-1"]));
-    const splitOver = toggleBotTodoCloseDraft(tree, stagedOver, itemOver4);
-    expect(splitOver).toEqual(new Set(["item-over-4b"]));
-    expect(countStagedBotTodosToClose(tree, splitOver)).toBe(1);
-    expect(toggleBotTodoCloseDraft(tree, splitOver, itemOver4)).toEqual(new Set(["rg-over-1"]));
+    // 4. On failure, only the failed batch rolls back while previous closed ids stay closed.
+    closeTodos.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))));
+    const failure = await closer.close({ environmentId, todoIds: ["todo-fail-1", "todo-fail-2"] });
+    expect(failure._tag).toBe("failure");
+    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-fail-1")).toBe(false);
+    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-fail-2")).toBe(false);
+    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("item-3a-1")).toBe(true);
+
+    // 5. Pruning drops ids once the refreshed list file confirms they left review.
+    const refreshedTree = parseBotTodoTree(
+      JSON.stringify([todo("item-3a-1", "done"), todo("solo-1", "review")]),
+    )!;
+    closer.prune(environmentId, reviewBotTodoIds(refreshedTree));
+    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["solo-1"]));
+  });
+
+  it("formats and appends bot to-do mentions cleanly without duplicating existing mentions", () => {
+    const single = { id: "todo-fix-1", title: "  Fix   login bug \n" };
+    const group = { id: "rg-cleanup", title: "PR #137 cleanup items" };
+
+    expect(formatBotTodoMention(single)).toBe("[todo-fix-1] Fix login bug");
+    expect(formatBotTodoMention({ id: "todo-empty", title: "   " })).toBe("[todo-empty]");
+
+    expect(appendBotTodoMention("", single)).toBe("[todo-fix-1] Fix login bug ");
+    expect(appendBotTodoMention("이거 확인해줘", single)).toBe(
+      "이거 확인해줘\n[todo-fix-1] Fix login bug ",
+    );
+    expect(appendBotTodoMention("[todo-fix-1] Fix login bug ", group)).toBe(
+      "[todo-fix-1] Fix login bug\n[rg-cleanup] PR #137 cleanup items ",
+    );
+    // Re-mentioning the same item does not duplicate it.
+    expect(appendBotTodoMention("[todo-fix-1] Fix login bug ", single)).toBe(
+      "[todo-fix-1] Fix login bug ",
+    );
+    expect(appendBotTodoMention("[todo-fix-1] Fix login bug", single)).toBe(
+      "[todo-fix-1] Fix login bug ",
+    );
   });
 });
 

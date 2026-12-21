@@ -239,6 +239,7 @@ export function FloatingBotWorkSidebar({
   onOpenMain,
   onCloseBot,
   onJumpToMessage,
+  onFocusComposer,
   onError,
 }: {
   readonly target: BotTarget;
@@ -247,6 +248,7 @@ export function FloatingBotWorkSidebar({
   readonly onOpenMain: () => void;
   readonly onCloseBot: () => void;
   readonly onJumpToMessage: (itemId: string) => void;
+  readonly onFocusComposer?: (() => void) | undefined;
   readonly onError: (message: string) => void;
 }) {
   const gt = useGT();
@@ -397,7 +399,14 @@ export function FloatingBotWorkSidebar({
             tab !== "todos" && "pointer-events-none invisible",
           )}
         >
-          <FloatingBotWorkTodosTab botRef={botRef} botShell={botShell} todoState={todoState} />
+          <FloatingBotWorkTodosTab
+            botRef={botRef}
+            botShell={botShell}
+            todoState={todoState}
+            layoutMode={layoutMode}
+            onCloseSidebar={onCloseSidebar}
+            onFocusComposer={onFocusComposer}
+          />
         </div>
 
         {servesTokens ? (

@@ -30,11 +30,13 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
 import { setFloatingBotWorkOpen, useFloatingBotStore } from "~/floatingBotStore";
 import {
@@ -56,8 +58,14 @@ import {
   serverEnvironment,
 } from "~/state/server";
 import { environmentSession } from "~/state/session";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "~/state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+  threadFamilies,
+} from "~/state/threads";
 import { render } from "../../../test/render";
+import { BotWorkSidebar } from "../BotWorkSidebar";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { FloatingBotWorkSidebar } from "./FloatingBotWorkSidebar";
 
@@ -580,6 +588,17 @@ function createSeededRegistry() {
     if (input.relativePath === BOT_QUESTIONS_FILE) return questionsAtom as never;
     return missingAtom as never;
   });
+  const closePermissionAtom = Atom.make(true);
+  vi.spyOn(projectEnvironment.closeBotTodos, "permissionAtom").mockReturnValue(
+    closePermissionAtom as never,
+  );
+  const closeBotTodosSpy = vi
+    .spyOn(projectEnvironment.closeBotTodos, "run")
+    .mockImplementation(
+      (_reg, args) => Effect.succeed({ closedIds: [...args.input.todoIds] }) as never,
+    );
+  const startTurnSpy = vi.spyOn(threadEnvironment.startTurn, "run");
+  const editQueuedRunSpy = vi.spyOn(threadEnvironment.editQueuedRun, "run");
 
   const tokenUsageAtom = Atom.make(AsyncResult.success(SAMPLE_TOKEN_USAGE));
   vi.spyOn(orchestrationEnvironment, "botTokenUsage").mockReturnValue(tokenUsageAtom as never);
@@ -657,13 +676,22 @@ function createSeededRegistry() {
     ],
   });
   for (const atom of atoms) registry.mount(atom);
+  const botRef = { environmentId: ENVIRONMENT_ID, threadId: BOT_THREAD_ID };
+  useComposerDraftStore.getState().setPrompt(botRef, "");
   return {
     registry,
+    botRef,
+    closeBotTodosSpy,
+    startTurnSpy,
+    editQueuedRunSpy,
     [Symbol.dispose]() {
       registry.dispose();
       vi.restoreAllMocks();
+      useComposerDraftStore.getState().setPrompt(botRef, "");
       window.localStorage.removeItem("t3code:floating-bot-work-tab:v1");
       window.localStorage.removeItem("t3code:floating-bot-work-open:v1");
+      window.localStorage.removeItem("t3code:bot-work-tab:v1");
+      window.localStorage.removeItem("t3code:bot-work-open:v1");
       useFloatingBotStore.setState({
         open: false,
         mounted: false,
@@ -680,6 +708,7 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   using fixture = createSeededRegistry();
   const onCloseSidebar = vi.fn();
   const onJumpToMessage = vi.fn();
+  const onFocusComposer = vi.fn();
 
   await using screen = await render(
     <RegistryContext value={fixture.registry}>
@@ -691,6 +720,7 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
           onOpenMain={vi.fn()}
           onCloseBot={vi.fn()}
           onJumpToMessage={onJumpToMessage}
+          onFocusComposer={onFocusComposer}
           onError={vi.fn()}
         />
       </div>
@@ -716,10 +746,10 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   await expect.element(screen.getByText("PR #137 cleanup items")).toBeVisible();
   await expect.element(screen.getByText("2 items")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Close all" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Don't send" }).query()).toBeNull();
 
   // Expanding levels 1 -> 2 -> 3 reveals nested groups, leaf items, and an auto-expanded level-4
-  // overflow group clamped at indent 3; unchecking a deep leaf under a staged level-1 group splits
-  // the batch down to the remaining sibling.
+  // overflow group clamped at indent 3.
   await userEvent.click(screen.getByRole("button", { name: /^PR #137 cleanup items/ }));
   await expect.element(screen.getByText("Client runtime refactors")).toBeVisible();
   expect(document.querySelector('[data-review-group-level="2"]')).not.toBeNull();
@@ -735,17 +765,69 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
     ),
   );
   expect(maxIndent).toBe(3);
+
+  // Right-clicking a Waiting for review item offers "Mention this", which inserts a mention into
+  // the bot composer without sending a message or closing the item.
+  const leafButton = screen.getByRole("button", { name: /^Unify bot token rollup helpers/ });
+  leafButton
+    .element()
+    .dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }),
+    );
+  await expect.element(page.getByRole("menuitem", { name: "Mention this" })).toBeVisible();
+  await userEvent.click(page.getByRole("menuitem", { name: "Mention this" }));
+  expect(useComposerDraftStore.getState().getComposerDraft(fixture.botRef)?.prompt ?? "").toBe(
+    "[todo-review-2] Unify bot token rollup helpers ",
+  );
+  expect(onFocusComposer).toHaveBeenCalledTimes(1);
+  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+
+  // Keyboard Shift+F10 on a reviewGroup opens the same context menu and appends a group mention.
+  const groupButton = screen.getByRole("button", { name: /^PR #137 cleanup items/ });
+  groupButton
+    .element()
+    .dispatchEvent(
+      new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }),
+    );
+  await expect.element(page.getByRole("menuitem", { name: "Mention this" })).toBeVisible();
+  await userEvent.click(page.getByRole("menuitem", { name: "Mention this" }));
+  expect(useComposerDraftStore.getState().getComposerDraft(fixture.botRef)?.prompt ?? "").toBe(
+    "[todo-review-2] Unify bot token rollup helpers\n[todo-review-group] PR #137 cleanup items ",
+  );
+  expect(onFocusComposer).toHaveBeenCalledTimes(2);
+  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+
+  // Clicking Close on a deep leaf marks it done immediately via bot.closeTodos (no Send button,
+  // no chat send API), auto-closes the empty level-4 overflow subgroup, and decrements all 3
+  // remaining ancestor review groups to "1 item".
+  await userEvent.click(
+    screen.getByRole("button", { name: "Close Unify bot token rollup helpers" }),
+  );
+  await expect.element(screen.getByText("1 item").first()).toBeVisible();
+  expect(screen.getByText("Overflow subgroup").query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Don't send" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: /^Send \d+$/ }).query()).toBeNull();
+  expect(fixture.closeBotTodosSpy).toHaveBeenCalledTimes(1);
+  expect(fixture.closeBotTodosSpy.mock.calls[0]?.[1]).toEqual({
+    environmentId: ENVIRONMENT_ID,
+    input: { todoIds: ["todo-review-2"] },
+  });
+  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+  expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
+
+  // Closing the top reviewGroup immediately closes the remaining review subtree as done and clears
+  // Waiting for review without sending any chat turn.
   await userEvent.click(
     screen.getByRole("button", { name: /Close group “PR #137 cleanup items”/ }),
   );
-  await expect.element(screen.getByRole("button", { name: "Send 2" })).toBeVisible();
-  await userEvent.click(
-    screen.getByRole("button", {
-      name: "Keep Unify bot token rollup helpers waiting for review",
-    }),
-  );
-  await expect.element(screen.getByRole("button", { name: "Send 1" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Don't send" }));
+  await expect.poll(() => screen.getByRole("button", { name: "Close all" }).query()).toBeNull();
+  expect(fixture.closeBotTodosSpy).toHaveBeenCalledTimes(2);
+  expect(fixture.closeBotTodosSpy.mock.calls[1]?.[1]).toEqual({
+    environmentId: ENVIRONMENT_ID,
+    input: { todoIds: ["todo-review-group"] },
+  });
+  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+  expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
 
   await userEvent.click(screen.getByRole("button", { name: /Closed to-dos/ }));
   await expect.element(screen.getByText("Auto-closed")).toBeVisible();
@@ -761,6 +843,50 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
     screen.getByRole("button", { name: "Close agents, questions, and to-dos" }),
   );
   expect(onCloseSidebar).toHaveBeenCalledTimes(1);
+});
+
+it("immediately closes review to-dos without Send buttons and supports context-menu mention in main BotWorkSidebar", async () => {
+  using fixture = createSeededRegistry();
+  await page.viewport(1280, 720);
+
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <div className="flex h-[560px] w-[420px]">
+        <BotWorkSidebar target={{ environmentId: ENVIRONMENT_ID, threadId: BOT_THREAD_ID }} />
+      </div>
+    </RegistryContext>,
+    { router: "/" },
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: /To-dos/ }));
+  await expect.element(screen.getByText("PR #137 cleanup items")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Don't send" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: /^Send \d+$/ }).query()).toBeNull();
+
+  // Right-clicking the reviewGroup offers "Mention this" and populates the bot composer draft.
+  const groupButton = screen.getByRole("button", { name: /^PR #137 cleanup items/ });
+  groupButton
+    .element()
+    .dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 120 }),
+    );
+  await expect.element(page.getByRole("menuitem", { name: "Mention this" })).toBeVisible();
+  await userEvent.click(page.getByRole("menuitem", { name: "Mention this" }));
+  expect(useComposerDraftStore.getState().getComposerDraft(fixture.botRef)?.prompt ?? "").toBe(
+    "[todo-review-group] PR #137 cleanup items ",
+  );
+  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+
+  // Clicking "Close all" closes the review section immediately via bot.closeTodos without sending.
+  await userEvent.click(screen.getByRole("button", { name: "Close all" }));
+  await expect.poll(() => screen.getByRole("button", { name: "Close all" }).query()).toBeNull();
+  expect(fixture.closeBotTodosSpy).toHaveBeenCalledTimes(1);
+  expect(fixture.closeBotTodosSpy.mock.calls[0]?.[1]).toEqual({
+    environmentId: ENVIRONMENT_ID,
+    input: { todoIds: ["todo-review-group"] },
+  });
+  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+  expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
 });
 
 it("renders chat + work sidebar side by side when wide and as a toggled overlay when narrow", async () => {

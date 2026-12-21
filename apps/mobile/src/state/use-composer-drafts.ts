@@ -90,6 +90,15 @@ export const composerContextImportsAtom = Atom.make<Record<string, boolean>>({})
   Atom.keepAlive,
 );
 
+export const composerDraftFocusRequestAtom = Atom.family((_draftKey: string) =>
+  Atom.make(0).pipe(Atom.keepAlive),
+);
+
+export function requestComposerDraftFocus(draftKey: string): void {
+  const atom = composerDraftFocusRequestAtom(draftKey);
+  appAtomRegistry.set(atom, appAtomRegistry.get(atom) + 1);
+}
+
 export function setComposerContextImporting(draftKey: string, importing: boolean): void {
   const next = { ...appAtomRegistry.get(composerContextImportsAtom) };
   if (importing) next[draftKey] = true;

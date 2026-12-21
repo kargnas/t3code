@@ -13,6 +13,7 @@ import {
   botQuestionKey,
   botQuestionsByMessage,
   botQuestionsWaiting,
+  botTodoFileRevisionAtom,
   findBotQuestionMessage,
   formatBotQuestionAnswers,
   withBotAnswersSent,
@@ -69,6 +70,7 @@ import { toastManager } from "../ui/toast";
 import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
 
 const NO_BOT_WORKSPACE_ROOT = Atom.make<string | null>(null);
+const NO_BOT_FILE_REVISION = Atom.make(0);
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];
 const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> = new Map();
 
@@ -98,6 +100,11 @@ export function useBotFolderFile(
   const workspaceRoot = useAtomValue(
     environmentId === null ? NO_BOT_WORKSPACE_ROOT : botWorkspaceRootAtom(environmentId),
   );
+  const localRevision = useAtomValue(
+    environmentId === null ? NO_BOT_FILE_REVISION : botTodoFileRevisionAtom(environmentId),
+  );
+  const effectiveRevision =
+    localRevision === 0 ? revision : `${revision ?? ""}:local:${localRevision}`;
   return useEnvironmentQuery(
     environmentId === null || workspaceRoot === null
       ? null
@@ -106,7 +113,7 @@ export function useBotFolderFile(
             environmentId,
             input: { cwd: workspaceRoot, relativePath, allowMissing: true },
           }),
-          revision,
+          effectiveRevision,
         ),
   );
 }

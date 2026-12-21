@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   botTodoOpenDescendantCount,
+  canDeleteBotTodo,
   collectBotTodosToDelete,
   createBotTodoDeleteBatcher,
   openBotTodoIds,
@@ -8,7 +9,7 @@ import {
   type BotTodoTree,
 } from "@t3tools/client-runtime/state/bot-work";
 import { runAtomCommand, settlePromise } from "@t3tools/client-runtime/state/runtime";
-import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
+import type { ContextMenuItem, ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
 import { getMessages, msg, part, plural } from "gt-react";
 
 import { newMessageId } from "../../lib/utils";
@@ -45,34 +46,53 @@ function ensurePageHideFlush() {
   });
 }
 
-/** Shows the context menu for an open bot to-do and queues deletion (confirming only when it has open sub-to-dos). */
+type BotTodoContextMenuAction = "mention" | "delete";
+
+/** Shows the context menu for a bot to-do: mention (for review items) and delete (for unclosed items). */
 export async function openBotTodoContextMenu(input: {
   readonly botRef: ScopedThreadRef;
   readonly todo: BotTodo;
   readonly rawTodos: BotTodoTree | null;
   readonly canDelete: boolean;
+  readonly canMention?: boolean;
+  readonly onMention?: ((todo: BotTodo) => void) | undefined;
   readonly position: { readonly x: number; readonly y: number };
   readonly source: ContextMenuSource;
 }): Promise<void> {
   const api = readLocalApi();
   if (!api) return;
   const m = await getMessages();
+  const menuItems: ContextMenuItem<BotTodoContextMenuAction>[] = [];
+  if (input.onMention !== undefined) {
+    menuItems.push({
+      id: "mention",
+      label: m(msg({ context: "verb, mention a review to-do in the bot composer" })`Mention this`),
+      icon: "message-square",
+      disabled: input.canMention !== true,
+    });
+  }
+  if (canDeleteBotTodo(input.todo)) {
+    menuItems.push({
+      id: "delete",
+      label: m(msg({ context: "verb, delete the to-do" })`Delete`),
+      icon: "trash",
+      destructive: true,
+      ...(menuItems.length > 0 ? { separatorBefore: true } : {}),
+      disabled: !input.canDelete,
+    });
+  }
+  if (menuItems.length === 0) return;
+
   const clicked = await settlePromise(() =>
-    api.contextMenu.show(
-      [
-        {
-          id: "delete",
-          label: m(msg({ context: "verb, delete the to-do" })`Delete`),
-          icon: "trash",
-          destructive: true,
-          disabled: !input.canDelete,
-        },
-      ],
-      input.position,
-      input.source,
-    ),
+    api.contextMenu.show(menuItems, input.position, input.source),
   );
-  if (clicked._tag === "Failure" || clicked.value !== "delete" || !input.canDelete) return;
+  if (clicked._tag === "Failure" || clicked.value === null) return;
+  if (clicked.value === "mention") {
+    if (input.canMention === true) input.onMention?.(input.todo);
+    return;
+  }
+  if (clicked.value !== "delete" || !input.canDelete) return;
+
   const items = collectBotTodosToDelete(input.todo);
   if (items.length === 0) return;
   const childCount = botTodoOpenDescendantCount(input.todo);

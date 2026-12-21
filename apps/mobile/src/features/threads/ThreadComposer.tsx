@@ -71,6 +71,7 @@ import {
   rememberComposerDraftSelection,
   setComposerDraftText,
   composerContextImportsAtom,
+  composerDraftFocusRequestAtom,
   getComposerDraftAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
@@ -749,6 +750,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   useEffect(() => {
     if (autoFocus) inputRef.current?.focus();
   }, [autoFocus, inputRef]);
+
+  const focusRequest = useAtomValue(composerDraftFocusRequestAtom(composerDraftKey));
+  const lastFocusRequestRef = useRef(focusRequest);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the native editor when an external action (such as mentioning a bot to-do) targets this composer
+  useEffect(() => {
+    if (focusRequest > lastFocusRequestRef.current) {
+      lastFocusRequestRef.current = focusRequest;
+      inputRef.current?.focus();
+    }
+  }, [focusRequest, inputRef]);
 
   const onPressPreview = (source: FilePreviewSource) => {
     wasExpandedBeforePreviewRef.current = isFocused;
