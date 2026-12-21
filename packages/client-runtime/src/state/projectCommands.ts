@@ -290,6 +290,12 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    closeBotTodos: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bot:close-todos",
+      tag: WS_METHODS.botCloseTodos,
+      scheduler: fileScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,

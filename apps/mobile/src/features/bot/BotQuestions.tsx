@@ -12,6 +12,7 @@ import {
   botQuestionKey,
   botQuestionsByMessage,
   botQuestionsWaiting,
+  botTodoFileRevisionAtom,
   formatBotQuestionAnswers,
   withBotAnswersSent,
   withoutBotAnswersSent,
@@ -60,6 +61,7 @@ import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
 
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];
 const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> = new Map();
+const NO_BOT_FILE_REVISION = Atom.make(0);
 const EMPTY_THREAD_HISTORY_ATOM = Atom.make<EnvironmentThreadState["history"]>(
   EMPTY_ENVIRONMENT_THREAD_STATE.history,
 ).pipe(Atom.withLabel("mobile-bot-questions-history:empty"));
@@ -90,6 +92,11 @@ export function useBotFolderFile(
   }
   const revision =
     revisionState.environmentId === environmentId ? revisionState.revision : runEndedAt;
+  const localRevision = useAtomValue(
+    environmentId === null ? NO_BOT_FILE_REVISION : botTodoFileRevisionAtom(environmentId),
+  );
+  const effectiveRevision =
+    localRevision === 0 ? revision : `${revision ?? ""}:local:${localRevision}`;
   return useEnvironmentQuery(
     environmentId === null || botFolder === null
       ? null
@@ -98,7 +105,7 @@ export function useBotFolderFile(
             environmentId,
             input: { cwd: botFolder, relativePath, allowMissing: true },
           }),
-          revision,
+          effectiveRevision,
         ),
   );
 }

@@ -1,57 +1,57 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   BOT_TODO_FILE,
+  appendBotTodoMention,
   applyPendingBotTodoCloses,
   applyPendingBotTodoDeletes,
-  areAllReviewBotTodosStaged,
-  botTodoCloseDraftsAtom,
-  botTodoCloseSendingAtom,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
+  collectBotTodosToClose,
+  collectReviewSectionBotTodoIds,
   countReviewBotTodos,
-  countStagedBotTodosToClose,
   createBotTodoCloser,
   parseBotTodoTree,
   reviewBotTodoIds,
-  stagedBotTodoCloseDisplayIds,
-  toggleAllReviewBotTodoCloseDrafts,
-  toggleBotTodoCloseDraft,
   type BotTodo,
   type BotTodoTree,
 } from "@t3tools/client-runtime/state/bot-work";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AtomRegistry } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 
-import { newMessageId } from "../../lib/utils";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readThreadShell, useQuietThreadShell } from "../../state/entities";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { useQuietThreadShell } from "../../state/entities";
+import { projectEnvironment } from "../../state/projects";
 import { toastManager } from "../ui/toast";
 import { useBotFileRevision, useBotFolderFile } from "./BotQuestions";
 
-const webBotTodoCloser = createBotTodoCloser({
-  registry: appAtomRegistry,
-  readShell: readThreadShell,
-  readQueuedRuns: (ref) =>
-    appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref))?.queuedRuns ?? [],
-  startTurn: (args) =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, args, {
-      label: "close review bot to-dos",
-      reportFailure: false,
-    }),
-  editQueuedRun: (args) =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, args, {
-      label: "update queued closed bot to-dos",
-      reportFailure: false,
-    }),
-  newMessageId,
-});
+const closersByRegistry = new WeakMap<
+  AtomRegistry.AtomRegistry,
+  ReturnType<typeof createBotTodoCloser>
+>();
+
+function botTodoCloserFor(registry: AtomRegistry.AtomRegistry) {
+  let closer = closersByRegistry.get(registry);
+  if (closer === undefined) {
+    closer = createBotTodoCloser({
+      registry,
+      closeTodos: (args) =>
+        runAtomCommand(registry, projectEnvironment.closeBotTodos, args, {
+          label: "close review bot to-dos",
+          reportFailure: false,
+        }),
+    });
+    closersByRegistry.set(registry, closer);
+  }
+  return closer;
+}
 
 /** Reads the bot's to-do list with optimistic deletions and review closes applied. */
 export function useBotTodos(botRef: ScopedThreadRef) {
+  const registry = useContext(RegistryContext);
   const botShell = useQuietThreadShell(botRef);
   const revision = useBotFileRevision(botShell);
   const todoFile = useBotFolderFile(botRef.environmentId, BOT_TODO_FILE, revision);
@@ -63,9 +63,9 @@ export function useBotTodos(botRef: ScopedThreadRef) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes optimistic close state once the list file confirms the item left review
   useEffect(() => {
     if (rawTodos !== null) {
-      webBotTodoCloser.prune(botRef.environmentId, reviewBotTodoIds(rawTodos));
+      botTodoCloserFor(registry).prune(botRef.environmentId, reviewBotTodoIds(rawTodos));
     }
-  }, [botRef.environmentId, rawTodos]);
+  }, [botRef.environmentId, rawTodos, registry]);
 
   const todos =
     rawTodos === null
@@ -84,54 +84,43 @@ export function useBotTodos(botRef: ScopedThreadRef) {
   };
 }
 
-/** Reads and updates staged review-close selections for `environmentId`, scoped to views that render them. */
-export function useWebBotTodoCloseDrafts(environmentId: EnvironmentId, todos: BotTodoTree | null) {
-  const draftsAtom = botTodoCloseDraftsAtom(environmentId);
-  const drafts = useAtomValue(draftsAtom);
-  const setDrafts = useAtomSet(draftsAtom);
-  const sending = useAtomValue(botTodoCloseSendingAtom(environmentId));
+/** Closes review to-dos directly via `bot.closeTodos` without sending any chat message. */
+export function useWebBotTodoClose(environmentId: EnvironmentId, rawTodos: BotTodoTree | null) {
+  const registry = useContext(RegistryContext);
+  const canClose = useAtomValue(projectEnvironment.closeBotTodos.permissionAtom(environmentId));
+
+  const closeIds = async (todoIds: ReadonlyArray<string>): Promise<boolean> => {
+    if (todoIds.length === 0) return false;
+    const result = await botTodoCloserFor(registry).close({
+      environmentId,
+      todoIds,
+      ...(rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(rawTodos) }),
+    });
+    if (result._tag !== "failure") return result._tag === "success";
+    const m = await getMessages();
+    const title =
+      result.closedIds.length > 1
+        ? m(msg("Could not close the to-dos."))
+        : m(msg("Could not close the to-do."));
+    const detail = thrownErrorMessage(result.error, m);
+    toastManager.add({
+      type: "error",
+      title,
+      ...(detail === null ? {} : { description: detail }),
+    });
+    return false;
+  };
+
   return {
-    stagedDisplayIds: stagedBotTodoCloseDisplayIds(todos, drafts),
-    stagedCount: countStagedBotTodosToClose(todos, drafts),
-    allReviewStaged: areAllReviewBotTodosStaged(todos, drafts),
-    sending,
-    toggleDraft: (tree: BotTodoTree, todo: BotTodo) => {
-      setDrafts((current) => toggleBotTodoCloseDraft(tree, current, todo));
-    },
-    toggleAllReviewDrafts: (tree: BotTodoTree) => {
-      setDrafts((current) => toggleAllReviewBotTodoCloseDrafts(tree, current));
-    },
-    discardDrafts: () => {
-      setDrafts((current) => (current.size > 0 ? new Set<string>() : current));
-    },
+    canClose,
+    closeTodo: (todo: BotTodo) => closeIds(collectBotTodosToClose(todo)),
+    closeAllReviewTodos: (tree: BotTodoTree) => closeIds(collectReviewSectionBotTodoIds(tree)),
   };
 }
 
-/**
- * Sends all staged review to-do closes in one batched `[t3-todos v1]` message.
- * Reverts optimistic state and restores the staged selection if sending fails, returning the error text.
- */
-export async function sendWebBotTodoCloseDrafts(input: {
-  readonly botRef: ScopedThreadRef;
-  readonly todos: BotTodoTree;
-  readonly rawTodos: BotTodoTree | null;
-}): Promise<string | null> {
-  const result = await webBotTodoCloser.sendDrafts({
-    botRef: input.botRef,
-    tree: input.todos,
-    ...(input.rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(input.rawTodos) }),
-  });
-  if (result._tag !== "failure") return null;
-  const m = await getMessages();
-  const title =
-    result.closedIds.length > 1
-      ? m(msg("Could not close the to-dos."))
-      : m(msg("Could not close the to-do."));
-  const detail = thrownErrorMessage(result.error, m);
-  toastManager.add({
-    type: "error",
-    title,
-    ...(detail === null ? {} : { description: detail }),
-  });
-  return detail === null ? title : `${title} ${detail}`;
+/** Inserts a to-do mention into the bot thread's composer draft without sending a message. */
+export function mentionWebBotTodo(botRef: ScopedThreadRef, todo: BotTodo): void {
+  const store = useComposerDraftStore.getState();
+  const currentPrompt = store.getComposerDraft(botRef)?.prompt ?? "";
+  store.setPrompt(botRef, appendBotTodoMention(currentPrompt, todo));
 }

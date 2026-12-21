@@ -191,6 +191,7 @@ import {
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
+  composerDraftFocusRequestAtom,
   composerDraftsAtom,
   composerCloudDraftsAtom,
   createNewTaskDraft,
@@ -216,6 +217,7 @@ import {
   cutComposerDraftImageIds,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
+  requestComposerDraftFocus,
   setComposerDraftAttachmentUpload,
   waitForComposerDraftsLoaded,
   stickyComposerModelSelectionAtom,
@@ -1908,4 +1910,13 @@ it("preserves every rewind attachment when another draft import fills the cap du
   expect(merged.rewind?.attachments).toHaveLength(101);
   expect(merged.rewind?.text).toBe("Unsent\n\nRestored");
   expect(merged.rewind?.attachments.at(-1)).toBe(incoming);
+});
+
+it("increments composerDraftFocusRequestAtom when external composer focus is requested", () => {
+  const key = "env-mobile:bot-env-mobile";
+  const before = appAtomRegistry.get(composerDraftFocusRequestAtom(key));
+  requestComposerDraftFocus(key);
+  expect(appAtomRegistry.get(composerDraftFocusRequestAtom(key))).toBe(before + 1);
+  requestComposerDraftFocus(key);
+  expect(appAtomRegistry.get(composerDraftFocusRequestAtom(key))).toBe(before + 2);
 });
