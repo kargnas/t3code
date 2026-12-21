@@ -1466,8 +1466,9 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
 
   const settledReplyText =
     "All set on mbp-m4. The server restarted cleanly and every health check is green across the pool.";
+  const hiddenPlainReplyText = "Hidden plain assistant output without send_message.";
   const rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
-    makeUserRow(0, run1, "el-user-1", "Show plain assistant message"),
+    makeUserRow(0, run1, "el-user-1", "Show sent message without emotion metadata"),
     {
       position: 1,
       visibility: "local",
@@ -1488,15 +1489,45 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
         startedAt: AT,
         completedAt: AT,
         updatedAt: AT,
+        type: "dynamic_tool",
+        toolName: "send_to_user",
+        input: {
+          message: "Sent reply without send_message metadata for left-edge alignment baseline.",
+        },
+        output: {
+          sentMessage: "Sent reply without send_message metadata for left-edge alignment baseline.",
+        },
+      },
+    },
+    {
+      position: 2,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("el-hidden-plain-assistant"),
+      item: {
+        id: TurnItemId.make("el-hidden-plain-assistant"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 3,
+        status: "completed",
+        title: null,
+        startedAt: AT,
+        completedAt: AT,
+        updatedAt: AT,
         type: "assistant_message",
-        messageId: MessageId.make("el-plain-assistant-msg"),
-        text: "Plain assistant reply without send_message metadata for left-edge alignment baseline.",
+        messageId: MessageId.make("el-hidden-plain-assistant-msg"),
+        text: hiddenPlainReplyText,
         streaming: false,
       },
     },
-    makeUserRow(2, run2, "el-user-2", "Check port 54551"),
+    makeUserRow(3, run2, "el-user-2", "Check port 54551"),
     {
-      position: 3,
+      position: 4,
       visibility: "local",
       sourceThreadId: threadId,
       sourceItemId: TurnItemId.make("el-update-concerned"),
@@ -1509,7 +1540,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
         providerTurnId: null,
         nativeItemRef: null,
         parentItemId: null,
-        ordinal: 4,
+        ordinal: 5,
         status: "completed",
         title: null,
         startedAt: AT,
@@ -1530,7 +1561,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
       },
     },
     {
-      position: 4,
+      position: 5,
       visibility: "local",
       sourceThreadId: threadId,
       sourceItemId: TurnItemId.make("el-final-apologetic"),
@@ -1543,7 +1574,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
         providerTurnId: null,
         nativeItemRef: null,
         parentItemId: null,
-        ordinal: 5,
+        ordinal: 6,
         status: "completed",
         title: null,
         startedAt: AT,
@@ -1563,9 +1594,9 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
         },
       },
     },
-    makeUserRow(5, run3, "el-user-3", "Retry restart"),
+    makeUserRow(6, run3, "el-user-3", "Retry restart"),
     {
-      position: 6,
+      position: 7,
       visibility: "local",
       sourceThreadId: threadId,
       sourceItemId: TurnItemId.make("el-settled-sent"),
@@ -1578,7 +1609,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
         providerTurnId: settledTurnId,
         nativeItemRef: null,
         parentItemId: null,
-        ordinal: 7,
+        ordinal: 8,
         status: "completed",
         title: null,
         startedAt: AT,
@@ -1599,7 +1630,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
       },
     },
     {
-      position: 7,
+      position: 8,
       visibility: "local",
       sourceThreadId: threadId,
       sourceItemId: TurnItemId.make("el-settled-assistant"),
@@ -1612,7 +1643,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
         providerTurnId: settledTurnId,
         nativeItemRef: null,
         parentItemId: null,
-        ordinal: 8,
+        ordinal: 9,
         status: "completed",
         title: null,
         startedAt: AT,
@@ -1730,7 +1761,8 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
       return found;
     });
 
-    // 1. Plain assistant bubble has no emotion dot.
+    // 1. Plain assistant_message stays hidden, while the send_to_user baseline bubble has no emotion dot.
+    expect(surface.textContent).not.toContain(hiddenPlainReplyText);
     expect(bubbles[0]!.querySelector('[data-slot="bot-emotion-dot"]')).toBeNull();
     const plainBubbleRect = bubbles[0]!.getBoundingClientRect();
     const plainBodyRect = bubbles[0]!

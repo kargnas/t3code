@@ -297,9 +297,6 @@ export function FloatingBotFeed({
   const derivedBubbles = deriveFloatingBotBubbles({
     visibleTurnItems,
     optimisticMessages,
-    unfinishedRunIds: new Set(
-      projection?.runs.flatMap((run) => (run.status === "completed" ? [] : [run.id])),
-    ),
     resolve: m,
   });
   const bubbles = pane

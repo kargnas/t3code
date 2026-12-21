@@ -129,14 +129,10 @@ function providerError(
   };
 }
 
-function bubblesOf(
-  items: ReadonlyArray<OrchestrationV2TurnItem>,
-  unfinishedRunIds: ReadonlyArray<RunId> = [],
-) {
+function bubblesOf(items: ReadonlyArray<OrchestrationV2TurnItem>) {
   return deriveFloatingBotBubbles({
     visibleTurnItems: items.map((item, index) => makeProjectedRow(item, index + 1)),
     optimisticMessages: [],
-    unfinishedRunIds: new Set(unfinishedRunIds),
   }).map((bubble) =>
     bubble.kind === "error"
       ? bubble.message
@@ -179,7 +175,6 @@ describe("floatingBotTimeline", () => {
           createdAt: "2026-12-18T12:01:00Z",
         },
       ],
-      unfinishedRunIds: new Set(),
     });
 
     expect(bubbles).toMatchObject([
@@ -195,16 +190,14 @@ describe("floatingBotTimeline", () => {
     ]);
   });
 
-  it("shows a reply the bot left as plain text once its run completed, as synced and older history holds", () => {
+  it("hides plain assistant text even after completed runs and shows only send_message replies", () => {
     const local = [
       userMessage(baseFields("u1", 1), "오늘 일정 알려줘"),
       assistantMessage(baseFields("a1", 2), "캘린더를 확인하겠습니다."),
       assistantMessage(baseFields("a2", 3), "오늘은 회의가 두 건 있습니다."),
     ];
-    expect(bubblesOf(local, [RUN_ID])).toEqual(["오늘 일정 알려줘"]);
-    expect(bubblesOf(local)).toEqual(["오늘 일정 알려줘", "오늘은 회의가 두 건 있습니다."]);
+    expect(bubblesOf(local)).toEqual(["오늘 일정 알려줘"]);
 
-    // A message that steers the run does not end the exchange, so the text before it is no reply.
     const turn = { providerTurnId: "turn-2" as ProviderTurnId };
     expect(
       bubblesOf([
@@ -227,13 +220,15 @@ describe("floatingBotTimeline", () => {
         sendMessage(baseFields("dt1", 4), "진행 상황입니다.", false),
         assistantMessage(baseFields("a3", 5), "마지막 답입니다."),
       ]),
-    ).toEqual([
-      "다른 Mac에서 보낸 질문",
-      "다른 Mac에서 한 답",
-      "이어서 질문",
-      "진행 상황입니다.",
-      "마지막 답입니다.",
-    ]);
+    ).toEqual(["다른 Mac에서 보낸 질문", "이어서 질문", "진행 상황입니다."]);
+
+    expect(
+      bubblesOf([
+        userMessage(baseFields("u3", 1), "확인해 줘"),
+        sendMessage(baseFields("dt2", 2, turn), "완료했습니다.", true),
+        assistantMessage(baseFields("a4", 3, turn), "별도 일반 텍스트 출력"),
+      ]),
+    ).toEqual(["확인해 줘", "완료했습니다."]);
   });
 
   it("merges an error that repeats with no bubble in between into one bubble that counts it", () => {
@@ -260,7 +255,6 @@ describe("floatingBotTimeline", () => {
       deriveFloatingBotBubbles({
         visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
         optimisticMessages: [],
-        unfinishedRunIds: new Set(),
       }),
     ).toMatchObject([
       { kind: "user", text: "상태 알려줘" },
@@ -306,7 +300,6 @@ describe("floatingBotTimeline", () => {
       deriveFloatingBotBubbles({
         visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
         optimisticMessages: [],
-        unfinishedRunIds: new Set(),
       }),
     ).toMatchObject([
       { kind: "user", text: "상태 알려줘" },
@@ -349,7 +342,6 @@ describe("floatingBotTimeline", () => {
         ),
       ],
       optimisticMessages: [],
-      unfinishedRunIds: new Set(),
     });
     if (bubble?.kind !== "user") throw new Error("expected a user bubble");
 
@@ -408,17 +400,24 @@ describe("floatingBotTimeline", () => {
     );
     const run1 = RunId.make("run-exact");
     const run2 = RunId.make("run-sent");
+    const turn1 = "turn-exact" as ProviderTurnId;
     const visibleTurnItems = [
       makeProjectedRow(userMessage(baseFields("u1", 1, { runId: run1 }), "Merge it"), 0),
-      makeProjectedRow(assistantMessage(baseFields("a1", 2, { runId: run1 }), "Merged."), 1),
-      makeProjectedRow(userMessage(baseFields("u2", 3, { runId: run2 }), "Deploy it"), 2),
-      makeProjectedRow(sendMessage(baseFields("s2", 4, { runId: run2 }), "Deployed.", true), 3),
-      makeProjectedRow(assistantMessage(baseFields("a2", 5, { runId: run2 }), "Sent."), 4),
+      makeProjectedRow(
+        sendMessage(baseFields("s1", 2, { runId: run1, providerTurnId: turn1 }), "Merged.", true),
+        1,
+      ),
+      makeProjectedRow(
+        assistantMessage(baseFields("a1", 3, { runId: run1, providerTurnId: turn1 }), "Merged."),
+        2,
+      ),
+      makeProjectedRow(userMessage(baseFields("u2", 4, { runId: run2 }), "Deploy it"), 3),
+      makeProjectedRow(sendMessage(baseFields("s2", 5, { runId: run2 }), "Deployed.", true), 4),
+      makeProjectedRow(assistantMessage(baseFields("a2", 6, { runId: run2 }), "Sent."), 5),
     ];
     const bubbles = deriveFloatingBotBubbles({
       visibleTurnItems,
       optimisticMessages: [],
-      unfinishedRunIds: new Set(),
     });
 
     expect(
@@ -462,12 +461,24 @@ describe("floatingBotTimeline", () => {
     const startedAt = DateTime.makeUnsafe("2026-12-18T12:00:00.000Z");
     const finishedAt = DateTime.makeUnsafe("2026-12-18T12:02:30.000Z");
     const laterErrorAt = DateTime.makeUnsafe("2026-12-18T12:05:00.000Z");
+    const turn = { providerTurnId: "turn-timestamps" as ProviderTurnId };
     const rows: OrchestrationV2TurnItem[] = [
-      userMessage({ ...baseFields("u1", 1), startedAt, updatedAt: startedAt }, "Check status"),
-      assistantMessage({ ...baseFields("a1", 2), startedAt, updatedAt: finishedAt }, "All good."),
-      providerError({ ...baseFields("e1", 3), startedAt, updatedAt: startedAt }, "Rate limited"),
+      userMessage(
+        { ...baseFields("u1", 1, turn), startedAt, updatedAt: startedAt },
+        "Check status",
+      ),
+      sendMessage(
+        { ...baseFields("s1", 2, turn), startedAt, updatedAt: startedAt },
+        "All good.",
+        true,
+      ),
+      assistantMessage(
+        { ...baseFields("a1", 3, turn), startedAt, updatedAt: finishedAt },
+        "All good.",
+      ),
+      providerError({ ...baseFields("e1", 4), startedAt, updatedAt: startedAt }, "Rate limited"),
       providerError(
-        { ...baseFields("e2", 4), startedAt: laterErrorAt, updatedAt: laterErrorAt },
+        { ...baseFields("e2", 5), startedAt: laterErrorAt, updatedAt: laterErrorAt },
         "Rate limited",
       ),
     ];
@@ -475,7 +486,6 @@ describe("floatingBotTimeline", () => {
     const bubbles = deriveFloatingBotBubbles({
       visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
       optimisticMessages: [],
-      unfinishedRunIds: new Set(),
     });
 
     expect(bubbles).toMatchObject([

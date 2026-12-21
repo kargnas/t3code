@@ -2206,11 +2206,18 @@ describe("buildThreadFeed", () => {
       ...base(name, at(second), second),
       runId: RunId.make(run),
     });
-    const say = (run: string, name: string, second: number): OrchestrationV2TurnItem => ({
+    const say = (
+      run: string,
+      name: string,
+      second: number,
+      text = name,
+      providerTurnId: ProviderTurnId | null = null,
+    ): OrchestrationV2TurnItem => ({
       ...assistantMessage(at(second)),
       ...inRun(run, name, second),
+      providerTurnId,
       messageId: MessageId.make(name),
-      text: name,
+      text,
     });
     const ask = (
       run: string,
@@ -2229,12 +2236,15 @@ describe("buildThreadFeed", () => {
       name: string,
       second: number,
       final: boolean,
+      text = name,
+      providerTurnId: ProviderTurnId | null = null,
     ): OrchestrationV2TurnItem => ({
       ...inRun(run, name, second),
+      providerTurnId,
       type: "dynamic_tool",
       toolName: "mcp__t3-code__send_message",
       input: {},
-      output: { sentMessage: name, emotion: { label: "happy" }, final },
+      output: { sentMessage: text, emotion: { label: "happy" }, final },
     });
     const fail = (run: string, name: string, second: number, message: string) =>
       ({
@@ -2249,7 +2259,6 @@ describe("buildThreadFeed", () => {
     });
     const rows = (
       items: ReadonlyArray<OrchestrationV2TurnItem>,
-      unfinished: ReadonlyArray<string> = [],
       latestRun: ThreadFeedLatestRun | null = null,
     ) =>
       deriveThreadFeedPresentation(
@@ -2263,7 +2272,7 @@ describe("buildThreadFeed", () => {
         {
           toolCallVisibility: "showAll",
           revealedMessageId: null,
-          botCleanView: { unfinishedRunIds: new Set(unfinished.map((run) => RunId.make(run))) },
+          botCleanView: true,
         },
       ).map((row) =>
         row.type === "activity-group"
@@ -2275,6 +2284,7 @@ describe("buildThreadFeed", () => {
               : row.type,
       );
 
+    const settledTurn = ProviderTurnId.make("bot-clean-settled-turn");
     const plain = [ask("a", "asked", 1), step("a", "step", 2), say("a", "plain reply", 3)];
     const fromAgent = [ask("b", "agent prompt", 4, "agent"), say("b", "agent reply", 5)];
     const sent = [
@@ -2282,37 +2292,69 @@ describe("buildThreadFeed", () => {
       send("c", "update", 7, false),
       say("c", "aside", 8),
       send("c", "final", 9, true),
+      say("c", "trailing plain text", 10),
     ];
+    const settledSent: ReadonlyArray<OrchestrationV2TurnItem> = [
+      ask("g", "settled ask", 11),
+      send("g", "settled-sent", 12, true, "settled reply", settledTurn),
+      say("g", "settled-say", 13, "settled reply", settledTurn),
+    ];
+    const updateOnly = [
+      ask("h", "status ask", 14),
+      send("h", "still checking", 15, false),
+      say("h", "plain wrap-up", 16),
+    ];
+    const secretRequest: OrchestrationV2TurnItem = {
+      ...inRun("i", "secret-1", 17),
+      type: "secret_request",
+      secretStatus: "pending",
+      label: "API key",
+      reason: "Authenticate with the service",
+      delivery: "file",
+    };
     // A task that fails the same way on every run leaves nothing between its errors.
     const failures = [
-      ask("d", "task 1", 10, "agent"),
-      fail("d", "down-1", 11, "Provider is down"),
-      ask("e", "task 2", 12, "agent"),
-      fail("e", "down-2", 13, "Provider is down"),
-      ask("f", "task 3", 14, "agent"),
-      fail("f", "down-3", 15, "Provider is down"),
-      fail("f", "other", 16, "Out of memory"),
+      ask("d", "task 1", 18, "agent"),
+      fail("d", "down-1", 19, "Provider is down"),
+      ask("e", "task 2", 20, "agent"),
+      fail("e", "down-2", 21, "Provider is down"),
+      ask("f", "task 3", 22, "agent"),
+      fail("f", "down-3", 23, "Provider is down"),
+      fail("f", "other", 24, "Out of memory"),
     ];
-    expect(rows([...plain, ...fromAgent, ...sent, ...failures])).toEqual([
+    expect(
+      rows([
+        ...plain,
+        ...fromAgent,
+        ...sent,
+        ...settledSent,
+        ...updateOnly,
+        secretRequest,
+        ...failures,
+      ]),
+    ).toEqual([
       "asked",
-      "plain reply",
       "asked again",
       "sent:update",
       "sent:final",
+      "settled ask",
+      "settled reply",
+      "status ask",
+      "sent:still checking",
+      "local:thread-1:secret-1x1",
       "local:thread-1:down-1x3",
       "local:thread-1:otherx1",
     ]);
-    // A stopped run left no reply, and a run's text is none while it goes on.
-    expect(rows(plain, ["a"])).toEqual(["asked"]);
+    // Plain assistant text stays hidden both while running and after completion.
     const running = (run: string) => ({
       runId: RunId.make(run),
       status: "running" as const,
       startedAt: at(1),
       completedAt: null,
     });
-    expect(rows(plain, ["a"], running("a"))).toEqual(["asked", "thinking"]);
+    expect(rows(plain, running("a"))).toEqual(["asked", "thinking"]);
     // After its final reply the bot only repeats that text to end the run.
-    expect(rows(sent, ["c"], running("c"))).toEqual(["asked again", "sent:update", "sent:final"]);
+    expect(rows(sent, running("c"))).toEqual(["asked again", "sent:update", "sent:final"]);
   });
 });
 
