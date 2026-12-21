@@ -1,5 +1,7 @@
 # T3 Code
 
+> **Fork (`kargnas/t3code`):** Read [AGENTS-fork.md](AGENTS-fork.md) before starting work — especially **Delivering fork changes** (PR on `kargnas/t3code` with `gh pr create --repo kargnas/t3code`, self-merge, desktop release via `scripts/fork-release-desktop.sh`, and Mac install via `scripts/fork-install-desktop.sh`), **Syncing with upstream**, and **Fork patches**. `CLAUDE.md` loads it automatically, but harnesses that read only `AGENTS.md` do not.
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
