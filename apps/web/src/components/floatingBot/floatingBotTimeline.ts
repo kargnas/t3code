@@ -87,69 +87,10 @@ export type FloatingBotBubble =
     };
 
 type UserMessageItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
-type AssistantMessageItem = Extract<
-  OrchestrationV2TurnItem,
-  { readonly type: "assistant_message" }
->;
 
 /** A message a person wrote, as bot sync also tells it from a prompt an agent or a task sent. */
 function isWrittenByUser(item: UserMessageItem): boolean {
   return item.createdBy === "user" && item.scheduledTaskId === undefined;
-}
-
-/** A message that joined the run in progress instead of opening an exchange of its own. */
-function isSteer(item: UserMessageItem): boolean {
-  return item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer";
-}
-
-/**
- * The replies the bot left as plain text, at most one per exchange: the last text after a message
- * the user wrote, when the bot ended that exchange without sending its reply. History from another
- * machine and from before `send_message` holds only such replies.
- */
-function unsentReplyItemIds(
-  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  sentReplyMeta: ReadonlyMap<string, BotSentMessageMeta>,
-  unfinishedRunIds: ReadonlySet<string>,
-): ReadonlySet<string> {
-  const ids = new Set<string>();
-  // Loaded history can begin after the message that opened its first exchange.
-  let askedByUser = true;
-  let replySent = false;
-  let lastText: AssistantMessageItem | null = null;
-  const closeExchange = () => {
-    if (askedByUser && !replySent && lastText !== null) ids.add(lastText.id);
-    replySent = false;
-    lastText = null;
-  };
-  for (const { item } of rows) {
-    if (item.type === "user_message") {
-      if (isSteer(item)) {
-        askedByUser ||= isWrittenByUser(item);
-      } else {
-        closeExchange();
-        askedByUser = isWrittenByUser(item);
-      }
-    } else if (item.type === "assistant_message") {
-      if (sentReplyMeta.has(item.id)) {
-        replySent = true;
-      } else if (
-        !item.streaming &&
-        item.text.trim().length > 0 &&
-        (item.runId === null || !unfinishedRunIds.has(item.runId))
-      ) {
-        lastText = item;
-      }
-    } else if (
-      item.type === "dynamic_tool" &&
-      item.status === "completed" &&
-      botMessageFromToolItem(item)?.final === true
-    ) {
-      replySent = true;
-    }
-  }
-  closeExchange();
-  return ids;
 }
 
 /**
@@ -173,8 +114,6 @@ function lastBubbleIndexPast(
 export function deriveFloatingBotBubbles(input: {
   readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly optimisticMessages: ReadonlyArray<FloatingBotOptimisticMessage>;
-  /** Runs that did not complete: still going, stopped, or failed. Their text is no reply. */
-  readonly unfinishedRunIds: ReadonlySet<string>;
   readonly resolve?: MessageResolver;
 }): ReadonlyArray<FloatingBotBubble> {
   const m = input.resolve ?? mSource;
@@ -187,11 +126,6 @@ export function deriveFloatingBotBubbles(input: {
   );
   const sentReplyCopies = botReplyCopyItemIds(input.visibleTurnItems);
   const sentReplyMeta = botReplyMetadataByAssistantItemId(input.visibleTurnItems);
-  const unsentReplies = unsentReplyItemIds(
-    input.visibleTurnItems,
-    sentReplyMeta,
-    input.unfinishedRunIds,
-  );
   const committedMessageIds = new Set<string>();
   const bubbles: FloatingBotBubble[] = [];
 
@@ -243,7 +177,7 @@ export function deriveFloatingBotBubbles(input: {
       });
     } else if (item.type === "assistant_message") {
       const meta = sentReplyMeta.get(item.id);
-      if (meta === undefined && !unsentReplies.has(item.id)) continue;
+      if (meta === undefined) continue;
       bubbles.push({
         kind: "assistant",
         id: item.id,
@@ -251,7 +185,7 @@ export function deriveFloatingBotBubbles(input: {
         runId: item.runId,
         text: item.text,
         streaming: false,
-        ...(meta !== undefined ? { botMessage: meta } : {}),
+        botMessage: meta,
         ...(item.mediaSizes !== undefined ? { mediaSizes: item.mediaSizes } : {}),
         createdAt: DateTime.formatIso(item.updatedAt),
       });

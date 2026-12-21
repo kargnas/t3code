@@ -207,7 +207,6 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import {
-  botCleanViewOf,
   buildThreadFeed,
   createThreadFeedCache,
   threadFeedEntryMatchesSource,
@@ -557,10 +556,7 @@ function ThreadTimelineFeed(
   );
   const [feedCache] = useState(createThreadFeedCache);
   const botCleanViewOn = useAtomValue(botCleanViewAtom);
-  const botCleanView =
-    botCleanViewOn && isBotThreadId(feedProps.threadId)
-      ? botCleanViewOf(structure?.projection ?? null)
-      : undefined;
+  const botCleanView = botCleanViewOn && isBotThreadId(feedProps.threadId);
   const projectedMessages = structure?.projection.messages;
   const pendingCreation =
     pendingCreationMessage !== null &&

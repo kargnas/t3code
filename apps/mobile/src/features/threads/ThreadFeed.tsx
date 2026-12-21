@@ -4961,7 +4961,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onCiteAssistantText: props.onCiteAssistantText,
     formatMessageTime,
     formatClockTime,
-    messagesOnly: props.botCleanView !== undefined,
+    messagesOnly: props.botCleanView === true,
     revealedActionRowId,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
@@ -5098,7 +5098,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     expandedWorkGroups,
     revealedMessageId,
   );
-  const messagesOnly = props.botCleanView !== undefined;
+  const messagesOnly = props.botCleanView === true;
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
   const presentedFeed = useMemo(() => {

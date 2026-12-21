@@ -70,20 +70,13 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
   OrchestrationV2RunStatus,
-  OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
   RunAttemptId,
   ScheduledTaskId,
   TurnItemId,
 } from "@t3tools/contracts";
-import {
-  idleCompactionOf,
-  isCompactionCommandMessage,
-  latestProviderTurnForAttempt,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -2059,9 +2052,9 @@ function presentationRestart(
     !latestRunsEqual(previous.latestRun, latestRun) ||
     previous.activeWorkStartedAt !== activeWorkStartedAt ||
     previous.runlessWorkActive !== runlessWorkActive ||
-    // What the messages-only view keeps depends on the whole exchange, so it never resumes.
-    display.botCleanView !== undefined ||
-    previous.display.botCleanView !== undefined ||
+    // Merged error rows in the messages-only view can change rows before a restart point.
+    display.botCleanView === true ||
+    previous.display.botCleanView === true ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
@@ -2287,55 +2280,6 @@ function isWrittenByUser(message: ThreadFeedMessage): boolean {
   );
 }
 
-/**
- * The bot's replies its messages-only view shows as messages: the final ones it sent, and at most
- * one plain text per exchange, the last after a message the user wrote, when the bot ended that
- * exchange without sending its reply. History from another machine and from before `send_message`
- * holds only such replies. A run that did not complete left no reply.
- */
-function botCleanViewReplyIds(
-  feed: ReadonlyArray<ThreadFeedEntry>,
-  unfinishedRunIds: ReadonlySet<RunId>,
-): ReadonlySet<MessageId> {
-  const ids = new Set<MessageId>();
-  // Loaded history can begin after the message that opened its first exchange.
-  let askedByUser = true;
-  let replySent = false;
-  let lastText: MessageId | null = null;
-  const closeExchange = () => {
-    if (askedByUser && !replySent && lastText !== null) ids.add(lastText);
-    replySent = false;
-    lastText = null;
-  };
-  for (const entry of feed) {
-    if (entry.type === "sent-message") {
-      replySent ||= entry.botMessage?.final === true;
-      continue;
-    }
-    if (entry.type !== "message") continue;
-    const { message } = entry;
-    if (message.role === "user") {
-      if (isSteerMessage(message)) {
-        askedByUser ||= isWrittenByUser(message);
-      } else {
-        closeExchange();
-        askedByUser = isWrittenByUser(message);
-      }
-    } else if (message.botMessage !== undefined) {
-      ids.add(message.id);
-      replySent = true;
-    } else if (
-      !message.streaming &&
-      message.text.trim().length > 0 &&
-      (message.runId === null || !unfinishedRunIds.has(message.runId))
-    ) {
-      lastText = message.id;
-    }
-  }
-  closeExchange();
-  return ids;
-}
-
 function failedErrorOf(row: ThreadFeedEntry | undefined) {
   if (row?.type !== "activity-group" || row.activities.length !== 1) return null;
   const item = row.activities[0]!.projectedItem.item;
@@ -2462,48 +2406,9 @@ export interface ThreadFeedDisplay {
   /**
    * The bot's conversation as its messages only: what the user wrote and what the bot sent them,
    * with the requests and errors the user has to see. A run's other text and steps show as the one
-   * working row. It names the runs that did not complete: still going, stopped, or failed.
+   * working row.
    */
-  readonly botCleanView?: ThreadFeedBotCleanView | undefined;
-}
-
-export interface ThreadFeedBotCleanView {
-  readonly unfinishedRunIds: ReadonlySet<RunId>;
-}
-
-const SETTLING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
-  "preparing",
-  "starting",
-  "running",
-  "waiting",
-]);
-
-type RunsProjection = Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">;
-
-const NO_RUNS_BOT_CLEAN_VIEW: ThreadFeedBotCleanView = { unfinishedRunIds: new Set() };
-const botCleanViews = new WeakMap<RunsProjection, ThreadFeedBotCleanView>();
-
-/**
- * `ThreadFeedDisplay.botCleanView` for a thread, the same object for the same projection, so a
- * memoized feed keeps its rows. A run whose provider turn completed is done although the server
- * still settles it: its reply shows when its working row leaves, not a moment later.
- */
-export function botCleanViewOf(projection: RunsProjection | null): ThreadFeedBotCleanView {
-  if (projection === null) return NO_RUNS_BOT_CLEAN_VIEW;
-  const cached = botCleanViews.get(projection);
-  if (cached !== undefined) return cached;
-  const unfinishedRunIds = new Set<RunId>();
-  for (const run of projection.runs) {
-    const done =
-      run.status === "completed" ||
-      (SETTLING_RUN_STATUSES.has(run.status) &&
-        latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status ===
-          "completed");
-    if (!done) unfinishedRunIds.add(run.id);
-  }
-  const view = { unfinishedRunIds };
-  botCleanViews.set(projection, view);
-  return view;
+  readonly botCleanView?: boolean | undefined;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -2615,8 +2520,9 @@ export function deriveThreadFeedPresentation(
     >
   > = [];
   const retainedFeedIndices: number[] = [];
-  const { botCleanView, revealedMessageId } = display;
-  const toolCallVisibility = botCleanView === undefined ? display.toolCallVisibility : "zen";
+  const botCleanView = display.botCleanView === true;
+  const { revealedMessageId } = display;
+  const toolCallVisibility = botCleanView ? "zen" : display.toolCallVisibility;
   const windowsHost = display.windowsHost ?? false;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
@@ -2629,17 +2535,15 @@ export function deriveThreadFeedPresentation(
   );
   const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(groupsByRunId);
   const zenAnswerIds =
-    botCleanView !== undefined
-      ? botCleanViewReplyIds(feed, botCleanView.unfinishedRunIds)
-      : zen
-        ? zenAnswerMessageIds(
-            feed,
-            start,
-            answering,
-            answering ? activeRunId : null,
-            foldRetainedAssistantIds,
-          )
-        : null;
+    !botCleanView && zen
+      ? zenAnswerMessageIds(
+          feed,
+          start,
+          answering,
+          answering ? activeRunId : null,
+          foldRetainedAssistantIds,
+        )
+      : null;
   const trailingActivityGroupIds = new Set<string>();
   for (const [runId, group] of groupsByRunId) {
     if (
@@ -2681,15 +2585,23 @@ export function deriveThreadFeedPresentation(
     ) {
       const shown = activityGroupForVisibility(
         entry,
-        botCleanView === undefined ? toolCallVisibility : "botCleanView",
+        botCleanView ? "botCleanView" : toolCallVisibility,
       );
       if (shown === null) continue;
       entry = shown;
     } else if (
-      botCleanView !== undefined &&
+      botCleanView &&
       entry.type === "message" &&
       entry.message.role === "user" &&
       !isWrittenByUser(entry.message)
+    ) {
+      continue;
+    } else if (
+      botCleanView &&
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      entry.message.id !== revealedMessageId &&
+      entry.message.botMessage === undefined
     ) {
       continue;
     } else if (
@@ -2961,7 +2873,7 @@ export function deriveThreadFeedPresentation(
       );
     }
   }
-  if (botCleanView !== undefined) mergeRepeatedErrorRows(result);
+  if (botCleanView) mergeRepeatedErrorRows(result);
   const lastContentRow = result.at(-1);
   if (liveFold !== null && !liveFoldPlaced) result.push(liveFold);
   const latestRow = result.at(-1);
@@ -2971,7 +2883,7 @@ export function deriveThreadFeedPresentation(
     latestRow.message.streaming;
   // After its final reply the bot only repeats that text to end the run.
   const botReplied =
-    botCleanView !== undefined &&
+    botCleanView &&
     lastContentRow !== undefined &&
     isFinalBotReplyFeedRow(lastContentRow) &&
     activeRunId !== null &&
