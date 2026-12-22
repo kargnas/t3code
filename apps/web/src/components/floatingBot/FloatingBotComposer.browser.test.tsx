@@ -1,4 +1,5 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { botSendFailureAtom } from "@t3tools/client-runtime/state/bot";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentThreadShell,
@@ -34,7 +35,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { useRef, useState } from "react";
+import { useContext, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -46,7 +47,12 @@ import {
   NO_FLOATING_BOT_FEED_FADE,
 } from "~/lib/floatingBotSpring";
 import { isMacPlatform } from "~/lib/utils";
-import { botEnvironmentIdsAtom, botTargetAtom, botWorkspaceRootAtom } from "~/state/bot";
+import {
+  botEnvironmentIdsAtom,
+  botTargetAtom,
+  botWorkspaceRootAtom,
+  floatingBotOutbox,
+} from "~/state/bot";
 import { botSync } from "~/state/botSync";
 import { useQuietThreadShell } from "~/state/entities";
 import {
@@ -67,7 +73,6 @@ import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { FloatingBotComposer } from "./FloatingBotComposer";
 import { FloatingBotFeed } from "./FloatingBotFeed";
-import type { FloatingBotOptimisticMessage } from "./floatingBotTimeline";
 
 const ENVIRONMENT_ID = EnvironmentId.make("env-floating-bot-test");
 const PROJECT_ID = ProjectId.make("project-floating-bot-test");
@@ -432,24 +437,16 @@ function FloatingBotComposerHarness({
   const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
   const shell = useQuietThreadShell(threadRef);
   const status = shell === null ? null : resolveThreadListStatus(shell);
-  const [optimistic, setOptimistic] = useState<ReadonlyArray<FloatingBotOptimisticMessage>>([]);
 
   return (
     <FloatingBotComposer
       threadRef={threadRef}
       status={status}
-      optimisticMessages={optimistic}
       editorRef={editorRef}
       draggable={false}
       dragHandlers={{}}
       menu={null}
       closeButton={null}
-      onOptimisticMessage={(_key, message) => {
-        setOptimistic((current) => [...current, message]);
-      }}
-      onRemoveOptimisticMessage={(_key, messageId) => {
-        setOptimistic((current) => current.filter((item) => item.id !== messageId));
-      }}
       onExpandImage={() => {}}
       onOpenFile={() => {}}
       onError={onError}
@@ -463,6 +460,7 @@ type CapturedTurnInput = Parameters<typeof startComposerTurn.run>[1]["input"];
 async function mountComposerTest(options: {
   readonly shell: EnvironmentThreadShell;
   readonly projection: EnvironmentThreadStructure | null;
+  readonly firstReply?: Promise<void>;
 }) {
   useComposerDraftStore.getState().clearComposerContent(BOT_THREAD_REF);
   const stack = new AsyncDisposableStack();
@@ -485,6 +483,9 @@ async function mountComposerTest(options: {
   stack.use(
     vi.spyOn(startComposerTurn, "run").mockImplementation((_registry, target) => {
       captured.push(target.input);
+      if (captured.length === 1 && options.firstReply) {
+        return Effect.promise(() => options.firstReply!).pipe(Effect.as({ sequence: 1 }));
+      }
       return Effect.succeed({ sequence: captured.length });
     }),
   );
@@ -521,6 +522,7 @@ async function mountComposerTest(options: {
   return {
     editor,
     captured,
+    registry,
     errors,
     updateState,
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
@@ -609,6 +611,9 @@ it("reads live running state after attachment preparation instead of stale idle 
   await harness.editor.click();
   await userEvent.type(harness.editor, "use this screenshot{Enter}");
   await readStarted;
+  await userEvent.type(harness.editor, "next{Enter}");
+  expect(useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.prompt ?? "").toBe("");
+  expect(harness.captured).toHaveLength(0);
 
   const nextRunId = RunId.make("bot-run-next");
   harness.updateState({
@@ -617,8 +622,55 @@ it("reads live running state after attachment preparation instead of stale idle 
   });
   releaseRead();
 
-  await vi.waitFor(() => expect(harness.captured).toHaveLength(1));
+  await vi.waitFor(() => expect(harness.captured).toHaveLength(2));
+  expect(harness.captured[0]?.message.attachments).toHaveLength(1);
+  expect(harness.captured[1]?.message.attachments).toHaveLength(0);
   expect(harness.captured[0]?.dispatchMode).toBe("steer");
+});
+
+it("accepts five messages while a running bot's first dispatch reply is delayed", async () => {
+  const gate = Promise.withResolvers<void>();
+  const rawShell = makeRawBotShell({ status: "running", activeRunId: ACTIVE_RUN_ID });
+  await using harness = await mountComposerTest({
+    shell: presentThreadShell(ENVIRONMENT_ID, rawShell),
+    projection: makeBotProjection({ rawShell, runStatus: "running" }),
+    firstReply: gate.promise,
+  });
+  const texts = ["one", "two", "three", "four", "five"];
+  const nextModel = { ...MODEL_SELECTION, model: "another-model" };
+  await harness.editor.click();
+  try {
+    for (const text of texts) {
+      await userEvent.keyboard(text);
+      await expect.element(page.getByRole("button", { name: "Send message" })).toBeEnabled();
+      if (text === "two") await page.getByRole("button", { name: "Send message" }).click();
+      else await userEvent.keyboard("{Enter}");
+      expect(useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.prompt ?? "").toBe(
+        "",
+      );
+      expect(document.activeElement).toBe(harness.editor.element());
+      if (text === "two") {
+        harness.updateState({
+          shell: makeBotShell({ modelSelection: nextModel }),
+          projection: makeBotProjection({ rawShell, runStatus: "running" }),
+        });
+      }
+    }
+    expect(harness.captured).toHaveLength(1);
+  } finally {
+    gate.resolve();
+  }
+  await vi.waitFor(() => expect(harness.captured.map((turn) => turn.message.text)).toEqual(texts));
+  expect(new Set(harness.captured.map((turn) => turn.message.messageId)).size).toBe(5);
+  expect(new Set(harness.captured.map((turn) => turn.commandId)).size).toBe(5);
+  expect(harness.captured.map((turn) => turn.modelSelection)).toEqual([
+    MODEL_SELECTION,
+    MODEL_SELECTION,
+    nextModel,
+    nextModel,
+    nextModel,
+  ]);
+  expect(harness.captured.every((turn) => turn.dispatchMode === "steer")).toBe(true);
 });
 
 it("steers a rapid second send while the first message is still unprojected", async () => {
@@ -638,6 +690,39 @@ it("steers a rapid second send while the first message is still unprojected", as
 
   expect(harness.captured[0]?.dispatchMode).toBe("auto");
   expect(harness.captured[1]?.dispatchMode).toBe("steer");
+});
+
+it("retries the same request before the next one and leaves Korean composition in the draft", async () => {
+  const gate = Promise.withResolvers<void>();
+  await using harness = await mountComposerTest({
+    shell: makeBotShell({ status: "completed", activeRunId: null }),
+    projection: null,
+    firstReply: gate.promise,
+  });
+  await harness.editor.click();
+  await userEvent.keyboard("first{Enter}next{Enter}");
+  await userEvent.type(harness.editor, "한글");
+  harness.editor.element().dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  gate.reject(new Error("Offline"));
+  const key = scopedThreadKey(BOT_THREAD_REF);
+  const failure = botSendFailureAtom(key);
+  await vi.waitFor(() => expect(harness.registry.get(failure)).not.toBeNull());
+  expect(harness.captured).toHaveLength(1);
+  const retry = harness.registry.get(failure)!.retry;
+  retry();
+  retry();
+  await vi.waitFor(() =>
+    expect(harness.captured.map((turn) => turn.message.text)).toEqual(["first", "first", "next"]),
+  );
+  expect(harness.captured[0]).toEqual(harness.captured[1]);
+  expect(useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.prompt).toBe("한글");
 });
 
 it("keeps idle sends auto and queues when steering is unavailable (compact or stop in flight)", async () => {
@@ -810,7 +895,9 @@ function FloatingBotScrollHarness({
   const fadeRef = useRef(NO_FLOATING_BOT_FEED_FADE);
   const shell = useQuietThreadShell(threadRef);
   const status = shell === null ? null : resolveThreadListStatus(shell);
-  const [optimistic, setOptimistic] = useState<ReadonlyArray<FloatingBotOptimisticMessage>>([]);
+  const registry = useContext(RegistryContext);
+  const key = scopedThreadKey(threadRef);
+  const optimistic = useAtomValue(floatingBotOutbox.messagesAtom(key));
 
   return (
     <div className="flex h-80 w-96 flex-col">
@@ -823,8 +910,7 @@ function FloatingBotScrollHarness({
           optimisticMessages={optimistic}
           working={status === "working" || status === "preparing"}
           onPruneOptimisticMessages={(ids) => {
-            const set = new Set(ids);
-            setOptimistic((current) => current.filter((item) => !set.has(item.id)));
+            floatingBotOutbox.acknowledge(registry, key, new Set(ids));
           }}
           onExpandImage={() => {}}
           onOpenFile={() => {}}
@@ -835,18 +921,11 @@ function FloatingBotScrollHarness({
             <FloatingBotComposer
               threadRef={threadRef}
               status={status}
-              optimisticMessages={optimistic}
               editorRef={editorRef}
               draggable={false}
               dragHandlers={{}}
               menu={null}
               closeButton={null}
-              onOptimisticMessage={(_key, message) => {
-                setOptimistic((current) => [...current, message]);
-              }}
-              onRemoveOptimisticMessage={(_key, messageId) => {
-                setOptimistic((current) => current.filter((item) => item.id !== messageId));
-              }}
               onExpandImage={() => {}}
               onOpenFile={() => {}}
               onError={() => {}}

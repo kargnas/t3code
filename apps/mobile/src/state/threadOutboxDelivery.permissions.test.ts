@@ -1,5 +1,8 @@
+import { botSendFailureAtom } from "@t3tools/client-runtime/state/bot";
+import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   AuthOrchestrationOperateScope,
+  botThreadId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -176,7 +179,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -583,6 +586,53 @@ describe("compaction before a queued send", () => {
 });
 
 describe("queued delivery timing", () => {
+  it("keeps a rejected bot message ahead of four follow-ups without touching the next draft", async () => {
+    setOperateGrant("secondary", true);
+    const threadId = botThreadId(EnvironmentId.make("secondary"));
+    appAtomRegistry.set(state.threadShells, [{ ...state.thread, id: threadId }]);
+    const messages = Array.from({ length: 5 }, (_, index) =>
+      message({
+        threadId,
+        messageId: MessageId.make(`msg-${index}`),
+        commandId: CommandId.make(`command-${index}`),
+        text: `text-${index}`,
+        createdAt: new Date(1000 + index).toISOString(),
+        dispatchMode: "steer",
+      }),
+    );
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    state.start.mockImplementationOnce(async () => {
+      started.resolve();
+      await gate.promise;
+      return AsyncResult.failure(Cause.fail(new Error("Message rejected")));
+    });
+    await state.manager.enqueue(messages[0]!);
+    const first = deliveryAfter(startDelivery);
+    await started.promise;
+    await Promise.all(messages.slice(1).map(state.manager.enqueue));
+    expect(state.start).toHaveBeenCalledOnce();
+    gate.resolve();
+    await first;
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.draftText).toBe("Keep this draft separate");
+    expect(remaining()).toEqual(messages);
+    const failure = appAtomRegistry.get(
+      botSendFailureAtom(scopedThreadKey(messages[0]!.environmentId, threadId)),
+    );
+    expect(failure?.messageId).toBe(messages[0]!.messageId);
+    const delivered = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {
+      if (remaining().length === 0) delivered.resolve();
+    });
+    failure!.retry();
+    failure!.retry();
+    await delivered.promise.finally(release);
+    expect(state.start.mock.calls.map(([call]) => call.input.commandId)).toEqual(
+      [messages[0]!, ...messages].map((entry) => entry.commandId),
+    );
+  });
+
   /** Runs `change`, then resolves once the delivery it starts has settled. */
   async function deliveryAfter(change: () => void): Promise<void> {
     const started = Promise.withResolvers<void>();

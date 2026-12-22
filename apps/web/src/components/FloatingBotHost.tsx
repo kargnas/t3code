@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
@@ -23,6 +23,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -42,7 +43,6 @@ import {
   getFloatingBotHeadroom,
   markFloatingBotClosed,
   readFloatingBotContentSize,
-  setFloatingBotComposerOnly,
   setFloatingBotExpanded,
   setFloatingBotWorkOpen,
   stashFloatingBot,
@@ -86,7 +86,7 @@ import { startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isInsideKeybindingCapture } from "../shortcuts/dispatcher";
-import { botTargetAtom } from "../state/bot";
+import { botTargetAtom, floatingBotOutbox } from "../state/bot";
 import type { ChatFileAttachment } from "../types";
 import { useQuietThreadShell } from "../state/entities";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -112,7 +112,7 @@ import {
   FloatingBotWorkSidebar,
   FloatingBotWorkToggleButton,
 } from "./floatingBot/FloatingBotWorkSidebar";
-import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
+
 import { useBotBubbleThemeStyle } from "./floatingBot/useBotBubbleThemeStyle";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -206,17 +206,6 @@ function createFloatingBotRouter(router: AppRouter): AppRouter {
     return router.navigate(options);
   };
   return Object.create(router, { navigate: { value: navigate } });
-}
-
-/** The local previews an unsent message's bubble shows; the browser keeps each until revoked. */
-function revokeOptimisticPreviews(messages: ReadonlyArray<FloatingBotOptimisticMessage>): void {
-  for (const message of messages) {
-    for (const attachment of message.attachments) {
-      if ("previewUrl" in attachment && attachment.previewUrl?.startsWith("blob:")) {
-        URL.revokeObjectURL(attachment.previewUrl);
-      }
-    }
-  }
 }
 
 function pressTargetAt(
@@ -560,7 +549,7 @@ function FloatingBotAirFloatShell({
     ),
   );
   const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
-  const optimisticMessagesRef = useRef<ReadonlyArray<FloatingBotOptimisticMessage>>([]);
+  const committedPreviewUrls = useRef<string[]>([]);
 
   const openSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
   const stashSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
@@ -607,10 +596,8 @@ function FloatingBotAirFloatShell({
       workAutoHeightened: state.workAutoHeightened,
     }).width;
   });
-  const [optimisticByThread, setOptimisticByThread] = useState<
-    Readonly<Record<string, ReadonlyArray<FloatingBotOptimisticMessage>>>
-  >({});
-  const optimisticMessages = optimisticByThread[threadKey] ?? [];
+  const registry = useContext(RegistryContext);
+  const optimisticMessages = useAtomValue(floatingBotOutbox.messagesAtom(threadKey));
   const workLayout = resolveFloatingBotWorkLayout(panelWidth, workOpen && !isComposerOnly);
   const narrowWorkOverlayRef = useRef(workLayout.narrowOverlay);
 
@@ -1718,63 +1705,21 @@ function FloatingBotAirFloatShell({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the blob previews of the messages sent from this panel when it goes away
   useEffect(
     () => () => {
-      revokeOptimisticPreviews(optimisticMessagesRef.current);
-      optimisticMessagesRef.current = [];
+      for (const url of committedPreviewUrls.current) URL.revokeObjectURL(url);
+      committedPreviewUrls.current = [];
     },
     [],
   );
 
-  const releaseOptimisticMessages = (messageIds: ReadonlySet<string>) => {
-    revokeOptimisticPreviews(
-      optimisticMessagesRef.current.filter((message) => messageIds.has(message.id)),
-    );
-    optimisticMessagesRef.current = optimisticMessagesRef.current.filter(
-      (message) => !messageIds.has(message.id),
-    );
-  };
-
-  const addOptimisticMessage = useStableCallback(
-    (targetThreadKey: string, message: FloatingBotOptimisticMessage) => {
-      if (desktopPanel && useFloatingBotStore.getState().composerOnly) {
-        setFloatingBotComposerOnly(false);
-      }
-      optimisticMessagesRef.current = [...optimisticMessagesRef.current, message];
-      setOptimisticByThread((current) => ({
-        ...current,
-        [targetThreadKey]: [...(current[targetThreadKey] ?? []), message],
-      }));
-    },
-  );
-
-  const removeOptimisticMessage = useStableCallback(
-    (targetThreadKey: string, messageId: string) => {
-      releaseOptimisticMessages(new Set([messageId]));
-      setOptimisticByThread((current) => {
-        const existing = current[targetThreadKey];
-        if (!existing) return current;
-        const next = existing.filter((item) => item.id !== messageId);
-        if (next.length === existing.length) return current;
-        return {
-          ...current,
-          [targetThreadKey]: next,
-        };
-      });
-    },
-  );
-
   const pruneOptimisticMessages = useStableCallback((messageIds: ReadonlyArray<string>) => {
-    const committed = new Set(messageIds);
-    // A sent bubble keeps showing its local previews, so they are released with the panel.
-    setOptimisticByThread((current) => {
-      const existing = current[threadKey];
-      if (!existing || existing.length === 0) return current;
-      const next = existing.filter((item) => !committed.has(item.id));
-      if (next.length === existing.length) return current;
-      return {
-        ...current,
-        [threadKey]: next,
-      };
-    });
+    const committed = floatingBotOutbox.acknowledge(registry, threadKey, new Set(messageIds));
+    for (const message of committed) {
+      for (const attachment of message.attachments) {
+        if ("previewUrl" in attachment && attachment.previewUrl?.startsWith("blob:")) {
+          committedPreviewUrls.current.push(attachment.previewUrl);
+        }
+      }
+    }
   });
 
   const menu = (
@@ -1988,17 +1933,16 @@ function FloatingBotAirFloatShell({
                         <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
                       )}
                       <FloatingBotComposer
+                        key={threadKey}
                         threadRef={threadRef}
                         status={status}
-                        optimisticMessages={optimisticMessages}
                         editorRef={editorRef}
                         draggable={desktopPanel}
                         dragHandlers={dockDragHandlers}
                         menu={menu}
                         workToggle={workToggle}
                         closeButton={closeButton}
-                        onOptimisticMessage={addOptimisticMessage}
-                        onRemoveOptimisticMessage={removeOptimisticMessage}
+
                         onExpandImage={setExpandedImage}
                         onOpenFile={setOpenedFile}
                         onError={showHudError}

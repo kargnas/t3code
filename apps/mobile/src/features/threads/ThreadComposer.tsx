@@ -14,6 +14,7 @@ import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/at
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
+  isBotThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type EnvironmentId,
@@ -711,16 +712,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     nativePasteSubmit;
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
-  const attachmentBlockReason = composerAttachmentUploadBlockReason(
-    {
-      environmentId: props.environmentId,
-      attachments: draftAttachments,
-      connected: props.connectionState === "connected",
-      serverConfig: props.serverConfig,
-      states: uploadStates,
-    },
-    messages,
-  );
+  const attachmentBlockReason =
+    isBotThreadId(props.selectedThread.id) && queuedEdit === null
+      ? null
+      : composerAttachmentUploadBlockReason(
+          {
+            environmentId: props.environmentId,
+            attachments: draftAttachments,
+            connected: props.connectionState === "connected",
+            serverConfig: props.serverConfig,
+            states: uploadStates,
+          },
+          messages,
+        );
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt`Saving…` : null) ??

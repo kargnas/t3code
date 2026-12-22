@@ -289,6 +289,51 @@ describe("thread outbox", () => {
     registry.dispose();
   });
 
+  it("holds an unsaved bot message and its files in place until the same request is durable", async () => {
+    const registry = AtomRegistry.make();
+    const write = vi
+      .fn(async (_message: QueuedThreadMessage) => {})
+      .mockRejectedValueOnce(new Error("disk full"));
+    const manager = createThreadOutboxManager({
+      registry,
+      storage: { load: async () => ({ messages: [], errors: [] }), write, remove: async () => {} },
+      warn: vi.fn(),
+    });
+    const message: QueuedThreadMessage = {
+      ...queuedMessage({
+        threadId: "bot-1",
+        messageId: "first",
+        createdAt: "2026-06-08T10:00:01.000Z",
+      }),
+      attachments: [
+        {
+          id: "photo",
+          type: "image",
+          name: "photo.png",
+          mimeType: "image/png",
+          sizeBytes: 3,
+          fileUri: "file:///documents/photo.png",
+          previewUri: "file:///documents/photo.png",
+        },
+      ],
+    };
+    const queue = () => registry.get(manager.queuedMessagesByThreadKeyAtom)["environment-1:bot-1"]!;
+    await manager.enqueue(message);
+    await manager.enqueue(
+      queuedMessage({
+        threadId: "bot-1",
+        messageId: "second",
+        createdAt: "2026-06-08T10:00:02.000Z",
+      }),
+    );
+    expect(await manager.confirmQueued(queue()[0]!)).toBe(false);
+    await manager.retrySave(message.messageId);
+    expect(await manager.confirmQueued(queue()[0]!)).toBe(true);
+    expect(write).toHaveBeenLastCalledWith(message);
+    expect(queue()[0]).toEqual(message);
+    registry.dispose();
+  });
+
   it("updates a queued message in place but never resurrects a removed one", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();

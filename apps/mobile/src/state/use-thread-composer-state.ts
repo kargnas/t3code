@@ -696,6 +696,7 @@ export function useThreadComposerState(input: {
     const text = trimMessageText(draft.text);
     const attachments = draft.attachments;
     if (
+      !isBotThreadId(thread.id) &&
       composerAttachmentUploadBlockReason(
         {
           environmentId: selectedThreadShell.environmentId,

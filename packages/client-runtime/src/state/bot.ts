@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { botMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { resolveComposerDispatchMode, type ComposerDispatchMode } from "./composerDispatch.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -763,6 +763,67 @@ export interface BotComposerPendingMessage {
   readonly id: string;
   readonly text?: string | undefined;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
+}
+
+export interface BotSendFailure {
+  readonly messageId: string;
+  readonly detail: string;
+  readonly retry: () => void;
+}
+
+export const botSendFailureAtom = Atom.family((threadKey: string) =>
+  Atom.make<BotSendFailure | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`bot-send-failure:${threadKey}`),
+  ),
+);
+
+export function createBotOutbox<Message extends BotComposerPendingMessage>() {
+  const messagesAtom = Atom.family((_key: string) =>
+    Atom.make<ReadonlyArray<Message>>([]).pipe(Atom.keepAlive),
+  );
+  const tailAtom = Atom.family((_key: string) => Atom.make(Promise.resolve()).pipe(Atom.keepAlive));
+
+  function enqueue(
+    registry: AtomRegistry.AtomRegistry,
+    key: string,
+    message: Message,
+    deliver: (earlier: ReadonlyArray<Message>) => Promise<string | null>,
+  ) {
+    const messages = messagesAtom(key);
+    const failure = botSendFailureAtom(key);
+    const tail = tailAtom(key);
+    registry.set(messages, [...registry.get(messages), message]);
+    const sent = registry.get(tail).then(async () => {
+      while (true) {
+        const pending = registry.get(messages);
+        const index = pending.indexOf(message);
+        if (index < 0) return;
+        const detail = await deliver(pending.slice(0, index));
+        if (detail === null || !registry.get(messages).includes(message)) return;
+        const retry = Promise.withResolvers<void>();
+        registry.set(failure, { messageId: message.id, detail, retry: retry.resolve });
+        await retry.promise;
+        registry.set(failure, null);
+      }
+    });
+    registry.set(tail, sent);
+    return sent;
+  }
+
+  function acknowledge(registry: AtomRegistry.AtomRegistry, key: string, ids: ReadonlySet<string>) {
+    const messages = messagesAtom(key);
+    const current = registry.get(messages);
+    registry.set(
+      messages,
+      current.filter((message) => !ids.has(message.id)),
+    );
+    const failure = registry.get(botSendFailureAtom(key));
+    if (failure && ids.has(failure.messageId)) failure.retry();
+    return current.filter((message) => ids.has(message.id));
+  }
+
+  return { messagesAtom, enqueue, acknowledge };
 }
 
 export interface BotComposerSendState {

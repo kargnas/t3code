@@ -7,7 +7,10 @@ import {
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { resolveBotComposerSendState } from "@t3tools/client-runtime/state/bot";
+import {
+  type BotComposerPendingMessage,
+  resolveBotComposerSendState,
+} from "@t3tools/client-runtime/state/bot";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -16,6 +19,7 @@ import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-stat
 import { threadSupportsProviderHandoff } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   AuthOrchestrationOperateScope,
+  CommandId,
   type ModelSelection,
   type ProviderInstanceId,
   type ScopedThreadRef,
@@ -51,6 +55,7 @@ import {
   useComposerDraftStore,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
+import { setFloatingBotComposerOnly } from "../../floatingBotStore";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useTheme } from "../../hooks/useTheme";
@@ -71,6 +76,7 @@ import { cn, newMessageId } from "../../lib/utils";
 import { getAppModelOptionsForInstance } from "../../modelSelection";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../../providerInstances";
 import type { PendingUserInput } from "../../session-logic";
+import { floatingBotOutbox } from "../../state/bot";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
@@ -98,7 +104,7 @@ import {
   type ComposerPromptEditorProps,
   ComposerPromptEditorTiptap,
 } from "../ComposerPromptEditorTiptap";
-import { prepareTurnAttachments, restoreComposerDraft } from "../chat/chatViewSend";
+import { prepareTurnAttachments } from "../chat/chatViewSend";
 import {
   clipboardHtmlImageContent,
   clipboardImageNotReady,
@@ -141,16 +147,13 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { Spinner } from "../ui/spinner";
 import {
   FLOATING_BOT_DOCK_DRAG_CLASS,
   FLOATING_BOT_DOCK_SELECTOR,
   type FloatingBotDockDragHandlers,
 } from "./FloatingBotDock";
-import type { FloatingBotOptimisticMessage } from "./floatingBotTimeline";
 
 const EMPTY_PROVIDERS: ReadonlyArray<never> = [];
-const EMPTY_OPTIMISTIC_MESSAGES: ReadonlyArray<FloatingBotOptimisticMessage> = [];
 const NO_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const NO_PENDING_USER_INPUTS: ReadonlyArray<PendingUserInput> = [];
 const NO_IDS: ReadonlyArray<string> = [];
@@ -166,15 +169,12 @@ function modelSelectionKey(selection: ModelSelection): string {
 export function FloatingBotComposer({
   threadRef,
   status,
-  optimisticMessages = EMPTY_OPTIMISTIC_MESSAGES,
   editorRef,
   draggable,
   dragHandlers,
   menu,
   workToggle,
   closeButton,
-  onOptimisticMessage,
-  onRemoveOptimisticMessage,
   onExpandImage,
   onOpenFile,
   onError,
@@ -182,15 +182,12 @@ export function FloatingBotComposer({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly status: ThreadListStatus | null;
-  readonly optimisticMessages?: ReadonlyArray<FloatingBotOptimisticMessage>;
   readonly editorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly draggable: boolean;
   readonly dragHandlers: FloatingBotDockDragHandlers;
   readonly menu: ReactNode;
   readonly workToggle?: ReactNode;
   readonly closeButton: ReactNode;
-  readonly onOptimisticMessage: (threadKey: string, message: FloatingBotOptimisticMessage) => void;
-  readonly onRemoveOptimisticMessage: (threadKey: string, messageId: string) => void;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
   readonly onError: (message: string) => void;
@@ -202,7 +199,7 @@ export function FloatingBotComposer({
   const { resolvedTheme } = useTheme();
   const environmentId = threadRef.environmentId;
   const threadKey = scopedThreadKey(threadRef);
-  // The host keys this composer by thread, so the first ref names its draft for good.
+  const optimisticMessages = useAtomValue(floatingBotOutbox.messagesAtom(threadKey));
   const [draftTarget] = useState(threadRef);
   const draftTargetKey = composerTargetKey(draftTarget);
   const shell = useQuietThreadShell(threadRef);
@@ -242,16 +239,12 @@ export function FloatingBotComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const modelSwitchSeqRef = useRef(0);
-  const mountedRef = useRef(true);
+
   const promptRef = useRef(prompt);
   const composerImagesRef = useRef<ComposerImageAttachment[]>(composerImages);
   const composerFilesRef = useRef<ComposerFileAttachment[]>(composerFiles);
-  const optimisticMessagesRef = useRef(optimisticMessages);
-  const registryRef = useRef(registry);
-  const shellRef = useRef(shell);
-  const projectionRef = useRef(projection);
   const [cursor, setCursor] = useState(() => collapseExpandedComposerCursor(prompt, prompt.length));
-  const [sending, setSending] = useState(false);
+
   const [dragOver, setDragOver] = useState(false);
   const [pendingModel, setPendingModel] = useState<ModelSelection | null>(null);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
@@ -270,22 +263,6 @@ export function FloatingBotComposer({
   useEffect(() => {
     composerFilesRef.current = composerFiles;
   }, [composerFiles]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps live registry and thread snapshots readable after async attachment preparation
-  useEffect(() => {
-    optimisticMessagesRef.current = optimisticMessages;
-    registryRef.current = registry;
-    shellRef.current = shell;
-    projectionRef.current = projection;
-  }, [optimisticMessages, registry, shell, projection]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a send that finishes after the panel closed skip its state updates
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures the native glass behind the dock whenever its text or attachment rows change its size
   useEffect(() => {
@@ -566,8 +543,8 @@ export function FloatingBotComposer({
     }
   };
 
-  const handleSend = async () => {
-    if (sending || !canOperate || shell === null || allPreparingImages.length > 0) return;
+  const handleSend = () => {
+    if (!canOperate || shell === null || allPreparingImages.length > 0) return;
     const live = useComposerDraftStore.getState().getComposerDraft(draftTarget);
     if (live === null) return;
     if (sendBlockReason !== null) {
@@ -602,102 +579,90 @@ export function FloatingBotComposer({
         })),
       });
 
-    setSending(true);
-    if (supportsAttachmentUploads) {
-      for (const attachment of snapshot.attachments) {
-        const upload =
-          readAttachmentUpload(attachment.id)?.status === "failed"
-            ? retryAttachmentUpload
-            : startAttachmentUpload;
-        upload({ environmentId, image: attachment, draftTarget });
-      }
-    }
-    const turnAttachments = prepareTurnAttachments({
-      environmentId,
-      attachments: snapshot.attachments,
-      usesAttachmentUploads: supportsAttachmentUploads,
-      draftTarget,
-    }).then(
-      (value) => ({ ok: true as const, value }),
-      (error: unknown) => ({ ok: false as const, error }),
-    );
-
     const messageId = newMessageId();
+    const createdAt = new Date().toISOString();
     const optimisticContext = buildContext(snapshot.attachments.map((attachment) => attachment.id));
-    onOptimisticMessage(threadKey, {
+    const message = {
       id: messageId,
       text: snapshot.messageText,
       attachments: optimisticMessageAttachments(snapshot.attachments),
       ...(optimisticContext !== undefined ? { context: optimisticContext } : {}),
-      createdAt: new Date().toISOString(),
+      createdAt,
+    };
+    const prepare = () => {
+      if (supportsAttachmentUploads) {
+        for (const attachment of snapshot.attachments) {
+          const upload =
+            readAttachmentUpload(attachment.id)?.status === "failed"
+              ? retryAttachmentUpload
+              : startAttachmentUpload;
+          upload({ environmentId, image: attachment, draftTarget });
+        }
+      }
+      return prepareTurnAttachments({
+        environmentId,
+        attachments: snapshot.attachments,
+        usesAttachmentUploads: supportsAttachmentUploads,
+        draftTarget,
+      });
+    };
+    const modelSwitch = modelSwitchSeqRef.current;
+    const deliver = async (earlier: ReadonlyArray<BotComposerPendingMessage>) => {
+      const attachments = await prepare();
+      const liveSendState = resolveBotComposerSendState({
+        shell: registry.get(environmentThreadShells.threadShellAtom(threadRef)) ?? shell,
+        projection:
+          registry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ??
+          projection,
+        pendingMessages: earlier,
+      });
+      const result = await startThreadTurn({
+        environmentId,
+        input: {
+          commandId: CommandId.make(messageId),
+          createdAt,
+          threadId: threadRef.threadId,
+          message: {
+            messageId,
+            role: "user",
+            attachments,
+            ...withMessageContext({
+              text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+              context: buildContext(boundAttachmentIds(attachments, snapshot.attachments)),
+            }),
+          },
+          ...(activeModelSelection !== null ? { modelSelection: activeModelSelection } : {}),
+          runtimeMode: shell.runtimeMode,
+          interactionMode: shell.interactionMode,
+          dispatchMode: liveSendState.dispatchMode,
+        },
+      });
+      if (result._tag === "Success") return null;
+      const detail =
+        result._tag === "Failure" ? thrownErrorMessage(squashAtomCommandFailure(result), m) : null;
+      return detail ?? m(msg("Could not send message"));
+    };
+    const sent = floatingBotOutbox.enqueue(registry, threadKey, message, (earlier) =>
+      deliver(earlier).catch(
+        (error: unknown) => thrownErrorMessage(error, m) ?? m(msg("Could not upload attachment")),
+      ),
+    );
+    void sent.then(() => {
+      if (modelSwitchSeqRef.current === modelSwitch) setPendingModel(null);
+      if (supportsAttachmentUploads) releaseDraftAttachments(snapshot.attachments);
     });
-    clearDraftContent(draftTarget, { keepSavedUntil: turnAttachments });
-    // A reply staged in the main window is not part of this message; it stays for the next one.
+    clearDraftContent(draftTarget, { keepSavedUntil: sent });
     if (live.replyTo !== null) setDraftReplyTo(draftTarget, live.replyTo);
     promptRef.current = "";
     setCursor(0);
-
-    const prepared = await turnAttachments;
-    const liveShell =
-      registryRef.current.get(environmentThreadShells.threadShellAtom(threadRef)) ??
-      shellRef.current ??
-      shell;
-    const liveProjection =
-      registryRef.current.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ??
-      projectionRef.current;
-    const liveSendState = resolveBotComposerSendState({
-      shell: liveShell,
-      projection: liveProjection,
-      pendingMessages: optimisticMessagesRef.current.filter(
-        (candidate) => candidate.id !== messageId,
-      ),
-    });
-    const result = prepared.ok
-      ? await startThreadTurn({
-          environmentId,
-          input: {
-            threadId: threadRef.threadId,
-            message: {
-              messageId,
-              role: "user",
-              attachments: prepared.value,
-              ...withMessageContext({
-                text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-                context: buildContext(boundAttachmentIds(prepared.value, snapshot.attachments)),
-              }),
-            },
-            ...(activeModelSelection !== null ? { modelSelection: activeModelSelection } : {}),
-            runtimeMode: liveShell.runtimeMode,
-            interactionMode: liveShell.interactionMode,
-            dispatchMode: liveSendState.dispatchMode,
-          },
-        })
-      : null;
-
-    if (mountedRef.current) setSending(false);
-
-    if (result?._tag === "Success") {
-      if (mountedRef.current) setPendingModel(null);
-      if (supportsAttachmentUploads) releaseDraftAttachments(snapshot.attachments);
-      return;
-    }
-
-    // The draft takes fresh copies of the images, so the removed bubble can release its previews.
-    restoreComposerDraft(draftTarget, snapshot);
-    onRemoveOptimisticMessage(threadKey, messageId);
-    if (result === null) {
-      const detail = prepared.ok ? null : thrownErrorMessage(prepared.error, m);
-      onError(detail ?? m(msg("Could not upload attachment")));
-    } else if (!isAtomCommandInterrupted(result)) {
-      const detail = thrownErrorMessage(squashAtomCommandFailure(result), m);
-      onError(detail ?? m(msg("Could not send message")));
-    }
+    setFloatingBotComposerOnly(false);
+    editorRef.current?.focus();
   };
 
   const handleCommandKey = (key: string, event: KeyboardEvent) => {
     if (key !== "Enter" || event.isComposing || event.keyCode === 229) return false;
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
-    if (hasPayload) void handleSend();
+    handleSend();
     return true;
   };
 
@@ -897,7 +862,7 @@ export function FloatingBotComposer({
           {visibleInstanceEntries.length > 0 ? (
             <Menu>
               <MenuTrigger
-                disabled={!canOperate || sending}
+                disabled={!canOperate}
                 render={
                   <Button
                     ref={modelTriggerRef}
@@ -966,16 +931,13 @@ export function FloatingBotComposer({
           ) : (
             <button
               type="button"
-              disabled={!canOperate || sending || !hasPayload || allPreparingImages.length > 0}
+              disabled={!canOperate || !hasPayload || allPreparingImages.length > 0}
               aria-label={gt`Send message`}
-              onClick={() => void handleSend()}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={handleSend}
               className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
             >
-              {sending ? (
-                <Spinner size="xs" />
-              ) : (
-                <ArrowUpIcon aria-hidden className="size-3.5 stroke-2" />
-              )}
+              <ArrowUpIcon aria-hidden className="size-3.5 stroke-2" />
             </button>
           )}
         </div>
