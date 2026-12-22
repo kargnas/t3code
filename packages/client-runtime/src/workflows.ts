@@ -18,7 +18,10 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import {
+  markdownLinkDestinationScanner,
+  UNFINISHED_DRIVE_PATH,
+} from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
@@ -1050,7 +1053,7 @@ export function workflowStepTime(
 
 function stripMarkdownLinks(text: string): string {
   const scan = markdownLinkDestinationScanner(text);
-  const brackets = /\\[!\\[\]]|!\[|[[\]]/g;
+  const brackets = /\\[!-/:-@[-`{-~]|!\[|[[\]]/g;
   const openers: Array<{ index: number; image: boolean; linkGeneration: number }> = [];
   const matchedOpeners = new Set<number>();
   const destinationEnds = new Map<number, number>();
@@ -1090,7 +1093,11 @@ function stripMarkdownLinks(text: string): string {
       cursor = end;
       brackets.lastIndex = end;
       labelDepth -= 1;
-    } else if (labelDepth > 0 && match[0].startsWith("\\")) {
+    } else if (
+      labelDepth > 0 &&
+      match[0].startsWith("\\") &&
+      !UNFINISHED_DRIVE_PATH.test(text.slice(cursor, index))
+    ) {
       out += text.slice(cursor, index) + match[0][1];
       cursor = brackets.lastIndex;
     }

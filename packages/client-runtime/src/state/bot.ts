@@ -12,6 +12,7 @@ import {
   type ServerConfig,
   type ThreadId,
 } from "@t3tools/contracts";
+import { markdownLinksAsText } from "@t3tools/shared/markdownLinks";
 import { botMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -614,7 +615,7 @@ function cleanBotMarkdownLine(line: string): string {
   let text = line.trim();
   if (text.length === 0) return "";
   text = text.replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "");
-  text = text.replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1");
+  text = markdownLinksAsText(text);
   text = text.replace(/[`*_~]+/g, "");
   return text.replace(/\s+/g, " ").trim();
 }

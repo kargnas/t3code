@@ -493,6 +493,13 @@ describe("resolveBotAgentText", () => {
 
     expect(
       formatBotAgentTextSnippet(
+        "[\\[Bot\\] 녹음 화면](t3-thread://v2/a/b) 스레드를 확인합니다.",
+        "assistant",
+      ),
+    ).toBe("[Bot] 녹음 화면 스레드를 확인합니다.");
+
+    expect(
+      formatBotAgentTextSnippet(
         "설정을 반영합니다:\n```sh\ngit status && vp run check",
         "assistant",
       ),

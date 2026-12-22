@@ -1225,6 +1225,88 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   return hrefs.map(({ href }) => href);
 }
 
+const LABELED_BRACKETS =
+  /!?\[((?:\\[\s\S]?|[^\\\]])*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g;
+
+// In a drive path (`C:\app\(web)`) a backslash is a separator, not an escape.
+const inDrivePath = (label: string, index: number): boolean =>
+  UNFINISHED_DRIVE_PATH.test(label.slice(label.lastIndexOf(" ", index) + 1, index));
+
+/** A link label as written, with its backslash escapes resolved. */
+export const linkLabelText = (label: string): string =>
+  label.replace(/\\([!-/:-@[-`{-~])/g, (escape, character: string, index: number) =>
+    inDrivePath(label, index) ? escape : character,
+  );
+
+/**
+ * Markdown with each link as its label, for plain text previews. Brackets that are no link are
+ * matched and kept whole: retrying from each `[` is quadratic.
+ */
+export const markdownLinksAsText = (markdown: string): string =>
+  markdown.replace(LABELED_BRACKETS, (match, label: string, destination?: string) =>
+    destination === undefined ? match : linkLabelText(label),
+  );
+
+const LINK_LABEL = String.raw`(?:\\[\s\S]|[^\\[\]])*`;
+// A link still streaming in. Before its destination starts, only `[\[` is sure to open one.
+const UNFINISHED_LINK = new RegExp(
+  String.raw`(?<!\\)\[(?:(?=\\\[)${LINK_LABEL}(\]?)|${LINK_LABEL}(\]\([^\s()]*))$`,
+);
+const CODE_SPAN_OR_ESCAPE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|\\[\s\S]/g;
+
+/**
+ * `markdown` for a parser that reads `\[…\]` and `\(…\)` as math ahead of links. In a link's label
+ * they are escapes (T3 writes the title `[Bot] x` as `\[Bot\] x`), so each opener there becomes a
+ * character reference, which every parser shows as the bracket. `toSource` maps offsets back.
+ */
+export function withLiteralLinkLabels(markdown: string): {
+  readonly markdown: string;
+  readonly toSource: (offset: number) => number;
+} {
+  const openers = /\\[[(]/.test(markdown) ? linkLabelMathOpeners(markdown) : [];
+  let literal = "";
+  let cursor = 0;
+  for (const opener of openers) {
+    literal += `${markdown.slice(cursor, opener)}&#${markdown.charCodeAt(opener + 1)};`;
+    cursor = opener + 2;
+  }
+  return {
+    markdown: literal + markdown.slice(cursor),
+    toSource: (offset) => {
+      let added = 0;
+      for (const opener of openers) {
+        if (offset <= opener + added) break;
+        added += "&#91;".length - "\\[".length;
+      }
+      return offset - added;
+    },
+  };
+}
+
+function linkLabelMathOpeners(markdown: string): number[] {
+  const unfinished = UNFINISHED_LINK.exec(markdown);
+  const closer = !unfinished ? "" : unfinished[2] ? ")" : unfinished[1] ? "(x)" : "](x)";
+  const source = normalizeLoneCarriageReturns(markdown) + closer;
+  if (!source.includes("](")) return [];
+  const labels: Array<{ start: number; end: number }> = [];
+  visitLinkTails(source, (_href, from, _to, start) => {
+    // A link is visited after the images in its label, which its own range covers.
+    while ((labels.at(-1)?.start ?? -1) > start) labels.pop();
+    labels.push({ start, end: from - 1 });
+  });
+  return labels.flatMap(({ start, end }) => {
+    const label = source.slice(start, end);
+    const escapes = [...label.matchAll(CODE_SPAN_OR_ESCAPE)].filter(([text]) =>
+      /^\\[[\]()]/.test(text),
+    );
+    // A label that first closes a bracket began inside a formula, as in `\([0,1)\) \((0,1](x)\)`.
+    if (/[\])]/.test(escapes[0]?.[0] ?? "")) return [];
+    return escapes.flatMap(({ 0: text, index }) =>
+      /[[(]/.test(text) && !inDrivePath(label, index) ? [start + index] : [],
+    );
+  });
+}
+
 export function resolveMarkdownFileLinkTarget(
   href: string | undefined,
   cwd?: string,

@@ -1,5 +1,7 @@
+import { withLiteralLinkLabels } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
+import { Platform } from "nitro-ui-core";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -66,8 +68,11 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
-const preparedForRenderer = (text: string, windowsDrivePaths: boolean | undefined) =>
-  preparedMarkdown(text, true, windowsDrivePaths);
+const preparedForRenderer = (text: string, windowsDrivePaths: boolean | undefined) => {
+  const prepared = preparedMarkdown(text, true, windowsDrivePaths);
+  // Android's view typesets no math and shows a character reference in a label as written.
+  return Platform.OS === "android" ? prepared : withLiteralLinkLabels(prepared).markdown;
+};
 
 let prewarmHost: T3MarkdownView | null = null;
 
