@@ -21,7 +21,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
+import { markdownLinksAsText, viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
@@ -1214,15 +1214,8 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
-// Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
-// retrying from each one is quadratic.
 const unlinkedText = (markdown: string) =>
-  markdown
-    .replace(
-      /!?\[([^\]]*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
-      (match, label: string, destination?: string) => (destination === undefined ? match : label),
-    )
-    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
+  markdownLinksAsText(markdown).replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
 
 const plainText = (unlinked: string) =>
   stripBoldMarkers(unlinked)

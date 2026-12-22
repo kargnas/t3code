@@ -54,6 +54,10 @@ const replies = {
     'src="https://example.com/a.png"> and https://example.com/b.',
     "Then https://example.com/c.",
   ].join("\n\n"),
+  "links whose labels escape brackets": [
+    "See [\\[Bot\\] title](t3-thread://v2/a/b) and `app/[id].tsx`.",
+    "Then [\\(draft\\) x](https://a.dev), \\(a+b\\) and `[\\[c\\]](d)`.",
+  ].join("\n\n"),
   "a path that only the whole reply's check finds": [
     "See /Users/me/x.ts[docs](https://x.dev/a).",
     "And /tmp/b.ts too.",

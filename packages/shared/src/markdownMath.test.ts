@@ -28,6 +28,8 @@ function text(markdown: string) {
     .join("");
 }
 
+const offsets = ({ position }: Nodes) => [position!.start.offset!, position!.end.offset!] as const;
+
 describe("chat math parsing", () => {
   it("reads the four delimiters models emit", () => {
     expect(formulas("Inline $x^2$ and \\(y_1\\), display $$a+b$$ and \\[c\\].")).toEqual([
@@ -254,9 +256,32 @@ describe("chat math parsing", () => {
     expect(formulas("Edit [$id.ts](/r/$id.ts). [f$$x$$](https://example.com)")).toEqual([
       ["display", "x"],
     ]);
-    expect(formulas("Edit [$id.ts](/r/$id.ts). [\\(a$b\\)](https://example.com)")).toEqual([
-      ["inline", "a$b"],
-    ]);
+  });
+
+  it.each([
+    ["[\\[Bot\\] 제목](t3-thread://v2/a/b)", ["[Bot] 제목"], []],
+    [
+      "[\\[@github-credit-keeper\\] Tailscale: new key](t3-thread://v2/a/b)",
+      ["[@github-credit-keeper] Tailscale: new key"],
+      [],
+    ],
+    ["[\\(초안\\) 제목](https://a.com)", ["(초안) 제목"], []],
+    [
+      "[\\[Bot 제목](t3-thread://v2/a/b), [끝\\] 제목](t3-thread://v2/a/c)",
+      ["[Bot 제목", "끝] 제목"],
+      [],
+    ],
+    [
+      "\\( a+b \\) [\\[Bot\\] x](t3-thread://v2/a/b)\n\\[ E = mc^2 \\] $$c$$ [d](https://a.com)",
+      ["[Bot] x", "d"],
+      ["\\( a+b \\)", "\\[ E = mc^2 \\]", "$$c$$"],
+    ],
+    ["\\([0,1)\\) and \\((0,1](x)\\)", [], ["\\([0,1)\\)", "\\((0,1](x)\\)"]],
+  ])("reads the brackets a link label escapes as text in %j", (source, labels, math) => {
+    const links = collect(parse(source)).filter((node) => node.type === "link");
+    expect(links.map((link) => text(source.slice(...offsets(link))))).toEqual(labels);
+    expect(links.every((link) => source[offsets(link)[0]] === "[")).toBe(true);
+    expect(markdownMathRanges(source).map((range) => range.source)).toEqual(math);
   });
 
   it("keeps TeX escapes inside formulas", () => {

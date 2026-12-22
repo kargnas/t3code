@@ -33,6 +33,7 @@ import {
   type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
+import { linkLabelText } from "@t3tools/shared/markdownLinks";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { LegendList } from "@legendapp/list/react";
 import { useNavigate } from "@tanstack/react-router";
@@ -146,8 +147,9 @@ function formatCompactPreview(raw: string | null | undefined): string | null {
     // Brackets that are no link are matched and kept whole, up to the last `](` that the same
     // whitespace breaks: retrying from each `[` is quadratic.
     .replace(
-      /\[([^\]]+)(?:$|\](?:(\([^)\s]*(?:\)|$))|\((?:[^)\s]*\]\()?)?)/g,
-      (match, label: string, destination?: string) => (destination === undefined ? match : label),
+      /\[((?:\\[\s\S]?|[^\\\]])+)(?:$|\](?:(\([^)\s]*(?:\)|$))|\((?:[^)\s]*\]\()?)?)/g,
+      (match, label: string, destination?: string) =>
+        destination === undefined ? match : linkLabelText(label),
     )
     .replace(/[*`#]+/g, "")
     .trim();

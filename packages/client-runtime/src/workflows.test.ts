@@ -452,6 +452,9 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("## Done\n\nI added `clamp` next to **sum**. Tests pass.")).toBe(
       "I added clamp next to sum.",
     );
+    expect(workflowOneLine("See [\\[Bot\\] fix\\_name](t3-thread://v2/a/b) first")).toBe(
+      "See [Bot] fix_name first",
+    );
     expect(workflowOneLine("- See [the issue](https://x.test/2) first")).toBe(
       "See the issue first",
     );
