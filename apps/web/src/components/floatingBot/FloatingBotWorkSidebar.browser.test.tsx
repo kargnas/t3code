@@ -13,6 +13,7 @@ import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EMPTY_THREAD_HISTORY_META } from "@t3tools/client-runtime/state/threads";
 import {
   AuthStandardClientScopes,
+  BotCloseTodosError,
   botThreadId,
   EnvironmentId,
   MessageId,
@@ -67,6 +68,7 @@ import {
 import { render } from "../../../test/render";
 import { BotWorkSidebar } from "../BotWorkSidebar";
 import { FloatingBotHost } from "../FloatingBotHost";
+import { toastManager } from "../ui/toast";
 import { FloatingBotWorkSidebar } from "./FloatingBotWorkSidebar";
 
 const ENVIRONMENT_ID = EnvironmentId.make("env-floating-work-test");
@@ -886,6 +888,75 @@ it("immediately closes review to-dos without Send buttons and supports context-m
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
   expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
 });
+
+function swipeLeft(target: Element, distance: number) {
+  for (const deltaX of [distance / 2, distance / 2, 0]) {
+    target.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true, composed: true }));
+  }
+}
+
+it.each([
+  ["the bot pane's sidebar", false],
+  ["the floating bot's sidebar", true],
+] as const)(
+  "closes a review to-do with a two-finger left swipe in %s, returns it when short, and says why it failed",
+  async (_name, floating) => {
+    using fixture = createSeededRegistry();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const toastSpy = vi.spyOn(toastManager, "add");
+    await page.viewport(1280, 720);
+    const target = { environmentId: ENVIRONMENT_ID, threadId: BOT_THREAD_ID };
+    await using screen = await render(
+      <RegistryContext value={fixture.registry}>
+        <div className="flex h-[560px] w-[420px]">
+          {floating ? (
+            <FloatingBotWorkSidebar
+              target={target}
+              layoutMode="wide"
+              onCloseSidebar={vi.fn()}
+              onOpenMain={vi.fn()}
+              onCloseBot={vi.fn()}
+              onJumpToMessage={vi.fn()}
+              onFocusComposer={vi.fn()}
+              onError={vi.fn()}
+            />
+          ) : (
+            <BotWorkSidebar target={target} />
+          )}
+        </div>
+      </RegistryContext>,
+      { router: "/" },
+    );
+    await userEvent.click(screen.getByRole(floating ? "tab" : "button", { name: /To-dos/ }));
+    const leaf = screen.getByRole("button", { name: /^Unify bot token rollup helpers/ });
+    await expect.element(leaf).toBeVisible();
+
+    swipeLeft(leaf.element(), 60);
+    await expect.poll(() => document.querySelector("[data-swiping]")).toBeNull();
+    expect(fixture.closeBotTodosSpy).not.toHaveBeenCalled();
+
+    fixture.closeBotTodosSpy.mockImplementationOnce(
+      () => Effect.fail(new BotCloseTodosError({ reason: "write_failed" })) as never,
+    );
+    swipeLeft(leaf.element(), 400);
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("Could not close the to-do. Could not save the to-do list.");
+    await expect.element(leaf).toBeVisible();
+
+    // The group's row takes every to-do under it along.
+    const group = screen.getByRole("button", { name: /^PR #137 cleanup items/ });
+    swipeLeft(group.element(), 400);
+    await expect.poll(() => screen.getByRole("button", { name: "Close all" }).query()).toBeNull();
+    expect(fixture.closeBotTodosSpy.mock.calls.map(([, args]) => args.input.todoIds)).toEqual([
+      ["todo-review-2"],
+      ["todo-review-group"],
+    ]);
+    expect(toastSpy).not.toHaveBeenCalled();
+    expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+    expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
+  },
+);
 
 it("renders chat + work sidebar side by side when wide and as a toggled overlay when narrow", async () => {
   using fixture = createSeededRegistry();

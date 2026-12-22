@@ -7,6 +7,7 @@ import {
   countBotTodoSummary,
   countClosedBotTodosInTrees,
   countReviewBotTodosInTrees,
+  findReviewBotTodo,
   isBotTodoClosed,
   isBotTodoCollapsed,
   isBotTodoCollapsedByDefault,
@@ -20,6 +21,7 @@ import {
   type BotTodo,
   type BotTodoCounts,
   type BotTodoReviewGroupLevel,
+  type BotTodoRow,
   type BotTodoStatus,
   type KnownBotTodoStatus,
 } from "@t3tools/client-runtime/state/bot-work";
@@ -41,7 +43,7 @@ import {
   ListTreeIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type MouseEvent as ReactMouseEvent, useState } from "react";
+import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -51,6 +53,11 @@ import { cn } from "../../lib/utils";
 import { useEnvironmentScope } from "../../state/session";
 import { mentionWebBotTodo, useWebBotTodoClose, type useBotTodos } from "../botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "../botWork/BotTodoDelete";
+import {
+  BotTodoSwipeError,
+  BotTodoSwipeRow,
+  useBotTodoTrackpadSwipe,
+} from "../botWork/BotTodoSwipeRow";
 import { Spinner } from "../ui/spinner";
 import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
 import {
@@ -142,7 +149,9 @@ export function FloatingBotWorkTodosTab({
   const {
     canClose: canCloseTodos,
     closeTodo,
+    closeSwipedTodo,
     closeAllReviewTodos,
+    swipeCloseErrors,
   } = useWebBotTodoClose(botRef.environmentId, rawTodos);
 
   const [closedShown, setClosedShown] = useState(0);
@@ -219,6 +228,13 @@ export function FloatingBotWorkTodosTab({
     void closeTodo(targetTodo);
   };
 
+  const onTodosWheel = useBotTodoTrackpadSwipe(async (todoId) => {
+    const swiped = todos === null ? null : findReviewBotTodo(todos, todoId);
+    if (swiped === null) return;
+    collapseExpandedGroupsFor(swiped);
+    await closeSwipedTodo(swiped);
+  });
+
   const handleCloseAllReviewTodos = () => {
     if (!canCloseTodos || todos === null || todos.review.length === 0) return;
     collapseExpandedGroupsFor(todos.review);
@@ -255,111 +271,143 @@ export function FloatingBotWorkTodosTab({
         canDelete: canOperateTodos,
         canMention: canOperateTodos,
         onMention: closeable ? handleMentionTodo : undefined,
+        canClose: canCloseTodos,
+        onClose: closeable ? handleCloseTodo : undefined,
         position: { x: event.clientX, y: event.clientY },
         source: contextMenuSourceOf(event),
       });
     };
   };
 
+  const renderTodoRow = (row: BotTodoRow) => {
+    if (row.kind === "closed-group") {
+      const closedPresentation = resolveClosedTodoGroupRowPresentation({
+        parent: row.parent,
+        depth: row.depth,
+        insideReviewGroup: row.insideReviewGroup,
+        maxIndentLevels: TODO_INDENT_LEVELS,
+      });
+      return (
+        <TodoBranchRow
+          key={`todo-closed:${row.parent.id}`}
+          indentLevel={closedPresentation.indentLevel}
+          branch={row.count}
+          expanded={row.expanded}
+          under={closedPresentation.parentLabel}
+          onToggle={() => toggleExpandedClosedTodos(row.parent.id)}
+        />
+      );
+    }
+    const { todo, depth, parent, reviewGroupDepth, insideReviewGroup } = row;
+    const presentation = resolveBotTodoRowPresentation({
+      todo,
+      depth,
+      parent,
+      reviewGroupDepth,
+      insideReviewGroup,
+      maxIndentLevels: TODO_INDENT_LEVELS,
+    });
+    const isCollapsed =
+      todo.children.length === 0
+        ? null
+        : isBotTodoCollapsed(todo, collapsedTodos, expandedReviewGroupIds, reviewGroupDepth);
+    const onToggleRow = () => {
+      if (isBotTodoCollapsedByDefault(todo, reviewGroupDepth)) {
+        toggleExpandedReviewGroup(todo.id);
+      } else {
+        toggleTodo(botTodoRowKey(todo));
+      }
+    };
+    if (todo.contextOnly) {
+      return (
+        <TodoBranchRow
+          key={botTodoRowKey(todo)}
+          indentLevel={presentation.indentLevel}
+          branch={todo.title}
+          expanded={!isCollapsed}
+          under={presentation.parentLabel}
+          onToggle={onToggleRow}
+        />
+      );
+    }
+    const closeable = canCloseBotTodo(todo);
+    const onCloseRow = closeable ? () => handleCloseTodo(todo) : undefined;
+    const onContextRow = makeContextHandler(todo);
+    if (presentation.reviewGroupLevel !== null) {
+      return (
+        <ReviewGroupTodoRow
+          key={`todo:${todo.id}`}
+          todo={todo}
+          indentLevel={presentation.indentLevel}
+          level={presentation.reviewGroupLevel}
+          depthClamped={presentation.depthClamped}
+          under={presentation.parentLabel}
+          count={reviewGroupItemCount(todo)}
+          expanded={isCollapsed === false}
+          onToggle={onToggleRow}
+          canOperateMenu={canOperateTodos}
+          hasMentionAction={closeable}
+          onContextMenu={onContextRow}
+          canClose={canCloseTodos}
+          onClose={onCloseRow}
+        />
+      );
+    }
+    const closedTime = isBotTodoClosed(todo.status) ? formatClosedTime(todo.closedAt) : null;
+    return (
+      <TodoRow
+        key={`todo:${todo.id}`}
+        todo={todo}
+        indentLevel={presentation.indentLevel}
+        under={presentation.parentLabel}
+        closedTime={closedTime}
+        collapsed={isCollapsed}
+        onToggle={onToggleRow}
+        canOperateMenu={canOperateTodos}
+        hasMentionAction={closeable}
+        onContextMenu={onContextRow}
+        canClose={canCloseTodos}
+        onClose={onCloseRow}
+      />
+    );
+  };
+
+  /** A row that a swipe closes holds the rows under it, which close and move with it. */
+  const renderTodoRows = (rows: ReadonlyArray<BotTodoRow>): ReactNode => {
+    const nodes: ReactNode[] = [];
+    for (let index = 0; index < rows.length;) {
+      const row = rows[index]!;
+      index += 1;
+      if (row.kind !== "todo" || !canCloseTodos || !canCloseBotTodo(row.todo)) {
+        nodes.push(renderTodoRow(row));
+        continue;
+      }
+      const start = index;
+      while (index < rows.length && rows[index]!.depth > row.depth) index += 1;
+      const { id } = row.todo;
+      nodes.push(
+        <Fragment key={`todo:${id}`}>
+          <BotTodoSwipeRow todoId={id}>
+            {renderTodoRow(row)}
+            {renderTodoRows(rows.slice(start, index))}
+          </BotTodoSwipeRow>
+          {swipeCloseErrors.has(id) ? <BotTodoSwipeError error={swipeCloseErrors.get(id)} /> : null}
+        </Fragment>,
+      );
+    }
+    return nodes;
+  };
   const renderTodoTrees = (trees: ReadonlyArray<BotTodo>) =>
-    visibleBotTodoRows(trees, collapsedTodos, expandedClosedTodoIds, expandedReviewGroupIds).map(
-      (row) => {
-        if (row.kind === "closed-group") {
-          const closedPresentation = resolveClosedTodoGroupRowPresentation({
-            parent: row.parent,
-            depth: row.depth,
-            insideReviewGroup: row.insideReviewGroup,
-            maxIndentLevels: TODO_INDENT_LEVELS,
-          });
-          return (
-            <TodoBranchRow
-              key={`todo-closed:${row.parent.id}`}
-              indentLevel={closedPresentation.indentLevel}
-              branch={row.count}
-              expanded={row.expanded}
-              under={closedPresentation.parentLabel}
-              onToggle={() => toggleExpandedClosedTodos(row.parent.id)}
-            />
-          );
-        }
-        const { todo, depth, parent, reviewGroupDepth, insideReviewGroup } = row;
-        const presentation = resolveBotTodoRowPresentation({
-          todo,
-          depth,
-          parent,
-          reviewGroupDepth,
-          insideReviewGroup,
-          maxIndentLevels: TODO_INDENT_LEVELS,
-        });
-        const isCollapsed =
-          todo.children.length === 0
-            ? null
-            : isBotTodoCollapsed(todo, collapsedTodos, expandedReviewGroupIds, reviewGroupDepth);
-        const onToggleRow = () => {
-          if (isBotTodoCollapsedByDefault(todo, reviewGroupDepth)) {
-            toggleExpandedReviewGroup(todo.id);
-          } else {
-            toggleTodo(botTodoRowKey(todo));
-          }
-        };
-        if (todo.contextOnly) {
-          return (
-            <TodoBranchRow
-              key={botTodoRowKey(todo)}
-              indentLevel={presentation.indentLevel}
-              branch={todo.title}
-              expanded={!isCollapsed}
-              under={presentation.parentLabel}
-              onToggle={onToggleRow}
-            />
-          );
-        }
-        const closeable = canCloseBotTodo(todo);
-        const onCloseRow = closeable ? () => handleCloseTodo(todo) : undefined;
-        const onContextRow = makeContextHandler(todo);
-        if (presentation.reviewGroupLevel !== null) {
-          return (
-            <ReviewGroupTodoRow
-              key={`todo:${todo.id}`}
-              todo={todo}
-              indentLevel={presentation.indentLevel}
-              level={presentation.reviewGroupLevel}
-              depthClamped={presentation.depthClamped}
-              under={presentation.parentLabel}
-              count={reviewGroupItemCount(todo)}
-              expanded={isCollapsed === false}
-              onToggle={onToggleRow}
-              canOperateMenu={canOperateTodos}
-              hasMentionAction={closeable}
-              onContextMenu={onContextRow}
-              canClose={canCloseTodos}
-              onClose={onCloseRow}
-            />
-          );
-        }
-        const closedTime = isBotTodoClosed(todo.status) ? formatClosedTime(todo.closedAt) : null;
-        return (
-          <TodoRow
-            key={`todo:${todo.id}`}
-            todo={todo}
-            indentLevel={presentation.indentLevel}
-            under={presentation.parentLabel}
-            closedTime={closedTime}
-            collapsed={isCollapsed}
-            onToggle={onToggleRow}
-            canOperateMenu={canOperateTodos}
-            hasMentionAction={closeable}
-            onContextMenu={onContextRow}
-            canClose={canCloseTodos}
-            onClose={onCloseRow}
-          />
-        );
-      },
+    renderTodoRows(
+      visibleBotTodoRows(trees, collapsedTodos, expandedClosedTodoIds, expandedReviewGroupIds),
     );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="floating-bot-work-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
+      <div
+        className="floating-bot-work-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3"
+        onWheel={onTodosWheel}
+      >
         {todos !== null && todos.open.length > 0 ? (
           <>
             <FloatingBotWorkSectionHeader

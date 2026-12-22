@@ -7,6 +7,7 @@ import {
   applyPendingBotTodoDeletes,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
+  botTodoSwipeCloseErrorsAtom,
   collectBotTodosToClose,
   collectReviewSectionBotTodoIds,
   countReviewBotTodos,
@@ -88,6 +89,7 @@ export function useBotTodos(botRef: ScopedThreadRef) {
 export function useWebBotTodoClose(environmentId: EnvironmentId, rawTodos: BotTodoTree | null) {
   const registry = useContext(RegistryContext);
   const canClose = useAtomValue(projectEnvironment.closeBotTodos.permissionAtom(environmentId));
+  const swipeCloseErrors = useAtomValue(botTodoSwipeCloseErrorsAtom(environmentId));
 
   const closeIds = async (todoIds: ReadonlyArray<string>): Promise<boolean> => {
     if (todoIds.length === 0) return false;
@@ -114,6 +116,14 @@ export function useWebBotTodoClose(environmentId: EnvironmentId, rawTodos: BotTo
   return {
     canClose,
     closeTodo: (todo: BotTodo) => closeIds(collectBotTodosToClose(todo)),
+    /** A failure stays in `swipeCloseErrors` for the row instead of a toast. */
+    closeSwipedTodo: (todo: BotTodo) =>
+      botTodoCloserFor(registry).closeSwiped({
+        environmentId,
+        todo,
+        ...(rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(rawTodos) }),
+      }),
+    swipeCloseErrors,
     closeAllReviewTodos: (tree: BotTodoTree) => closeIds(collectReviewSectionBotTodoIds(tree)),
   };
 }

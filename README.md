@@ -18,7 +18,7 @@ The **Coding** tab shows what the bot started, grouped by repository and status.
 
 ## Answer questions and review to-dos
 
-In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. Choose **Decline** to close just that question and tell the bot immediately. In **To-dos**, expand a task to see its subtasks and close items waiting for review individually or together.
+In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. Choose **Decline** to close just that question and tell the bot immediately. In **To-dos**, expand a task to see its subtasks and close items waiting for review individually or together. Swipe an item waiting for review to the left to close it, on the phone or with two fingers on a Mac trackpad.
 
 <p align="center">
   <img src="./docs/fork-readme/questions.webp" width="364" alt="Questions tab with Pine Loop recommended and a field for a different answer" />

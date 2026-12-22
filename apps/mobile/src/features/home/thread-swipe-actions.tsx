@@ -144,6 +144,8 @@ const SwipeableScrollGateContext = createContext(true);
 // Swipeable rebuilds its native pan gesture whenever its config changes identity, so the props
 // that feed it stay stable across row re-renders such as selection.
 const FAIL_OFFSET_Y: [number, number] = [-10, 10];
+/** A swipe distance wider than any screen, for a threshold that must never be met. */
+const OUT_OF_REACH = 10_000;
 
 export function SwipeableScrollGateProvider(props: {
   readonly enabled: boolean;
@@ -270,6 +272,11 @@ interface ThreadSwipeableProps {
   readonly enableTrackpadSwipe?: boolean;
   /** Omitted uses Delete only with the built-in Delete secondary action; otherwise it uses primary. */
   readonly fullSwipeAction?: "delete" | "primary" | "none";
+  /**
+   * A swipe short of the full one returns instead of resting open on the actions. Such a row is
+   * never open, so it leaves a right swipe to the gestures around it.
+   */
+  readonly fullSwipeOnly?: boolean;
   readonly fullSwipeWidth: number;
   /** The list animates item layout; collapse in one step so its transition moves siblings once. */
   readonly listAnimatesLayout?: boolean;
@@ -576,6 +583,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             animationOptions={THREAD_SWIPE_SPRING}
             childrenContainerStyle={childrenContainerStyle}
             containerStyle={swipeableContainerStyle}
+            dragOffsetFromLeft={props.fullSwipeOnly ? OUT_OF_REACH : undefined}
             dragOffsetFromRight={-8}
             enabled={gateEnabled && !isDismissing && props.enabled !== false}
             enableTrackpadTwoFingerGesture={props.enableTrackpadSwipe ?? true}
@@ -589,7 +597,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             overshootFriction={1}
             overshootRight={fullSwipeAction !== "none"}
             renderRightActions={renderRightActions}
-            rightThreshold={actionsWidth * 0.42}
+            rightThreshold={props.fullSwipeOnly ? OUT_OF_REACH : actionsWidth * 0.42}
             // Only iPad trackpad pans need rows to swipe while the list scrolls; on Android touch it
             // lets a diagonal swipe scroll the list, which the scroll gate turns into a closed row.
             simultaneousWith={Platform.OS === "ios" ? props.simultaneousWith : undefined}

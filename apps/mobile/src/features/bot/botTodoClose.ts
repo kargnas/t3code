@@ -7,6 +7,7 @@ import {
   applyPendingBotTodoDeletes,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
+  botTodoSwipeCloseErrorsAtom,
   collectBotTodosToClose,
   collectReviewSectionBotTodoIds,
   countReviewBotTodos,
@@ -32,6 +33,7 @@ import {
   requestComposerDraftFocus,
   setComposerDraftText,
 } from "../../state/use-composer-drafts";
+import { withThreadDismissal } from "../home/thread-dismissal";
 import { useBotFolderFile } from "./BotQuestions";
 
 const closersByRegistry = new WeakMap<
@@ -88,10 +90,20 @@ export function useBotTodos(environmentId: EnvironmentId, botShell: EnvironmentT
   };
 }
 
+const todoIdsIn = (todo: BotTodo): ReadonlyArray<string> => [
+  todo.id,
+  ...todo.children.flatMap(todoIdsIn),
+];
+
+/** The key a to-do's row registers its swipe dismissal under. */
+export const botTodoRowDismissalKey = (environmentId: EnvironmentId, todoId: string) =>
+  `bot-todo:${environmentId}:${todoId}`;
+
 /** Closes review to-dos on mobile directly via `bot.closeTodos` without sending any chat message. */
 export function useMobileBotTodoClose(environmentId: EnvironmentId, rawTodos: BotTodoTree | null) {
   const registry = useContext(RegistryContext);
   const canClose = useAtomValue(projectEnvironment.closeBotTodos.permissionAtom(environmentId));
+  const swipeCloseErrors = useAtomValue(botTodoSwipeCloseErrorsAtom(environmentId));
 
   const closeIds = async (todoIds: ReadonlyArray<string>): Promise<boolean> => {
     if (todoIds.length === 0) return false;
@@ -114,6 +126,19 @@ export function useMobileBotTodoClose(environmentId: EnvironmentId, rawTodos: Bo
   return {
     canClose,
     closeTodo: (todo: BotTodo) => closeIds(collectBotTodosToClose(todo)),
+    /** The row and the rows under it fly out first. A failure brings them back, with the reason. */
+    closeSwipedTodo: (todo: BotTodo) =>
+      withThreadDismissal(
+        todoIdsIn(todo).map((id) => botTodoRowDismissalKey(environmentId, id)),
+        () =>
+          botTodoCloserFor(registry).closeSwiped({
+            environmentId,
+            todo,
+            ...(rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(rawTodos) }),
+          }),
+        (closed) => closed,
+      ),
+    swipeCloseErrors,
     closeAllReviewTodos: (tree: BotTodoTree) => closeIds(collectReviewSectionBotTodoIds(tree)),
   };
 }

@@ -14770,6 +14770,7 @@
   "d091054b434d4fe6": [["path"], " no contiene texto UTF-8 válido."],
   "87b0edbc84b3b214": [["path"], " es un enlace o un archivo especial."],
   "4dd6b6957609e2cb": [["path"], " tiene permiso de ejecución, pero no es un script."],
+  "b9dd448cf39bb644": "La carpeta del bot no está disponible.",
   "65b1b0fe71ddecc8": "This machine is offline",
   "f2ce694ffd7f5719": "Aprobación",
   "2f7cee7519630fea": "Entrada",
@@ -15276,6 +15277,7 @@
     ]
   ],
   "c10e3d1fe1c22b07": "No se pudo leer la lista de tareas.",
+  "a62c0961954161d4": "No se pudo guardar la lista de tareas.",
   "6cb81447c13cf3b0": "La carpeta del bot no tiene lista de tareas.",
   "ce2f21ed64fe7c82": "La lista de tareas tiene un formato que esta versión no puede leer.",
   "5fb8e97c912575f2": "La lista de tareas está vacía.",

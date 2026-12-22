@@ -14815,6 +14815,7 @@
   "d091054b434d4fe6": [["path"], " ne contient pas de texte UTF-8 valide."],
   "87b0edbc84b3b214": [["path"], " est un lien ou un fichier spécial."],
   "4dd6b6957609e2cb": [["path"], " est exécutable, mais ce n’est pas un script."],
+  "b9dd448cf39bb644": "Le dossier du bot n’est pas disponible.",
   "65b1b0fe71ddecc8": "This machine is offline",
   "f2ce694ffd7f5719": "Validation",
   "2f7cee7519630fea": "Saisie",
@@ -15328,6 +15329,7 @@
     ]
   ],
   "c10e3d1fe1c22b07": "Impossible de lire la liste de tâches.",
+  "a62c0961954161d4": "Impossible d’enregistrer la liste de tâches.",
   "6cb81447c13cf3b0": "Le dossier du bot ne contient pas de liste de tâches.",
   "ce2f21ed64fe7c82": "La liste de tâches est dans un format que cette version ne peut pas lire.",
   "5fb8e97c912575f2": "La liste de tâches est vide.",
