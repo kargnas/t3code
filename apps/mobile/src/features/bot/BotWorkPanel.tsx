@@ -23,16 +23,16 @@ import {
   botQuestionKey,
   botThreadAgent,
   botTodoRowKey,
-  botTodoSwipeCloseErrorText,
   canCloseBotTodo,
   canDeleteBotTodo,
   collectReopenedRemoteTaskIds,
   countBotTodos,
   countBotTodoSummary,
   countClosedBotTodosInTrees,
-  countReviewBotTodosInTrees,
+  deriveBotReviewSection,
   findBotQuestionMessage,
   groupBotAgentsByRepository,
+  hasBotReviewRows,
   isBotTodoClosed,
   isBotTodoCollapsed,
   isBotTodoCollapsedByDefault,
@@ -42,7 +42,6 @@ import {
   resolveBotTodoRowPresentation,
   resolveClosedTodoGroupRowPresentation,
   reviewBotTodoCount,
-  reviewGroupItemCount,
   toggleCollapsedBotTodo,
   totalBotTodoCount,
   visibleBotTodoRows,
@@ -51,7 +50,6 @@ import {
   type BotQuestion,
   type BotTodo,
   type BotTodoCounts,
-  type BotTodoReviewGroupLevel,
   type BotTodoStatus,
   type BotWorkTab,
   type KnownBotTodoStatus,
@@ -107,7 +105,15 @@ import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useDeferredValue, useEffect, useState, type ReactElement, type ReactNode } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   Keyboard,
   Pressable,
@@ -115,6 +121,7 @@ import {
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -167,7 +174,6 @@ import {
   useAssistantMessageText,
   useTimelineVisibleTurnItemsWithLiveReasoning,
 } from "../../state/use-thread-detail";
-import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotDeviceTimestampPartsFormatter, WorkingDots } from "../threads/BotFeedBubbles";
 import { ComposerContextWindowMeter } from "../threads/ComposerContextWindowMeter";
@@ -190,13 +196,18 @@ import {
   useBotQuestions,
 } from "./BotQuestions";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { BotTokenUsagePage } from "./BotTokenUsagePage";
 import {
-  botTodoRowDismissalKey,
-  mentionMobileBotTodo,
-  useBotTodos,
-  useMobileBotTodoClose,
-} from "./botTodoClose";
+  BotReviewHeader,
+  BotReviewHint,
+  BotReviewProvider,
+  BotReviewSinglesLabel,
+  BotReviewTodo,
+  BotReviewUndoRow,
+  BotTodoCloseError,
+  SwipeToCloseTodo,
+} from "./BotReviewTodos";
+import { BotTokenUsagePage } from "./BotTokenUsagePage";
+import { mentionMobileBotTodo, useBotTodos, useMobileBotTodoClose } from "./botTodoClose";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
 
 const OPEN_MS = 280;
@@ -508,12 +519,11 @@ export function BotWorkContent(props: {
   const { width } = props;
   const surfaceClassName = props.surfaceClassName ?? "bg-sheet-solid";
   const gt = useGT();
-  const m = useMessages();
   const botRef = scopeThreadRef(props.environmentId, props.threadId);
   const botShell = useQuietThreadShell(botRef);
   const { agents, botGroupIds, peers } = useBotAgents(props.environmentId, props.threadId);
   const projects = useProjects();
-  const { todoFile, file, rawTodos, todos, reviewCount } = useBotTodos(
+  const { todoFile, file, rawTodos, todos, todosWithHeld, held, reviewCount } = useBotTodos(
     props.environmentId,
     botShell,
   );
@@ -632,20 +642,16 @@ export function BotWorkContent(props: {
   const canOperateTodos = canOperate && botShell !== null;
   const {
     canClose: canCloseTodos,
-    closeTodo,
+    closeErrors,
+    closeNow,
     closeSwipedTodo,
-    closeAllReviewTodos,
-    swipeCloseErrors,
+    holdClose,
+    undoClose,
   } = useMobileBotTodoClose(props.environmentId);
-  const handleCloseTodo = (targetTodo: BotTodo) => {
-    if (canCloseTodos) void closeTodo(targetTodo);
-  };
+  const todoListRef = useRef<ScrollViewInstance>(null);
   const handleSwipeCloseTodo = useStableCallback((targetTodo: BotTodo) => {
     void closeSwipedTodo(targetTodo);
   });
-  const handleCloseAllReviewTodos = () => {
-    if (canCloseTodos && todos !== null) void closeAllReviewTodos(todos);
-  };
   const handleMentionTodo = (targetTodo: BotTodo) => {
     if (!canOperateTodos) return;
     props.onCloseDrawer?.();
@@ -661,11 +667,11 @@ export function BotWorkContent(props: {
     ),
   );
   const toggleTodo = (id: string) => {
-    if (todos === null) return;
+    if (todosWithHeld === null) return;
     void savePreferences({
       botCollapsedTodos: [
         ...collapsedKeys.filter((key) => !key.startsWith(collapsedPrefix)),
-        ...toggleCollapsedBotTodo(collapsedTodos, id, todos).map(
+        ...toggleCollapsedBotTodo(collapsedTodos, id, todosWithHeld).map(
           (todoId) => collapsedPrefix + todoId,
         ),
       ],
@@ -789,15 +795,16 @@ export function BotWorkContent(props: {
         />
       ),
     );
-  const addTodoRow = (todo: BotTodo, row: ReactElement) =>
+  const addTodoRow = (rows: ReactElement[], todo: BotTodo, row: ReactElement) => {
+    const failure = canCloseBotTodo(todo) ? closeErrors.get(todo.id) : undefined;
     add(
-      todoRows,
+      rows,
       `todo:${todo.id}`,
       <>
         {swipeReady && canCloseTodos && canCloseBotTodo(todo) ? (
           <SwipeToCloseTodo
+            environmentId={props.environmentId}
             todo={todo}
-            rowKey={botTodoRowDismissalKey(props.environmentId, todo.id)}
             width={width - 2 * pagePaddingOf(width)}
             surfaceClassName={surfaceClassName}
             onClose={handleSwipeCloseTodo}
@@ -807,14 +814,11 @@ export function BotWorkContent(props: {
         ) : (
           row
         )}
-        {swipeCloseErrors.has(todo.id) && canCloseBotTodo(todo) ? (
-          <TodoCloseError>
-            {botTodoSwipeCloseErrorText(swipeCloseErrors.get(todo.id), m)}
-          </TodoCloseError>
-        ) : null}
+        {failure === undefined ? null : <BotTodoCloseError failure={failure} />}
       </>,
     );
-  const addTodoTrees = (trees: ReadonlyArray<BotTodo>) => {
+  };
+  const addTodoTrees = (rows: ReactElement[], trees: ReadonlyArray<BotTodo>) => {
     for (const row of visibleBotTodoRows(
       trees,
       collapsedTodos,
@@ -829,11 +833,11 @@ export function BotWorkContent(props: {
           maxIndentLevels: TODO_INDENT_LEVELS,
         });
         add(
-          todoRows,
+          rows,
           `todo-closed:${row.parent.id}`,
-          <TodoBranchRow
+          <CompletedTodosRow
             indentLevel={closedPresentation.indentLevel}
-            branch={row.count}
+            count={row.count}
             expanded={row.expanded}
             under={closedPresentation.parentLabel}
             onToggle={() => toggleExpandedClosedTodos(row.parent.id)}
@@ -843,10 +847,8 @@ export function BotWorkContent(props: {
       }
       const { todo, depth, parent, reviewGroupDepth, insideReviewGroup } = row;
       const presentation = resolveBotTodoRowPresentation({
-        todo,
         depth,
         parent,
-        reviewGroupDepth,
         insideReviewGroup,
         maxIndentLevels: TODO_INDENT_LEVELS,
       });
@@ -861,54 +863,13 @@ export function BotWorkContent(props: {
           toggleTodo(botTodoRowKey(todo));
         }
       };
-      if (todo.contextOnly) {
-        add(
-          todoRows,
-          botTodoRowKey(todo),
-          <TodoBranchRow
-            indentLevel={presentation.indentLevel}
-            branch={todo.title}
-            expanded={!isCollapsed}
-            under={presentation.parentLabel}
-            onToggle={onToggleRow}
-          />,
-        );
-        continue;
-      }
       const closeable = canCloseBotTodo(todo);
-      const onCloseRow = closeable ? () => handleCloseTodo(todo) : undefined;
-      const onMentionRow = closeable ? () => handleMentionTodo(todo) : undefined;
-      if (presentation.reviewGroupLevel !== null) {
-        addTodoRow(
-          todo,
-          <ReviewGroupTodoRow
-            todo={todo}
-            indentLevel={presentation.indentLevel}
-            level={presentation.reviewGroupLevel}
-            depthClamped={presentation.depthClamped}
-            under={presentation.parentLabel}
-            count={reviewGroupItemCount(todo)}
-            expanded={isCollapsed === false}
-            onToggle={onToggleRow}
-            canDelete={canOperateTodos}
-            onDelete={
-              canDeleteBotTodo(todo)
-                ? () => requestMobileBotTodoDelete({ botRef, todo, rawTodos })
-                : undefined
-            }
-            canMention={canOperateTodos}
-            onMention={onMentionRow}
-            canClose={canCloseTodos}
-            onClose={onCloseRow}
-          />,
-        );
-        continue;
-      }
       const closedTime =
         isBotTodoClosed(todo.status) && todo.closedAt !== null
           ? (formatTimestamp(todo.closedAt, nowMs)?.label ?? null)
           : null;
       addTodoRow(
+        rows,
         todo,
         <TodoRow
           todo={todo}
@@ -924,9 +885,9 @@ export function BotWorkContent(props: {
               : undefined
           }
           canMention={canOperateTodos}
-          onMention={onMentionRow}
+          onMention={closeable ? () => handleMentionTodo(todo) : undefined}
           canClose={canCloseTodos}
-          onClose={onCloseRow}
+          onClose={closeable ? () => void closeNow(todo) : undefined}
         />,
       );
     }
@@ -978,40 +939,52 @@ export function BotWorkContent(props: {
         count={openBotTodoCount(countBotTodos(todos.open))}
       />,
     );
-    addTodoTrees(todos.open);
+    addTodoTrees(todoRows, todos.open);
   }
-  if (todos !== null && todos.review.length > 0) {
+  const reviewSection = deriveBotReviewSection({
+    review: todosWithHeld?.review ?? [],
+    held,
+    collapsed: collapsedTodos,
+    expandedClosed: expandedClosedTodoIds,
+  });
+  const showsReview = hasBotReviewRows(reviewSection);
+  const reviewHeaderIndex = todoRows.length;
+  if (showsReview) {
+    const { closeIds, heldAbove, branches, singles } = reviewSection;
+    const failure = closeErrors.get(null);
     add(
       todoRows,
       "todos-review",
-      <SectionHeader
+      <BotReviewHeader
         title={gt({
           context: "section title, finished to-dos waiting for the user to check and close",
         })`Waiting for review`}
-        count={countReviewBotTodosInTrees(todos.review)}
-        action={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{
-              disabled: !canCloseTodos,
-            }}
-            disabled={!canCloseTodos}
-            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-            onPress={handleCloseAllReviewTodos}
-            className={cn(
-              "-mb-1 shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-1 active:opacity-70",
-              !canCloseTodos && "opacity-50",
-            )}
-          >
-            <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
-            <Text className="font-t3-medium text-xs text-foreground">
-              {gt({ context: "verb, close every to-do waiting for review" })`Close all`}
-            </Text>
-          </Pressable>
-        }
+        todoIds={closeIds}
       />,
     );
-    addTodoTrees(todos.review);
+    if (failure !== undefined) {
+      add(todoRows, "review-error", <BotTodoCloseError failure={failure} />);
+    }
+    for (const held of heldAbove) add(todoRows, held.id, <BotReviewUndoRow held={held} />);
+    for (const node of branches) {
+      add(todoRows, `review:${node.key}`, <BotReviewTodo node={node} boxed />);
+    }
+    if (branches.length > 0 && singles.length > 0) {
+      add(
+        todoRows,
+        "review-singles",
+        <BotReviewSinglesLabel
+          count={singles.reduce(
+            (sum, node) => sum + (node.kind === "todo" ? node.closeIds.length : 0),
+            0,
+          )}
+        />,
+      );
+    }
+    for (const node of singles) {
+      add(todoRows, `review:${node.key}`, <BotReviewTodo node={node} />);
+    }
+    if (closeIds.length > 0) add(todoRows, "review-hint", <BotReviewHint />);
   }
   addCappedSection(
     todoRows,
@@ -1020,7 +993,7 @@ export function BotWorkContent(props: {
     todos?.closed ?? [],
     closedShown,
     setClosedShown,
-    (tree) => addTodoTrees([tree]),
+    (tree) => addTodoTrees(todoRows, [tree]),
     countClosedBotTodosInTrees(todos?.closed ?? []),
   );
   if (file === null) {
@@ -1210,9 +1183,39 @@ export function BotWorkContent(props: {
             botShell={botShell}
             questions={questions}
           />
-          <BotWorkPage shown={tab === "todos"} width={width}>
-            {todoRows}
-          </BotWorkPage>
+          <BotReviewProvider
+            value={{
+              environmentId: props.environmentId,
+              scrollRef: todoListRef,
+              width: width - 2 * pagePaddingOf(width),
+              surfaceClassName,
+              swipeReady,
+              canClose: canCloseTodos,
+              canOperate: canOperateTodos,
+              closeErrors,
+              onHold: holdClose,
+              onUndo: undoClose,
+              onSwipeClose: handleSwipeCloseTodo,
+              onToggle: toggleTodo,
+              onToggleCompleted: toggleExpandedClosedTodos,
+              onMention: handleMentionTodo,
+              onDelete: (todo) => requestMobileBotTodoDelete({ botRef, todo, rawTodos }),
+              renderClosed: (trees) => {
+                const rows: ReactElement[] = [];
+                addTodoTrees(rows, trees);
+                return rows;
+              },
+            }}
+          >
+            <BotWorkPage
+              shown={tab === "todos"}
+              width={width}
+              stickyIndex={showsReview ? reviewHeaderIndex : undefined}
+              scrollRef={todoListRef}
+            >
+              {todoRows}
+            </BotWorkPage>
+          </BotReviewProvider>
           {servesTokens ? (
             <BotWorkPage shown={tab === "tokens"} width={width}>
               <BotTokenUsagePage
@@ -1234,67 +1237,44 @@ export function BotWorkContent(props: {
 }
 
 const pagePaddingOf = (width: number) => (width <= 360 ? 16 : 20);
-const noDelete = () => {};
-
-/** A to-do waiting for review, which a full left swipe closes. */
-function SwipeToCloseTodo(props: {
-  readonly todo: BotTodo;
-  readonly rowKey: string;
-  readonly width: number;
-  readonly surfaceClassName: string;
-  readonly onClose: (todo: BotTodo) => void;
-  readonly children: ReactNode;
-}) {
-  const { todo, onClose } = props;
-  const gt = useGT();
-  return (
-    <ThreadSwipeable
-      threadKey={props.rowKey}
-      threadTitle={todo.title}
-      backgroundColor="transparent"
-      fullSwipeAction="primary"
-      fullSwipeOnly
-      fullSwipeWidth={props.width}
-      listAnimatesLayout
-      primaryAction={{
-        accessibilityLabel: gt`Close ${{ title: todo.title }}`,
-        icon: "checkmark",
-        label: gt({ context: "verb, close a reviewed to-do as done" })`Close`,
-        onPress: () => onClose(todo),
-      }}
-      secondaryAction={null}
-      onDelete={noDelete}
-    >
-      {() => <View className={props.surfaceClassName}>{props.children}</View>}
-    </ThreadSwipeable>
-  );
-}
 
 /** One tab's list. All tabs stay mounted, so each keeps its scroll and its open sections. */
-function BotWorkPage(props: {
+function BotWorkPage({
+  shown,
+  width,
+  footer,
+  stickyIndex,
+  scrollRef,
+  children,
+}: {
   readonly shown: boolean;
   readonly width: number;
   readonly footer?: ReactNode;
+  /** The child that stays at the top while the rows under it scroll. */
+  readonly stickyIndex?: number | undefined;
+  readonly scrollRef?: RefObject<ScrollViewInstance | null>;
   readonly children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const horizontalPadding = pagePaddingOf(props.width);
+  const horizontalPadding = pagePaddingOf(width);
   return (
     <View
-      style={{ width: props.width }}
-      accessibilityElementsHidden={!props.shown}
-      importantForAccessibility={props.shown ? "auto" : "no-hide-descendants"}
+      style={{ width }}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
     >
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
+        stickyHeaderIndices={stickyIndex === undefined ? undefined : [stickyIndex]}
         contentContainerStyle={{
           paddingHorizontal: horizontalPadding,
-          paddingBottom: props.footer ? 16 : Math.max(insets.bottom, 16) + 8,
+          paddingBottom: footer ? 16 : Math.max(insets.bottom, 16) + 8,
         }}
       >
-        {props.children}
+        {children}
       </ScrollView>
-      {props.footer ? (
+      {footer ? (
         <View
           className="gap-2 border-t border-border-subtle pt-3"
           style={{
@@ -1302,7 +1282,7 @@ function BotWorkPage(props: {
             paddingBottom: Math.max(insets.bottom, 16),
           }}
         >
-          {props.footer}
+          {footer}
         </View>
       ) : null}
     </View>
@@ -1314,27 +1294,6 @@ function Note(props: { readonly children: string }) {
     <Text textRole="footnote" className="py-3 text-foreground-muted">
       {props.children}
     </Text>
-  );
-}
-
-function TodoCloseError(props: { readonly children: string }) {
-  return (
-    <View
-      accessible
-      accessibilityRole="alert"
-      accessibilityLiveRegion="polite"
-      accessibilityLabel={props.children}
-      className="flex-row items-start gap-2 pb-2.5 pl-1"
-    >
-      <SymbolView
-        name="exclamationmark.circle"
-        size={14}
-        tintColorClassName="accent-danger-foreground"
-      />
-      <Text textRole="label" className="min-w-0 flex-1 text-danger-foreground">
-        {props.children}
-      </Text>
-    </View>
   );
 }
 
@@ -1353,20 +1312,10 @@ function SectionLabel(props: { readonly title: string; readonly count: number })
   );
 }
 
-function SectionHeader(props: {
-  readonly title: string;
-  readonly count: number;
-  readonly action?: ReactNode;
-}) {
+function SectionHeader(props: { readonly title: string; readonly count: number }) {
   return (
     <View accessibilityRole="header" className={SECTION_HEADER_CLASS}>
       <SectionLabel title={props.title} count={props.count} />
-      {props.action === undefined ? null : (
-        <>
-          <View className="flex-1" />
-          {props.action}
-        </>
-      )}
     </View>
   );
 }
@@ -1425,18 +1374,15 @@ const TODO_ICON: Readonly<Record<KnownBotTodoStatus, readonly [AppSymbolName, st
 const todoIconOf = (status: BotTodoStatus): readonly [AppSymbolName, string] =>
   isKnownBotTodoStatus(status) ? TODO_ICON[status] : ["circle.dashed", "accent-icon-subtle"];
 
-function TodoBranchRow(props: {
+function CompletedTodosRow(props: {
   readonly indentLevel: number;
-  readonly branch: string | number;
+  readonly count: number;
   readonly expanded: boolean;
   readonly under: string | null;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
-  const [icon, tint] =
-    typeof props.branch === "string"
-      ? (["list.bullet.indent", "accent-icon-muted"] as const)
-      : TODO_ICON.done;
+  const [icon, tint] = TODO_ICON.done;
   const levels = props.indentLevel;
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [
@@ -1460,7 +1406,6 @@ function TodoBranchRow(props: {
       ))}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={typeof props.branch === "string" ? props.branch : undefined}
         accessibilityState={{ expanded: props.expanded }}
         onPress={props.onToggle}
         className="-my-1.5 min-h-[46px] flex-1 flex-row items-center py-1.5 active:opacity-60"
@@ -1479,11 +1424,9 @@ function TodoBranchRow(props: {
           numberOfLines={1}
           className="min-w-0 flex-1 font-t3-medium text-xs tabular-nums text-foreground-muted"
         >
-          {typeof props.branch === "string"
-            ? props.branch
-            : gt({
-                context: "toggle label for folded completed sub-to-dos",
-              })`${{ count: props.branch }} completed`}
+          {gt({
+            context: "toggle label for folded completed sub-to-dos",
+          })`${{ count: props.count }} completed`}
         </Text>
         {props.under === null ? null : (
           <View className="ml-2 max-w-28 shrink flex-row items-center gap-1">
@@ -1498,234 +1441,6 @@ function TodoBranchRow(props: {
           </View>
         )}
       </Pressable>
-    </View>
-  );
-}
-
-function ReviewGroupTodoRow(props: {
-  readonly todo: BotTodo;
-  readonly indentLevel: number;
-  readonly level: BotTodoReviewGroupLevel;
-  readonly depthClamped: boolean;
-  readonly under: string | null;
-  readonly count: number;
-  readonly expanded: boolean;
-  readonly onToggle: () => void;
-  readonly canDelete: boolean;
-  readonly onDelete?: (() => void) | undefined;
-  readonly canMention: boolean;
-  readonly onMention?: (() => void) | undefined;
-  readonly canClose: boolean;
-  readonly onClose?: (() => void) | undefined;
-}) {
-  const {
-    todo,
-    indentLevel,
-    level,
-    depthClamped,
-    under,
-    count,
-    expanded,
-    onToggle,
-    canDelete,
-    onDelete,
-    canMention,
-    onMention,
-    canClose,
-    onClose,
-  } = props;
-  const gt = useGT();
-  const levels = indentLevel;
-  const showUnder = under !== null && (expanded || depthClamped);
-  const countLabel = gt({
-    context: "item count on a grouped review to-do row, e.g. 3 items",
-  })`${plural(
-    { count },
-    {
-      one: part`${{ count }} item`,
-      other: part`${{ count }} items`,
-    },
-  )}`;
-  const closeGroupLabel = gt({
-    context: "button label, close every to-do in a review group",
-  })`${plural(
-    { count },
-    {
-      one: part`Close group “${{ title: todo.title }}” (${{ count }} item)`,
-      other: part`Close group “${{ title: todo.title }}” (${{ count }} items)`,
-    },
-  )}`;
-  const mentionLabel = gt({
-    context: "verb, mention a review to-do in the bot composer",
-  })`Mention this`;
-  const closeLabel = gt({ context: "verb, close a reviewed to-do as done" })`Close`;
-  const deleteLabel = gt({ context: "verb, delete the to-do" })`Delete`;
-  const menuActions = [
-    ...(onMention === undefined
-      ? []
-      : [
-          {
-            id: "mention",
-            title: mentionLabel,
-            image: "bubble.left",
-            attributes: { disabled: !canMention },
-          },
-        ]),
-    ...(onDelete === undefined
-      ? []
-      : [
-          {
-            id: "delete",
-            title: deleteLabel,
-            image: "trash",
-            attributes: { destructive: true, disabled: !canDelete },
-          },
-        ]),
-  ];
-  const accessibilityActions = [
-    ...(onMention !== undefined && canMention ? [{ name: "mention", label: mentionLabel }] : []),
-    ...(onClose !== undefined && canClose ? [{ name: "close", label: closeLabel }] : []),
-    ...(onDelete !== undefined && canDelete ? [{ name: "delete", label: deleteLabel }] : []),
-  ];
-  const chevronStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        rotate: withTiming(expanded ? "90deg" : "0deg", {
-          duration: MOBILE_MOTION.enter,
-        }),
-      },
-    ],
-  }));
-  const toggleButton = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ expanded }}
-      accessibilityLabel={[todo.title, countLabel, expanded ? todo.content : null]
-        .filter((item) => item !== null)
-        .join(", ")}
-      accessibilityActions={accessibilityActions.length > 0 ? accessibilityActions : undefined}
-      onAccessibilityAction={({ nativeEvent }) => {
-        if (nativeEvent.actionName === "mention" && canMention) onMention?.();
-        else if (nativeEvent.actionName === "close" && canClose) onClose?.();
-        else if (nativeEvent.actionName === "delete" && canDelete) onDelete?.();
-      }}
-      onPress={onToggle}
-      className="flex-1 flex-row items-start gap-2 active:opacity-70"
-    >
-      <View className="h-5 flex-row items-center gap-2">
-        <View className="w-4 items-center">
-          <Animated.View style={chevronStyle}>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-          </Animated.View>
-        </View>
-        <View className="w-4 items-center">
-          <SymbolView
-            name="list.bullet.indent"
-            size={level === 3 ? 13 : level === 2 ? 14 : 15}
-            tintColorClassName="accent-adaptive-amber-700-300"
-          />
-        </View>
-      </View>
-      <View className="min-w-0 flex-1 gap-1">
-        <View className={cn("flex-row gap-1.5", expanded ? "items-start" : "items-center")}>
-          <Text
-            numberOfLines={expanded ? undefined : 1}
-            className={cn(
-              "min-w-0 flex-1 font-t3-medium text-foreground",
-              level === 3 ? "text-xs" : "text-sm",
-            )}
-          >
-            {todo.title}
-          </Text>
-          <View
-            className={cn(
-              "shrink-0 rounded px-1.5 py-0.5",
-              level === 3 ? "bg-subtle" : "bg-warning",
-            )}
-          >
-            <Text
-              className={cn(
-                "font-t3-semibold text-[10px] tabular-nums",
-                level === 3 ? "text-foreground-muted" : "text-warning-foreground",
-              )}
-            >
-              {countLabel}
-            </Text>
-          </View>
-        </View>
-        {expanded && todo.content !== null ? (
-          <Text className="text-xs text-foreground-muted">{todo.content}</Text>
-        ) : null}
-        {showUnder ? (
-          <View className="min-w-0 max-w-full flex-row items-center gap-1">
-            <SymbolView
-              name="arrow.turn.down.right"
-              size={12}
-              tintColorClassName="accent-icon-subtle"
-            />
-            <Text textRole="label" numberOfLines={1} className="shrink text-foreground-muted">
-              {under}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-    </Pressable>
-  );
-  return (
-    <View className={level === 3 ? "py-0.5" : "py-1"} style={{ paddingLeft: levels * TODO_INDENT }}>
-      {Array.from({ length: levels }, (_, guideIndex) => (
-        <View
-          key={guideIndex}
-          className="absolute inset-y-0 w-5 items-center"
-          style={{ left: guideIndex * TODO_INDENT }}
-        >
-          <View className="h-full w-px bg-border-subtle" />
-        </View>
-      ))}
-      <View
-        className={cn(
-          "flex-row items-start",
-          level === 1 && "min-h-12 rounded-lg bg-grouped-card px-2.5 py-2.5",
-          level === 2 && "min-h-11 rounded-lg border border-border-subtle bg-subtle px-2.5 py-2",
-          level === 3 && "min-h-10 rounded-md border border-border-subtle px-2 py-1.5",
-        )}
-      >
-        <View className="min-w-0 flex-1">
-          {menuActions.length === 0 ? (
-            toggleButton
-          ) : (
-            <Menu
-              shouldOpenOnLongPress
-              actions={menuActions}
-              onPressAction={({ nativeEvent }) => {
-                if (nativeEvent.event === "mention" && canMention) onMention?.();
-                else if (nativeEvent.event === "delete" && canDelete) onDelete?.();
-              }}
-            >
-              {toggleButton}
-            </Menu>
-          )}
-        </View>
-        {onClose === undefined ? null : (
-          <View className="shrink-0 pl-2">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={closeGroupLabel}
-              accessibilityState={{ disabled: !canClose }}
-              disabled={!canClose}
-              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-              onPress={onClose}
-              className={cn(
-                "flex-row items-center gap-1 rounded-full border border-border bg-sheet-solid px-2.5 py-1 active:opacity-70",
-                !canClose && "opacity-50",
-              )}
-            >
-              <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
-              <Text className="font-t3-medium text-xs text-foreground">{closeLabel}</Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
     </View>
   );
 }

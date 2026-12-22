@@ -15153,7 +15153,6 @@
   "8edb8cf13dad54c5": "Agenten, Fragen und To-dos schließen",
   "10de1d4b8c7547ac": "Offene To-dos",
   "8ad448a6ea27f266": "Wartet auf Prüfung",
-  "3dc4afcb62030dad": "Alle schließen",
   "26ea1bc60a71e117": "Wartet auf dich",
   "dedfe7bf8e5fe003": "Läuft",
   "eda926d112e4fc91": "Token-Arten",
@@ -15248,6 +15247,20 @@
   "5ea671b718c8311f": [["name"], " ausklappen"],
   "9af1bc483925f286": [["name"], " einklappen"],
   "9198f59bd6ac1462": "Löschen",
+  "fcc640f038e0abf2": "Alle geschlossen",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Teil wartet auf Prüfung"],
+        "other": [["count"], " Teile warten auf Prüfung"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Gruppe mit ", ["count"]],
+  "83e07064c59cb463": "Wartet",
+  "ddea588663ecebea": "In Arbeit",
   "b952fbb801c799b7": "Schließen",
   "2e04ef22aa501cb7": "Automatisch geschlossen",
   "d46359963e99038c": "Weitere Aufgaben",
@@ -15277,16 +15290,13 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Gruppe „", ["title"], "“ schließen (", ["count"], " Eintrag)"],
-        "other": ["Gruppe „", ["title"], "“ schließen (", ["count"], " Einträge)"]
-      }
-    ]
-  ],
+  "a3e0bf4ae784e313": ["Ohne Gruppe: ", ["count"]],
+  "c42b5dcf034898a1": "Auch Wischen nach links schließt eine Zeile. Halte sie gedrückt, um mehr zu sehen.",
+  "6c2449de6ae80893": ["Alle ", ["count"], " schließen"],
+  "e2269c2534b34912": ["Alle ", ["count"], " in „", ["title"], "“ schließen"],
+  "7c893c56a9e6d148": ["Du kannst das ", ["seconds"], " Sekunden lang rückgängig machen."],
+  "c7d483d4d03c33dd": [["count"], " geschlossen"],
+  "eef69eb18004a4c9": "Rückgängig",
   "df83b545ed2ec867": "Erwähnen",
   "3d4f552f2b9dab67": [
     "Offen darunter: ",

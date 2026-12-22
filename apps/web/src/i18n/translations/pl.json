@@ -25861,19 +25861,56 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
+  "8f21a9888915ee23": [
     [
       "count",
       "plural",
       {
-        "one": ["Zamknij grupę „", ["title"], "” (", ["count"], " element)"],
-        "few": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementy)"],
-        "many": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementów)"],
-        "other": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementu)"]
+        "one": ["Zamyka ", ["count"], " zadanie. Możesz to cofnąć przez ", ["seconds"], " sekund."],
+        "few": [
+          "Zamyka ",
+          ["count"],
+          " zadania naraz. Możesz to cofnąć przez ",
+          ["seconds"],
+          " sekund."
+        ],
+        "many": [
+          "Zamyka ",
+          ["count"],
+          " zadań naraz. Możesz to cofnąć przez ",
+          ["seconds"],
+          " sekund."
+        ],
+        "other": [
+          "Zamyka ",
+          ["count"],
+          " zadania naraz. Możesz to cofnąć przez ",
+          ["seconds"],
+          " sekund."
+        ]
       }
     ]
   ],
-  "734762a89fba3f61": "Zamknij całą grupę",
+  "e2269c2534b34912": ["Zamknij wszystkie (", ["count"], ") w „", ["title"], "”"],
+  "6c2449de6ae80893": ["Zamknij wszystkie (", ["count"], ")"],
+  "c7d483d4d03c33dd": ["Zamknięto: ", ["count"]],
+  "eef69eb18004a4c9": "Cofnij",
+  "fcc640f038e0abf2": "Wszystkie zamknięte",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " część oczekuje na sprawdzenie"],
+        "few": [["count"], " części oczekują na sprawdzenie"],
+        "many": [["count"], " części oczekuje na sprawdzenie"],
+        "other": [["count"], " części oczekuje na sprawdzenie"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Grupa: ", ["count"]],
+  "83e07064c59cb463": "Oczekuje",
+  "ddea588663ecebea": "W toku",
   "78026a1190107d3a": "Według źródła",
   "84f7d6459f5b2209": "By machine",
   "afa080e52a3fa77e": "Według pozycji",
@@ -26202,7 +26239,9 @@
   "47ef84545231e361": "Zakończeni agenci",
   "10de1d4b8c7547ac": "Otwarte zadania",
   "8ad448a6ea27f266": "Oczekuje na sprawdzenie",
-  "3dc4afcb62030dad": "Zamknij wszystko",
+  "a3e0bf4ae784e313": ["Bez grupy: ", ["count"]],
+  "646ba97a79b732f9": "Wiersz można też zamknąć, przesuwając go w lewo dwoma palcami. Kliknij go prawym przyciskiem, aby zobaczyć więcej.",
+  "afe6c6af7fd2f195": "Kliknij wiersz prawym przyciskiem, aby zobaczyć więcej.",
   "87ddfc273b3d53f4": "Zamknięte zadania",
   "114fc31f51e825c1": "Agenci, pytania, zadania i użycie tokenów",
   "d7b3ff765acb3b58": "Delivery status",

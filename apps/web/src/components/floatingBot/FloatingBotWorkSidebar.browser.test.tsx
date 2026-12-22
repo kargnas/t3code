@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   BOT_QUESTIONS_FILE,
   BOT_TODO_FILE,
+  BOT_TODO_UNDO_SECONDS,
   type BotQuestion,
 } from "@t3tools/client-runtime/state/bot-work";
 import type {
@@ -65,7 +66,7 @@ import {
   threadEnvironment,
   threadFamilies,
 } from "~/state/threads";
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { BotWorkSidebar } from "../BotWorkSidebar";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { toastManager } from "../ui/toast";
@@ -746,29 +747,27 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   await userEvent.click(screen.getByRole("tab", { name: /To-dos · 2/ }));
   await expect.element(screen.getByText("Verify Windows glass fallback")).toBeVisible();
   await expect.element(screen.getByText("PR #137 cleanup items")).toBeVisible();
-  await expect.element(screen.getByText("2 items").first()).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Close all" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Don't send" }).query()).toBeNull();
+  await expect
+    .element(screen.getByRole("button", { name: "Close all 2", exact: true }))
+    .toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: /^PR #137 cleanup items/ }));
+  // The group folds, and shows its three levels with the fourth level at the third's indent.
+  const groupToggle = screen.getByRole("button", { name: "PR #137 cleanup items", exact: true });
+  await userEvent.click(groupToggle);
   expect(screen.getByText("Client runtime refactors").query()).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: /^PR #137 cleanup items/ }));
+  await userEvent.click(groupToggle);
   await expect.element(screen.getByText("Client runtime refactors")).toBeVisible();
-  expect(document.querySelector('[data-review-group-level="2"]')).not.toBeNull();
-  await expect.element(screen.getByText("Bot state extraction")).toBeVisible();
-  expect(document.querySelector('[data-review-group-level="3"]')).not.toBeNull();
   await expect.element(screen.getByText("Extract shared bot state helpers")).toBeVisible();
-  await expect.element(screen.getByText("Unify bot token rollup helpers")).toBeVisible();
-  const maxIndent = Math.max(
-    ...Array.from(document.querySelectorAll<HTMLElement>("[data-indent-level]"), (el) =>
-      Number(el.dataset.indentLevel ?? "0"),
-    ),
-  );
-  expect(maxIndent).toBe(3);
+  const leafButton = screen.getByRole("button", { name: /^Unify bot token rollup helpers/ });
+  await expect.element(leafButton).toBeVisible();
+  let levels = 0;
+  for (let el = leafButton.element().closest("ul"); el?.closest("[data-review-box]"); levels += 1) {
+    el = el.parentElement!.closest("ul");
+  }
+  expect(levels).toBe(3);
 
   // Right-clicking a Waiting for review item offers "Mention this", which inserts a mention into
   // the bot composer without sending a message or closing the item.
-  const leafButton = screen.getByRole("button", { name: /^Unify bot token rollup helpers/ });
   leafButton
     .element()
     .dispatchEvent(
@@ -783,8 +782,7 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
 
   // Keyboard Shift+F10 on a reviewGroup opens the same context menu and appends a group mention.
-  const groupButton = screen.getByRole("button", { name: /^PR #137 cleanup items/ });
-  groupButton
+  groupToggle
     .element()
     .dispatchEvent(
       new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }),
@@ -797,34 +795,44 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   expect(onFocusComposer).toHaveBeenCalledTimes(2);
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
 
-  // Clicking Close on a deep leaf marks it done immediately via bot.closeTodos (no Send button,
-  // no chat send API), auto-closes the empty level-4 overflow subgroup, and decrements all 3
-  // remaining ancestor review groups to "1 item".
-  await userEvent.click(
-    screen.getByRole("button", { name: "Close Unify bot token rollup helpers" }),
-  );
-  await expect.element(screen.getByText("1 item").first()).toBeVisible();
-  expect(screen.getByText("Overflow subgroup").query()).toBeNull();
-  expect(screen.getByRole("button", { name: "Don't send" }).query()).toBeNull();
-  expect(screen.getByRole("button", { name: /^Send \d+$/ }).query()).toBeNull();
-  expect(fixture.closeBotTodosSpy).toHaveBeenCalledTimes(1);
-  expect(fixture.closeBotTodosSpy.mock.calls[0]?.[1]).toEqual({
-    environmentId: ENVIRONMENT_ID,
-    input: { todoIds: ["todo-review-2"] },
-  });
-  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
-  expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
+  // Closing keeps the row's place for ten seconds, in which one click brings it back. Only then does
+  // bot.closeTodos run, without a chat message.
+  {
+    using _timers = fakeTimers({ shouldAdvanceTime: true });
+    const closeLeaf = screen.getByRole("button", { name: "Close Unify bot token rollup helpers" });
+    await userEvent.click(closeLeaf);
+    await expect.element(screen.getByText("Closed 1")).toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: /To-dos · 1/ })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await expect.element(closeLeaf).toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: /To-dos · 2/ })).toBeVisible();
 
-  // Closing the top reviewGroup immediately closes the remaining review subtree as done and clears
-  // Waiting for review without sending any chat turn.
-  await userEvent.click(
-    screen.getByRole("button", { name: /Close group “PR #137 cleanup items”/ }),
-  );
-  await expect.poll(() => screen.getByRole("button", { name: "Close all" }).query()).toBeNull();
-  expect(fixture.closeBotTodosSpy).toHaveBeenCalledTimes(2);
+    await userEvent.click(closeLeaf);
+    await vi.advanceTimersByTimeAsync(BOT_TODO_UNDO_SECONDS * 1000);
+    await expect.poll(() => screen.getByRole("button", { name: "Undo" }).query()).toBeNull();
+    // The empty level-4 subgroup went with its last to-do.
+    expect(screen.getByText("Overflow subgroup").query()).toBeNull();
+    expect(fixture.closeBotTodosSpy.mock.calls.map(([, args]) => args)).toEqual([
+      { environmentId: ENVIRONMENT_ID, input: { todoIds: ["todo-review-2"] } },
+    ]);
+
+    // The menu closes the whole group, and the section goes away with it.
+    groupToggle.element().dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 80,
+        clientY: 120,
+      }),
+    );
+    await userEvent.click(page.getByRole("menuitem", { name: "Close", exact: true }));
+    await expect.element(screen.getByText("Closed 1")).toBeVisible();
+    await vi.advanceTimersByTimeAsync(BOT_TODO_UNDO_SECONDS * 1000);
+  }
+  await expect.poll(() => screen.getByText("Waiting for review").query()).toBeNull();
   expect(fixture.closeBotTodosSpy.mock.calls[1]?.[1]).toEqual({
     environmentId: ENVIRONMENT_ID,
-    input: { todoIds: ["todo-review-group"] },
+    input: { todoIds: ["todo-review-1"] },
   });
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
   expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
@@ -845,7 +853,7 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   expect(onCloseSidebar).toHaveBeenCalledTimes(1);
 });
 
-it("immediately closes review to-dos without Send buttons and supports context-menu mention in main BotWorkSidebar", async () => {
+it("closes the whole review section with a way back, and sends it when the page goes away, in main BotWorkSidebar", async () => {
   using fixture = createSeededRegistry();
   await page.viewport(1280, 720);
 
@@ -864,8 +872,8 @@ it("immediately closes review to-dos without Send buttons and supports context-m
   expect(screen.getByRole("button", { name: /^Send \d+$/ }).query()).toBeNull();
 
   // Right-clicking the reviewGroup offers "Mention this" and populates the bot composer draft.
-  const groupButton = screen.getByRole("button", { name: /^PR #137 cleanup items/ });
-  groupButton
+  screen
+    .getByRole("button", { name: "PR #137 cleanup items", exact: true })
     .element()
     .dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 120 }),
@@ -877,14 +885,28 @@ it("immediately closes review to-dos without Send buttons and supports context-m
   );
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
 
-  // Clicking "Close all" closes the review section immediately via bot.closeTodos without sending.
-  await userEvent.click(screen.getByRole("button", { name: "Close all" }));
-  await expect.poll(() => screen.getByRole("button", { name: "Close all" }).query()).toBeNull();
-  expect(fixture.closeBotTodosSpy).toHaveBeenCalledTimes(1);
-  expect(fixture.closeBotTodosSpy.mock.calls[0]?.[1]).toEqual({
-    environmentId: ENVIRONMENT_ID,
-    input: { todoIds: ["todo-review-group"] },
-  });
+  // From the keyboard, the button that brings everything back takes the focus of the one pressed.
+  const closeAll = screen.getByRole("button", { name: "Close all 2", exact: true });
+  closeAll.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Closed 2")).toBeVisible();
+  expect(screen.getByText("PR #137 cleanup items").query()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Undo" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("PR #137 cleanup items")).toBeVisible();
+  expect(fixture.closeBotTodosSpy).not.toHaveBeenCalled();
+
+  // A page that goes away sends what it still holds.
+  await userEvent.click(closeAll);
+  await expect.element(screen.getByText("Closed 2")).toBeVisible();
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  await expect.poll(() => screen.getByText("Waiting for review").query()).toBeNull();
+  expect(fixture.closeBotTodosSpy.mock.calls.map(([, args]) => args)).toEqual([
+    {
+      environmentId: ENVIRONMENT_ID,
+      input: { todoIds: ["todo-review-1", "todo-review-2"] },
+    },
+  ]);
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
   expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
 });
@@ -945,12 +967,12 @@ it.each([
     await expect.element(leaf).toBeVisible();
 
     // The group's row takes every to-do under it along.
-    const group = screen.getByRole("button", { name: /^PR #137 cleanup items/ });
+    const group = screen.getByRole("button", { name: "PR #137 cleanup items", exact: true });
     swipeLeft(group.element(), 400);
-    await expect.poll(() => screen.getByRole("button", { name: "Close all" }).query()).toBeNull();
+    await expect.poll(() => screen.getByText("Waiting for review").query()).toBeNull();
     expect(fixture.closeBotTodosSpy.mock.calls.map(([, args]) => args.input.todoIds)).toEqual([
       ["todo-review-2"],
-      ["todo-review-group"],
+      ["todo-review-1", "todo-review-2"],
     ]);
     expect(toastSpy).not.toHaveBeenCalled();
     expect(fixture.startTurnSpy).not.toHaveBeenCalled();

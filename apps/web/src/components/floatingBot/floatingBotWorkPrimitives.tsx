@@ -1,7 +1,6 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { tickLiveDuration } from "../../lib/tickTextContent";
@@ -22,12 +21,10 @@ export function FloatingBotWorkSectionHeader({
   title,
   count,
   trailing,
-  action,
 }: {
   readonly title: string;
   readonly count?: number;
   readonly trailing?: string;
-  readonly action?: ReactNode;
 }) {
   return (
     <div className="flex min-h-8 items-end gap-1.5 pt-3 pb-1.5">
@@ -35,11 +32,9 @@ export function FloatingBotWorkSectionHeader({
       {count === undefined ? null : (
         <span className="text-2xs text-muted-foreground/80 tabular-nums">{count}</span>
       )}
-      {trailing === undefined && action === undefined ? null : <div className="flex-1" />}
       {trailing === undefined ? null : (
-        <span className="text-2xs text-muted-foreground tabular-nums">{trailing}</span>
+        <span className="ml-auto text-2xs text-muted-foreground tabular-nums">{trailing}</span>
       )}
-      {action}
     </div>
   );
 }

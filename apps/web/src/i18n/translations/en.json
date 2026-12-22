@@ -23838,17 +23838,40 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
+  "8f21a9888915ee23": [
     [
       "count",
       "plural",
       {
-        "one": ["Close group “", ["title"], "” (", ["count"], " item)"],
-        "other": ["Close group “", ["title"], "” (", ["count"], " items)"]
+        "one": ["Closes ", ["count"], " to-do. You can undo it for ", ["seconds"], " seconds."],
+        "other": [
+          "Closes ",
+          ["count"],
+          " to-dos at once. You can undo it for ",
+          ["seconds"],
+          " seconds."
+        ]
       }
     ]
   ],
-  "734762a89fba3f61": "Close entire group",
+  "e2269c2534b34912": ["Close all ", ["count"], " in “", ["title"], "”"],
+  "6c2449de6ae80893": ["Close all ", ["count"]],
+  "c7d483d4d03c33dd": ["Closed ", ["count"]],
+  "eef69eb18004a4c9": "Undo",
+  "fcc640f038e0abf2": "All closed",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " part waits for review"],
+        "other": [["count"], " parts wait for review"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Group of ", ["count"]],
+  "83e07064c59cb463": "Waiting",
+  "ddea588663ecebea": "In progress",
   "78026a1190107d3a": "By source",
   "84f7d6459f5b2209": "By machine",
   "afa080e52a3fa77e": "By item",
@@ -24150,7 +24173,9 @@
   "47ef84545231e361": "Finished agents",
   "10de1d4b8c7547ac": "Open to-dos",
   "8ad448a6ea27f266": "Waiting for review",
-  "3dc4afcb62030dad": "Close all",
+  "a3e0bf4ae784e313": ["In no group: ", ["count"]],
+  "646ba97a79b732f9": "Swiping a row left with two fingers closes it too. Right-click a row for more.",
+  "afe6c6af7fd2f195": "Right-click a row for more.",
   "87ddfc273b3d53f4": "Closed to-dos",
   "114fc31f51e825c1": "Agents, questions, to-dos, and token usage",
   "d7b3ff765acb3b58": "Delivery status",

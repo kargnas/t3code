@@ -1,32 +1,28 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   BOT_TODO_FILE,
   appendBotTodoMention,
-  applyPendingBotTodoCloses,
-  applyPendingBotTodoDeletes,
+  applyPendingBotTodoChanges,
+  botTodoCloseErrorsAtom,
+  botTodoHeldClosesAtom,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
-  botTodoSwipeCloseErrorsAtom,
+  botTodoRowKey,
   collectBotTodosToClose,
-  collectReviewSectionBotTodoIds,
   countReviewBotTodos,
   createBotTodoCloser,
   parseBotTodoTree,
-  reviewBotTodoIds,
   type BotTodo,
-  type BotTodoTree,
+  type BotTodoRowClose,
 } from "@t3tools/client-runtime/state/bot-work";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
-import { getMessages, msg } from "gt-react";
 import { useContext, useEffect } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useQuietThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
-import { toastManager } from "../ui/toast";
 import { useBotFileRevision, useBotFolderFile } from "./BotQuestions";
 
 const closersByRegistry = new WeakMap<
@@ -35,22 +31,24 @@ const closersByRegistry = new WeakMap<
 >();
 
 function botTodoCloserFor(registry: AtomRegistry.AtomRegistry) {
-  let closer = closersByRegistry.get(registry);
-  if (closer === undefined) {
-    closer = createBotTodoCloser({
-      registry,
-      closeTodos: (args) =>
-        runAtomCommand(registry, projectEnvironment.closeBotTodos, args, {
-          label: "close review bot to-dos",
-          reportFailure: false,
-        }),
-    });
-    closersByRegistry.set(registry, closer);
-  }
+  const known = closersByRegistry.get(registry);
+  if (known !== undefined) return known;
+  const closer = createBotTodoCloser({
+    registry,
+    closeTodos: (args) =>
+      runAtomCommand(registry, projectEnvironment.closeBotTodos, args, {
+        label: "close review bot to-dos",
+        reportFailure: false,
+      }),
+  });
+  closersByRegistry.set(registry, closer);
+  window.addEventListener("pagehide", closer.flush);
+  // Quitting the desktop app destroys its windows without a pagehide.
+  window.desktopBridge?.onQuitShortcut(closer.flush);
   return closer;
 }
 
-/** Reads the bot's to-do list with optimistic deletions and review closes applied. */
+/** The bot's to-do list, with this device's changes that its file does not have yet. */
 export function useBotTodos(botRef: ScopedThreadRef) {
   const registry = useContext(RegistryContext);
   const botShell = useQuietThreadShell(botRef);
@@ -58,65 +56,53 @@ export function useBotTodos(botRef: ScopedThreadRef) {
   const todoFile = useBotFolderFile(botRef.environmentId, BOT_TODO_FILE, revision);
   const file = todoFile.data;
   const rawTodos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
-  const pendingDeletedIds = useAtomValue(botTodoPendingDeletesAtom(botRef.environmentId));
-  const pendingClosedIds = useAtomValue(botTodoPendingClosesAtom(botRef.environmentId));
+  const deletedIds = useAtomValue(botTodoPendingDeletesAtom(botRef.environmentId));
+  const closedIds = useAtomValue(botTodoPendingClosesAtom(botRef.environmentId));
+  const held = useAtomValue(botTodoHeldClosesAtom(botRef.environmentId));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes optimistic close state once the list file confirms the item left review
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the closer, which outlives this view, what the list file has now
   useEffect(() => {
-    if (rawTodos !== null) {
-      botTodoCloserFor(registry).prune(botRef.environmentId, reviewBotTodoIds(rawTodos));
-    }
+    if (rawTodos !== null) botTodoCloserFor(registry).read(botRef.environmentId, rawTodos);
   }, [botRef.environmentId, rawTodos, registry]);
 
-  const todos =
-    rawTodos === null
-      ? null
-      : applyPendingBotTodoCloses(
-          applyPendingBotTodoDeletes(rawTodos, pendingDeletedIds),
-          pendingClosedIds,
-        );
-
+  const { todos, todosWithHeld } = applyPendingBotTodoChanges(rawTodos, {
+    deletedIds,
+    closedIds,
+    held,
+  });
   return {
     todoFile,
     file,
     rawTodos,
     todos,
+    /** `todos` before the closes that can still be taken back. */
+    todosWithHeld,
+    held,
     reviewCount: countReviewBotTodos(todos),
   };
 }
 
-/** Closes review to-dos directly via `bot.closeTodos` without sending any chat message. */
+/** Closes review to-dos via `bot.closeTodos` without sending any chat message. */
 export function useWebBotTodoClose(environmentId: EnvironmentId) {
   const registry = useContext(RegistryContext);
   const canClose = useAtomValue(projectEnvironment.closeBotTodos.permissionAtom(environmentId));
-  const swipeCloseErrors = useAtomValue(botTodoSwipeCloseErrorsAtom(environmentId));
-
-  const closeIds = async (todoIds: ReadonlyArray<string>): Promise<boolean> => {
-    if (todoIds.length === 0) return false;
-    const result = await botTodoCloserFor(registry).close({ environmentId, todoIds });
-    if (result._tag !== "failure") return result._tag === "success";
-    const m = await getMessages();
-    const title =
-      result.closedIds.length > 1
-        ? m(msg("Could not close the to-dos."))
-        : m(msg("Could not close the to-do."));
-    const detail = thrownErrorMessage(result.error, m);
-    toastManager.add({
-      type: "error",
-      title,
-      ...(detail === null ? {} : { description: detail }),
-    });
-    return false;
-  };
-
+  const closeErrors = useAtomValue(botTodoCloseErrorsAtom(environmentId));
   return {
     canClose,
-    closeTodo: (todo: BotTodo) => closeIds(collectBotTodosToClose(todo)),
-    /** A failure stays in `swipeCloseErrors` for the row instead of a toast. */
-    closeSwipedTodo: (todo: BotTodo) =>
-      botTodoCloserFor(registry).closeSwiped({ environmentId, todo }),
-    swipeCloseErrors,
-    closeAllReviewTodos: (tree: BotTodoTree) => closeIds(collectReviewSectionBotTodoIds(tree)),
+    /** Why the last close of a row failed, by the row. */
+    closeErrors,
+    /** Closes at once, with no way back. */
+    closeNow: (todo: BotTodo) =>
+      botTodoCloserFor(registry).close({
+        environmentId,
+        rowKey: botTodoRowKey(todo),
+        todoIds: collectBotTodosToClose(todo),
+      }),
+    /** Closes after a time in which `undoClose` takes it back. */
+    holdClose: (
+      close: Omit<BotTodoRowClose, "environmentId"> & { readonly title: string | null },
+    ) => botTodoCloserFor(registry).hold({ environmentId, ...close }),
+    undoClose: (heldId: string) => botTodoCloserFor(registry).undo(environmentId, heldId),
   };
 }
 

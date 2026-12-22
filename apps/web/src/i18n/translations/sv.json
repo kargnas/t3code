@@ -23969,17 +23969,40 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
+  "8f21a9888915ee23": [
     [
       "count",
       "plural",
       {
-        "one": ["Stäng gruppen ”", ["title"], "” (", ["count"], " objekt)"],
-        "other": ["Stäng gruppen ”", ["title"], "” (", ["count"], " objekt)"]
+        "one": ["Stänger ", ["count"], " uppgift. Du kan ångra i ", ["seconds"], " sekunder."],
+        "other": [
+          "Stänger ",
+          ["count"],
+          " uppgifter på en gång. Du kan ångra i ",
+          ["seconds"],
+          " sekunder."
+        ]
       }
     ]
   ],
-  "734762a89fba3f61": "Stäng hela gruppen",
+  "e2269c2534b34912": ["Stäng alla ", ["count"], " i ”", ["title"], "”"],
+  "6c2449de6ae80893": ["Stäng alla ", ["count"]],
+  "c7d483d4d03c33dd": ["Stängda: ", ["count"]],
+  "eef69eb18004a4c9": "Ångra",
+  "fcc640f038e0abf2": "Alla stängda",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " del väntar på granskning"],
+        "other": [["count"], " delar väntar på granskning"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Grupp med ", ["count"]],
+  "83e07064c59cb463": "Väntar",
+  "ddea588663ecebea": "Pågår",
   "78026a1190107d3a": "Per källa",
   "84f7d6459f5b2209": "By machine",
   "afa080e52a3fa77e": "Per post",
@@ -24283,7 +24306,9 @@
   "47ef84545231e361": "Avslutade agenter",
   "10de1d4b8c7547ac": "Öppna uppgifter",
   "8ad448a6ea27f266": "Väntar på granskning",
-  "3dc4afcb62030dad": "Stäng alla",
+  "a3e0bf4ae784e313": ["Utan grupp: ", ["count"]],
+  "646ba97a79b732f9": "Du kan också stänga en rad genom att svepa den åt vänster med två fingrar. Högerklicka för mer.",
+  "afe6c6af7fd2f195": "Högerklicka på en rad för mer.",
   "87ddfc273b3d53f4": "Stängda uppgifter",
   "114fc31f51e825c1": "Agenter, frågor, uppgifter och tokenanvändning",
   "d7b3ff765acb3b58": "Delivery status",
