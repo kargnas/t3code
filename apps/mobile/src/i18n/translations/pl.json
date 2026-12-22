@@ -8416,6 +8416,11 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
+  "5ff01ef15f485274": ["Plik ", ["path"], " może zawierać poufne dane."],
+  "f4027c4c385f134d": ["Plik ", ["path"], " jest za duży do synchronizacji."],
+  "d091054b434d4fe6": ["Plik ", ["path"], " nie zawiera poprawnego tekstu UTF-8."],
+  "87b0edbc84b3b214": [["path"], " to łącze lub plik specjalny."],
+  "4dd6b6957609e2cb": ["Plik ", ["path"], " ma uprawnienia do wykonywania, ale nie jest skryptem."],
   "b4761d662bed1fc9": "Nie można utworzyć forka z ostatniej odpowiedzi.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
@@ -16005,6 +16010,7 @@
   "ca9781a771aa94c1": "Gotowe przejąć pracę, jeśli to urządzenie się zatrzyma · Połączono.",
   "2bef906499327c40": "Zsynchronizowane i oczekuje · Połączono.",
   "8410eb115c951536": "Sync bota i auto-przełączanie",
+  "702c7cb0599eb619": "Pliki pominięte na tym urządzeniu",
   "c500d5631e76f073": "Loading bot sync status…",
   "c403e9f762b2ea60": "Teraz",
   "5f67f000cbe681a0": [

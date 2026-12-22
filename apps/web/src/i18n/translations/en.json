@@ -3087,6 +3087,11 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
+  "5ff01ef15f485274": [["path"], " may contain a secret."],
+  "f4027c4c385f134d": [["path"], " is too large to sync."],
+  "d091054b434d4fe6": [["path"], " is not valid UTF-8 text."],
+  "87b0edbc84b3b214": [["path"], " is a link or a special file."],
+  "4dd6b6957609e2cb": [["path"], " has execute permission but is not a script."],
   "b4761d662bed1fc9": "Cannot fork from the last response.",
   "7a852a806bf97a90": "Could not reach that environment through T3 Connect with this account.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",
@@ -23869,6 +23874,7 @@
   "dfe92c2c7d806996": "Could not disconnect bot sync. Try again in a moment.",
   "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
   "8410eb115c951536": "Bot sync & auto-switch",
+  "702c7cb0599eb619": "Files skipped on this machine",
   "2c7b6af6b9d5f667": "Second machine",
   "c403e9f762b2ea60": "Right now",
   "5f67f000cbe681a0": [

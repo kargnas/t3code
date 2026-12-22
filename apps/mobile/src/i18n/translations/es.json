@@ -7685,6 +7685,11 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' supera el límite de adjuntos de ", ["size"], "."],
+  "5ff01ef15f485274": [["path"], " podría contener datos confidenciales."],
+  "f4027c4c385f134d": [["path"], " es demasiado grande para sincronizarse."],
+  "d091054b434d4fe6": [["path"], " no contiene texto UTF-8 válido."],
+  "87b0edbc84b3b214": [["path"], " es un enlace o un archivo especial."],
+  "4dd6b6957609e2cb": [["path"], " tiene permiso de ejecución, pero no es un script."],
   "b4761d662bed1fc9": "No se puede bifurcar desde la última respuesta.",
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
@@ -14889,6 +14894,7 @@
   "ca9781a771aa94c1": "Listo para tomar el relevo si este equipo se detiene · Conectado.",
   "2bef906499327c40": "Sincronizado y en espera · Conectado.",
   "8410eb115c951536": "Sincronización y cambio automático",
+  "702c7cb0599eb619": "Archivos omitidos en este equipo",
   "c500d5631e76f073": "Loading bot sync status…",
   "c403e9f762b2ea60": "Ahora mismo",
   "5f67f000cbe681a0": [

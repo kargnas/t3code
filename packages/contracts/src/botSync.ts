@@ -329,6 +329,12 @@ export const BotSyncResult = Schema.Struct({
 });
 export type BotSyncResult = typeof BotSyncResult.Type;
 
+const BotSyncSkippedFile = Schema.Struct({
+  path: Schema.String,
+  reason: Schema.Literals(["secret", "too-large", "invalid-text", "unsafe-file", "executable"]),
+});
+export type BotSyncSkippedFile = typeof BotSyncSkippedFile.Type;
+
 export const BotSyncStatus = Schema.Struct({
   enabled: Schema.Boolean,
   environmentId: EnvironmentId,
@@ -347,6 +353,7 @@ export const BotSyncStatus = Schema.Struct({
   lastHeartbeatAt: Schema.NullOr(IsoDateTime),
   lastSyncAt: Schema.NullOr(IsoDateTime),
   lastSyncError: Schema.NullOr(Schema.String),
+  skippedFiles: Schema.optionalKey(Schema.Array(BotSyncSkippedFile)),
   lastGitPushAt: Schema.NullOr(IsoDateTime),
   lastGitPushError: Schema.NullOr(Schema.String),
   gitAheadCount: Schema.NullOr(NonNegativeInt),

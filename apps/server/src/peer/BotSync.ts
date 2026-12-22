@@ -29,6 +29,7 @@ import {
   type BotHaSummary,
   type BotMessage,
   type BotProposal,
+  type BotSyncSkippedFile,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ByteSize from "effect/ByteSize";
@@ -269,6 +270,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   isPrimary?: boolean;
   reconcileMode?: Documents.ReconcileMode;
   schedulesPaused?: boolean;
+  skippedFiles?: Ref.Ref<readonly BotSyncSkippedFile[]>;
 }) {
   const { id, dir, root } = input;
   const localLabel = input.label ?? null;
@@ -278,6 +280,11 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   const threadId = botThreadId(id);
   const negotiation = yield* Negotiation.make(dir, id, input.negotiate);
   const folderId = Documents.digest(root);
+  const scan = fileOperation(() => Documents.scan(root)).pipe(
+    Effect.tap(({ skippedFiles }) =>
+      input.skippedFiles ? Ref.set(input.skippedFiles, skippedFiles) : Effect.void,
+    ),
+  );
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -546,7 +553,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     // Read-only compare can serve snapshots from a busy primary; standby recipients stay idle.
     const rows = yield* readMessages(!isPrimary);
     const branch = yield* negotiation.observe(request.from, request.known, rows);
-    const { files, blocked } = yield* fileOperation(() => Documents.scan(root));
+    const { files, blocked } = yield* scan;
     const localSqliteDigest = yield* fileOperation(() =>
       SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
     );
@@ -670,7 +677,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     let effectiveMode = options?.mode ?? reconcileMode;
     let effectiveHa = options?.ha;
     const rows = yield* readMessages(!effectivePrimary);
-    const local = yield* fileOperation(() => Documents.scan(root));
+    const local = yield* scan;
     const localSqliteMeta = yield* fileOperation(() =>
       SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
     );
@@ -972,6 +979,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const silenceFloorMs = yield* Ref.make(startedAtMs);
   const consecutiveProbeFailures = yield* Ref.make(0);
   const lastFullSyncAttemptMs = yield* Ref.make(0);
+  const skippedFiles = yield* Ref.make<readonly BotSyncSkippedFile[]>([]);
   const lastGitPushAtMs = yield* Ref.make(0);
   const cleanSyncStreak = yield* Ref.make(0);
   const localBotIdleSinceMs = yield* Ref.make(startedAtMs);
@@ -1081,6 +1089,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       filePath: policyFile,
       contents: formatJsonPretty(raw),
     }).pipe(Effect.provide(services));
+    yield* Ref.set(skippedFiles, []);
   });
 
   const resolveBotRoot = Effect.fn("BotSync.resolveBotRoot")(function* (expectedFolder?: string) {
@@ -1179,6 +1188,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         isPrimary,
         reconcileMode,
         schedulesPaused,
+        skippedFiles,
       }),
     );
   });
@@ -2084,6 +2094,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       environmentId: id,
       enabled: true,
       peerLabel: Option.isSome(peerLink) ? peerLink.value.label : null,
+      skippedFiles: yield* Ref.get(skippedFiles),
       state,
       autoFailover: state !== null && state.role !== null && approved.autoFailover !== false,
       autoFailback: approved.autoFailback === true,

@@ -7696,6 +7696,11 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
+  "5ff01ef15f485274": [["path"], " enthält möglicherweise vertrauliche Daten."],
+  "f4027c4c385f134d": [["path"], " ist zu groß zum Synchronisieren."],
+  "d091054b434d4fe6": [["path"], " ist kein gültiger UTF-8-Text."],
+  "87b0edbc84b3b214": [["path"], " ist eine Verknüpfung oder eine Spezialdatei."],
+  "4dd6b6957609e2cb": [["path"], " ist ausführbar, aber kein Skript."],
   "b4761d662bed1fc9": "Ab der letzten Antwort kann kein Fork erstellt werden.",
   "7a852a806bf97a90": "Diese Umgebung war mit diesem Konto über T3 Connect nicht erreichbar.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
@@ -14919,6 +14924,7 @@
   "ca9781a771aa94c1": "Übernimmt, wenn dieses Gerät ausfällt · Verbunden.",
   "2bef906499327c40": "Synchronisiert und bereit · Verbunden.",
   "8410eb115c951536": "Bot-Sync & automatischer Wechsel",
+  "702c7cb0599eb619": "Auf diesem Gerät übersprungene Dateien",
   "c500d5631e76f073": "Loading bot sync status…",
   "c403e9f762b2ea60": "Aktueller Stand",
   "5f67f000cbe681a0": [

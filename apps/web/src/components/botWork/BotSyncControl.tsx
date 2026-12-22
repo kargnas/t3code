@@ -4,6 +4,7 @@ import {
   BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE,
   BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION,
   botSyncAgeSeconds,
+  botSyncSkippedFileMessage,
   deriveBotSyncPresentation,
   resolveBotSyncCandidates,
   type BotSyncPresentation,
@@ -20,7 +21,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { part, plural, useGT } from "gt-react";
+import { part, plural, useGT, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   ArrowRightLeftIcon,
@@ -157,6 +158,7 @@ function BadgeIcon({
 
 export function BotSyncControl({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
   const identities = useEnvironmentIdentities();
   const { presentationById } = useEnvironments();
@@ -399,6 +401,17 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
               {triggerLabel}
             </Badge>
           </div>
+
+          {status.skippedFiles?.length ? (
+            <div className="rounded-lg border border-warning/25 bg-warning/8 p-3 text-warning-foreground">
+              <p className="font-medium">{gt`Files skipped on this machine`}</p>
+              <ul className="mt-1 space-y-1 wrap-anywhere">
+                {status.skippedFiles.map((file) => (
+                  <li key={file.path}>{m(botSyncSkippedFileMessage(file))}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           {needsSetup ? (
             <BotSyncSetupPanel
