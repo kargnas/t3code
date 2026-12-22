@@ -428,10 +428,11 @@ it.live(
                 "export const check = ({ token }) => ({ token: Boolean(token) });\n",
               );
               yield* fs.writeFileString(left.file(".claude/settings.json"), '{"hooks":{}}\n');
-              yield* fs.writeFileString(
-                left.file("scripts/watch.mjs"),
-                "#!/usr/bin/env node\nconsole.log('ok');\n",
-              );
+              const watchScript =
+                "#!/usr/bin/env node\n" +
+                "const header = (peer) => `Bearer ${readToken(peer)}`;\n" +
+                "const auth = (token) => `Bearer ${token}`;\n";
+              yield* fs.writeFileString(left.file("scripts/watch.mjs"), watchScript);
               yield* Effect.promise(() => NodeFSP.chmod(left.file("scripts/watch.mjs"), 0o755));
 
               // Machine-local / secret files that MUST NOT sync
@@ -478,9 +479,7 @@ it.live(
               expect(yield* fs.readFileString(right.file(".claude/settings.json"))).toBe(
                 '{"hooks":{}}\n',
               );
-              expect(yield* fs.readFileString(right.file("scripts/watch.mjs"))).toContain(
-                "#!/usr/bin/env node",
-              );
+              expect(yield* fs.readFileString(right.file("scripts/watch.mjs"))).toBe(watchScript);
               const watchMode = (yield* Effect.promise(() =>
                 NodeFSP.stat(right.file("scripts/watch.mjs")),
               )).mode;
@@ -652,6 +651,18 @@ it.live(
         { path: "workspace/tracking/.watch-session.json", expected: null, text: "{}" },
         { path: "note.md", expected: null, text: "hello", executable: true },
         { path: "scripts/bad.mjs", expected: null, text: "const k = 'sk-abcdefghijkl1234';" },
+        ...[
+          "'Bearer fake-value'",
+          "'Bearer ${token}fake-value'",
+          "`Bearer ${token}fake-value`",
+          "`Bearer ${readToken('fake-value')}`",
+          "`Bearer ${token}`; const fallback = 'Bearer fake-value'",
+          "`Bearer ${token}`; const key = 'sk-" + "fake".repeat(4) + "'",
+        ].map((header) => ({
+          path: "scripts/auth.mjs",
+          expected: null,
+          text: `const auth = ${header};`,
+        })),
         { path: "edited.md", expected: null, text: "received" },
       ]) {
         const result = yield* Effect.result(
@@ -1069,6 +1080,12 @@ it.live(
 
       // Seed A with WAL SQLite, task file, message, and an unstarted queued run.
       yield* hostA.say(0, "primary work before outage");
+      yield* fs.makeDirectory(hostA.file("scripts"));
+      yield* fs.writeFileString(
+        hostA.file("scripts/auth.mjs"),
+        "const auth = 'Bearer fake-fixture-value';",
+      );
+      yield* fs.writeFileString(hostB.file("binary.txt"), "a\0b");
       yield* fs.writeFileString(
         hostA.file("TODO.json"),
         JSON.stringify([{ id: "todo-1", status: "open" }]),
@@ -1134,6 +1151,8 @@ it.live(
       expect(statusB1.role).toBe("standby");
       expect(statusB1.epoch).toBe(1);
       expect(statusB1.pendingRunCount).toBe(1);
+      expect(statusB1.skippedFiles).toEqual([{ path: "binary.txt", reason: "invalid-text" }]);
+      expect(yield* fs.exists(hostB.file("scripts/auth.mjs"))).toBe(false);
       expect(schedulesA.tasks.get(botTaskId)?.enabled).toBe(true);
       expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(false);
 
@@ -1150,6 +1169,16 @@ it.live(
         epoch: number;
       };
       expect(statusHttpJson).toMatchObject({ enabled: true, role: "primary", epoch: 1 });
+      expect(statusHttpJson).toHaveProperty("skippedFiles", [
+        { path: "scripts/auth.mjs", reason: "secret" },
+      ]);
+      expect(JSON.stringify(statusHttpJson)).not.toContain("fake-fixture-value");
+      yield* fs.writeFileString(
+        hostA.file("scripts/auth.mjs"),
+        "const auth = `Bearer ${peer.token}`;",
+      );
+      expect((yield* serviceA.syncNow()).skippedFiles).toBeUndefined();
+      expect(yield* fs.exists(hostB.file("scripts/auth.mjs"))).toBe(true);
 
       // 2. Primary A dies -> 1st failed probe stays standby; 2nd failed probe past 5s timeout auto-promotes B!
       hostADown = true;

@@ -7626,6 +7626,11 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
+  "5ff01ef15f485274": [["path"], " kan innehålla känsliga uppgifter."],
+  "f4027c4c385f134d": [["path"], " är för stor för att synkroniseras."],
+  "d091054b434d4fe6": [["path"], " är inte giltig UTF-8-text."],
+  "87b0edbc84b3b214": [["path"], " är en länk eller en specialfil."],
+  "4dd6b6957609e2cb": [["path"], " har körbehörighet men är inget skript."],
   "b4761d662bed1fc9": "Det går inte att forka från det senaste svaret.",
   "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",
@@ -14729,6 +14734,7 @@
   "ca9781a771aa94c1": "Redo att ta över om den här datorn stannar · Ansluten.",
   "2bef906499327c40": "Synkad och väntar · Ansluten.",
   "8410eb115c951536": "Botsynk & automatiskt byte",
+  "702c7cb0599eb619": "Filer som hoppades över på den här enheten",
   "c500d5631e76f073": "Loading bot sync status…",
   "c403e9f762b2ea60": "Just nu",
   "5f67f000cbe681a0": [

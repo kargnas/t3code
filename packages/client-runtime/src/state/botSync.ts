@@ -13,6 +13,7 @@ import {
   BotSyncStatus,
   type BotPeerWorkSnapshot,
   type BotSyncCandidate,
+  type BotSyncSkippedFile,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -24,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpMethod } from "effect/http";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-i18n";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
@@ -62,6 +64,21 @@ export type BotSyncBadgeKind =
   | "healthy-standby";
 
 export type BotSyncBadgeTone = "success" | "info" | "warning" | "error";
+
+export function botSyncSkippedFileMessage({ path, reason }: BotSyncSkippedFile) {
+  switch (reason) {
+    case "secret":
+      return msg`${{ path }} may contain a secret.`;
+    case "too-large":
+      return msg`${{ path }} is too large to sync.`;
+    case "invalid-text":
+      return msg`${{ path }} is not valid UTF-8 text.`;
+    case "unsafe-file":
+      return msg`${{ path }} is a link or a special file.`;
+    case "executable":
+      return msg`${{ path }} has execute permission but is not a script.`;
+  }
+}
 
 export interface BotSyncPresentation {
   readonly kind: BotSyncBadgeKind;

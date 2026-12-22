@@ -3150,6 +3150,11 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
+  "5ff01ef15f485274": [["path"], " pode conter informações sigilosas."],
+  "f4027c4c385f134d": [["path"], " é grande demais para sincronizar."],
+  "d091054b434d4fe6": [["path"], " não contém texto UTF-8 válido."],
+  "87b0edbc84b3b214": [["path"], " é um link ou um arquivo especial."],
+  "4dd6b6957609e2cb": [["path"], " tem permissão de execução, mas não é um script."],
   "b4761d662bed1fc9": "Não é possível criar um fork a partir da última resposta.",
   "7a852a806bf97a90": "Não foi possível acessar esse ambiente pelo T3 Connect com esta conta.",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
@@ -24191,6 +24196,7 @@
   "dfe92c2c7d806996": "Não foi possível desconectar a sync do bot. Tente novamente em instantes.",
   "0090e2d6a6a0a78a": ["Bot sync status: ", ["label"]],
   "8410eb115c951536": "Sync do bot e troca automática",
+  "702c7cb0599eb619": "Arquivos ignorados neste dispositivo",
   "2c7b6af6b9d5f667": "Segunda máquina",
   "c403e9f762b2ea60": "Agora",
   "5f67f000cbe681a0": [

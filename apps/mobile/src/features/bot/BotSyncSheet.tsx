@@ -4,6 +4,7 @@ import {
   BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE,
   BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION,
   botSyncAgeSeconds,
+  botSyncSkippedFileMessage,
   deriveBotSyncPresentation,
   resolveBotSyncCandidates,
 } from "@t3tools/client-runtime/state/bot-sync";
@@ -18,7 +19,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
-import { part, plural, useGT } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { Platform, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
@@ -217,6 +218,7 @@ export function BotSyncSheet(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const { environments, presentationById } = useEnvironments();
   const status = useAtomValue(botSync.statusValueAtom(props.environmentId));
@@ -511,6 +513,13 @@ export function BotSyncSheet(props: {
   return (
     <Sheet title={gt`Bot sync & auto-switch`} onClose={props.onClose}>
       <SheetScrollView className="flex-1" contentContainerClassName="gap-4 px-4 pt-3 pb-6">
+        {status?.skippedFiles?.length ? (
+          <StatusCard
+            tone="warning"
+            title={gt`Files skipped on this machine`}
+            lines={status.skippedFiles.map((file) => m(botSyncSkippedFileMessage(file)))}
+          />
+        ) : null}
         {status === null ? (
           <View className="items-center gap-3 py-8">
             <AppActivityIndicator />

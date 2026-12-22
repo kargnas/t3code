@@ -288,6 +288,7 @@ export function buildBotSyncStatus(input: {
   readonly gitAutoPush: boolean;
   readonly fencing: boolean;
   readonly scheduledTaskCount: number;
+  readonly skippedFiles?: BotSyncStatus["skippedFiles"];
   readonly nowMs: number;
   readonly nowIso: string;
 }): BotSyncStatus {
@@ -355,6 +356,7 @@ export function buildBotSyncStatus(input: {
     lastHeartbeatAt: state.lastPeerContactAt,
     lastSyncAt: state.lastSyncAt,
     lastSyncError: state.lastSyncError,
+    ...(input.skippedFiles?.length ? { skippedFiles: input.skippedFiles } : {}),
     lastGitPushAt: state.lastGitPushAt,
     lastGitPushError: state.lastGitPushError,
     gitAheadCount: state.gitAheadCount,

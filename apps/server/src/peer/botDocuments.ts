@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import type { BotChange, BotDocument } from "@t3tools/contracts";
+import type { BotChange, BotDocument, BotSyncSkippedFile } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
@@ -12,13 +12,17 @@ const CONFLICT_SUFFIX = /\.conflict-[a-f0-9]{64}\.txt$/;
 
 /** High-confidence credential literals blocked across every synced file and message. */
 const hardSecret =
-  /-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:Bearer\s+\S{8,}|sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_\w+|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]+)|\{\{(?:SECRET|PASSWORD)_/i;
+  /-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_\w+|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]+)|\{\{(?:SECRET|PASSWORD)_/i;
+const bearer = /\bBearer\s+\S{8,}/i;
+const bearerTemplate =
+  /`Bearer[ \t]+\$\{\s*[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*(?:\(\s*(?:[a-z_$][\w$.]*\s*)?\))?\s*\}`/gi;
 
 /** Broader key/value secret pattern applied to prose docs and conversation messages. */
 const proseSecret =
   /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|authorization|cookie|token)["']?\s*[:=]/i;
 
-export const sensitive = (text: string) => hardSecret.test(text) || proseSecret.test(text);
+export const sensitive = (text: string) =>
+  hardSecret.test(text) || bearer.test(text) || proseSecret.test(text);
 
 const CODE_OR_CONFIG_EXT = /\.(?:json|jsonc|yml|yaml|mjs|js|cjs|ts|mts|sh)$/i;
 const SCRIPT_EXT = /\.(?:sh|mjs|js|cjs|ts|mts)$/i;
@@ -95,33 +99,44 @@ function canExecute(relPath: string): boolean {
   return SCRIPT_EXT.test(relPath);
 }
 
-function safeTextForPath(relPath: string, text: string): boolean {
-  if (!text.isWellFormed() || text.includes("\0") || Buffer.byteLength(text) > MAX_BYTES) {
-    return false;
+type SkipReason = BotSyncSkippedFile["reason"];
+
+function textIssue(relPath: string, text: string): SkipReason | null {
+  if (Buffer.byteLength(text) > MAX_BYTES) return "too-large";
+  if (!text.isWellFormed() || text.includes("\0")) return "invalid-text";
+  if (hardSecret.test(text) || (isProseDocument(relPath) && proseSecret.test(text))) {
+    return "secret";
   }
-  if (hardSecret.test(text)) return false;
-  if (isProseDocument(relPath) && proseSecret.test(text)) return false;
-  return true;
+  if (
+    bearer.test(text) &&
+    (!canExecute(relPath) || bearer.test(text.replace(bearerTemplate, "")))
+  ) {
+    return "secret";
+  }
+  return null;
 }
 
 const missing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
 
-async function readDocument(file: string, relPath: string) {
+async function readDocument(
+  file: string,
+  relPath: string,
+): Promise<{ text: string; executable: boolean } | SkipReason> {
   const handle = await NodeFSP.open(
     file,
     NodeFSP.constants.O_RDONLY | NodeFSP.constants.O_NOFOLLOW | NodeFSP.constants.O_NONBLOCK,
   );
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_BYTES) return;
-    const executable = Boolean(stat.mode & 0o111) && canExecute(relPath);
-    if (Boolean(stat.mode & 0o111) && !canExecute(relPath)) return;
+    if (!stat.isFile() || stat.nlink !== 1) return "unsafe-file";
+    if (stat.size > MAX_BYTES) return "too-large";
+    const executable = Boolean(stat.mode & 0o111);
+    if (executable && !canExecute(relPath)) return "executable";
     const bytes = await handle.readFile();
     const text = bytes.toString("utf8");
-    if (Buffer.from(text).equals(bytes) && safeTextForPath(relPath, text)) {
-      return { text, executable };
-    }
+    if (!Buffer.from(text).equals(bytes)) return "invalid-text";
+    return textIssue(relPath, text) ?? { text, executable };
   } finally {
     await handle.close();
   }
@@ -140,6 +155,7 @@ export async function scan(root: string) {
   await checkDirectory(root);
   const files: BotDocument[] = [];
   const blocked: string[] = [];
+  const skippedFiles: BotSyncSkippedFile[] = [];
 
   async function visit(parts: string[]) {
     const dir = NodePath.join(root, ...parts);
@@ -162,26 +178,33 @@ export async function scan(root: string) {
         await visit([...parts, entry.name]);
         continue;
       }
-      if (!entry.isFile() || !allowed(relPath)) {
-        if (entry.isSymbolicLink() || allowed(relPath)) blocked.push(digest(relPath));
+      if (!allowed(relPath)) {
+        if (entry.isSymbolicLink()) blocked.push(digest(relPath));
         continue;
       }
-      const doc = await readDocument(NodePath.join(root, relPath), relPath);
-      if (doc !== undefined) {
-        files.push({
-          path: relPath,
-          hash: digest(doc.text),
-          text: doc.text,
-          ...(doc.executable ? { executable: true } : {}),
+      const doc = entry.isFile()
+        ? await readDocument(NodePath.join(root, relPath), relPath)
+        : "unsafe-file";
+      if (typeof doc === "string") {
+        const hash = digest(relPath);
+        blocked.push(hash);
+        skippedFiles.push({
+          path: sensitive(relPath) ? `…${hash.slice(0, 8)}` : relPath,
+          reason: doc,
         });
-      } else {
-        blocked.push(digest(relPath));
+        continue;
       }
+      files.push({
+        path: relPath,
+        hash: digest(doc.text),
+        text: doc.text,
+        ...(doc.executable ? { executable: true } : {}),
+      });
     }
   }
 
   await visit([]);
-  return { files, blocked };
+  return { files, blocked, skippedFiles };
 }
 
 async function install(file: string, text: string, executable: boolean) {
@@ -200,7 +223,7 @@ export async function apply(root: string, dir: string, changes: readonly BotChan
     const basePath = conflict ? path.replace(CONFLICT_SUFFIX, "") : path;
     if (
       !allowed(basePath) ||
-      (text !== null && !safeTextForPath(basePath, text)) ||
+      (text !== null && textIssue(basePath, text) !== null) ||
       (executable === true && !canExecute(basePath)) ||
       (conflict &&
         (text === null || expected !== null || !path.endsWith(`.conflict-${digest(text)}.txt`)))
@@ -222,16 +245,12 @@ export async function apply(root: string, dir: string, changes: readonly BotChan
       return null;
     });
     const wantExec = executable === true;
-    if (
-      current !== undefined &&
-      current !== null &&
-      current.text === text &&
-      current.executable === wantExec
-    ) {
+    if (typeof current === "string") throw new Error("Bot document changed during transfer");
+    if (current !== null && current.text === text && current.executable === wantExec) {
       continue;
     }
     if (current === null && text === null) continue;
-    if (current === undefined || (current === null ? null : digest(current.text)) !== expected) {
+    if ((current === null ? null : digest(current.text)) !== expected) {
       throw new Error("Bot document changed during transfer");
     }
     if (current !== null) {
@@ -242,7 +261,7 @@ export async function apply(root: string, dir: string, changes: readonly BotChan
       await checkDirectory(parent);
       await NodeFSP.rename(target, backup);
       const backedUp = await readDocument(backup, basePath);
-      if (backedUp === undefined || backedUp.text !== current.text) {
+      if (typeof backedUp === "string" || backedUp.text !== current.text) {
         await NodeFSP.link(backup, target);
         await NodeFSP.unlink(backup);
         throw new Error("Concurrent bot edit");
