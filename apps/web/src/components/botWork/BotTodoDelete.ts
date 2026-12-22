@@ -46,9 +46,9 @@ function ensurePageHideFlush() {
   });
 }
 
-type BotTodoContextMenuAction = "mention" | "delete";
+type BotTodoContextMenuAction = "mention" | "close" | "delete";
 
-/** Shows the context menu for a bot to-do: mention (for review items) and delete (for unclosed items). */
+/** Shows the context menu for a bot to-do: mention and close (review items), delete (unclosed items). */
 export async function openBotTodoContextMenu(input: {
   readonly botRef: ScopedThreadRef;
   readonly todo: BotTodo;
@@ -56,6 +56,8 @@ export async function openBotTodoContextMenu(input: {
   readonly canDelete: boolean;
   readonly canMention?: boolean;
   readonly onMention?: ((todo: BotTodo) => void) | undefined;
+  readonly canClose: boolean;
+  readonly onClose?: ((todo: BotTodo) => void) | undefined;
   readonly position: { readonly x: number; readonly y: number };
   readonly source: ContextMenuSource;
 }): Promise<void> {
@@ -69,6 +71,14 @@ export async function openBotTodoContextMenu(input: {
       label: m(msg({ context: "verb, mention a review to-do in the bot composer" })`Mention this`),
       icon: "message-square",
       disabled: input.canMention !== true,
+    });
+  }
+  if (input.onClose !== undefined) {
+    menuItems.push({
+      id: "close",
+      label: m(msg({ context: "verb, close a reviewed to-do as done" })`Close`),
+      icon: "check",
+      disabled: !input.canClose,
     });
   }
   if (canDeleteBotTodo(input.todo)) {
@@ -89,6 +99,10 @@ export async function openBotTodoContextMenu(input: {
   if (clicked._tag === "Failure" || clicked.value === null) return;
   if (clicked.value === "mention") {
     if (input.canMention === true) input.onMention?.(input.todo);
+    return;
+  }
+  if (clicked.value === "close") {
+    if (input.canClose) input.onClose?.(input.todo);
     return;
   }
   if (clicked.value !== "delete" || !input.canDelete) return;

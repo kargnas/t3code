@@ -15,12 +15,15 @@ export function registerThreadDismissal(key: string, dismiss: () => ThreadDismis
   };
 }
 
+/** Dismisses the rows of every key together, and brings them back unless `action` succeeded. */
 export async function withThreadDismissal<T>(
-  key: string,
+  keys: string | ReadonlyArray<string>,
   action: () => Promise<T>,
   succeeded: (result: T) => boolean,
 ): Promise<T> {
-  const dismissals = Array.from(rows.get(key) ?? [], (dismiss) => dismiss());
+  const dismissals = [keys]
+    .flat()
+    .flatMap((key) => Array.from(rows.get(key) ?? [], (dismiss) => dismiss()));
   let committed = false;
   try {
     await Promise.all(dismissals.map(({ finished }) => finished));

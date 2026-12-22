@@ -1,4 +1,5 @@
 import {
+  BotCloseTodosError,
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
   type BotCloseTodosInput,
@@ -18,7 +19,9 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+import { msg, type M } from "gt-i18n";
 
+import { errorDisplayMessage, type Marked } from "../errors/index.ts";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
 import { threadKey } from "./entities.ts";
@@ -291,6 +294,18 @@ export function collectBotTodosToClose(todo: BotTodo): ReadonlyArray<string> {
   };
   visit(todo);
   return ids;
+}
+
+/** The to-do with `id` while it waits for review, at any depth. */
+export function findReviewBotTodo(tree: BotTodoTree, id: string): BotTodo | null {
+  const find = (todos: ReadonlyArray<BotTodo>): BotTodo | null => {
+    for (const todo of todos) {
+      const found = todo.id === id && canCloseBotTodo(todo) ? todo : find(todo.children);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  return find(tree.activeRoots);
 }
 
 /**
@@ -1131,6 +1146,27 @@ export const botTodoFileRevisionAtom = Atom.family((_environmentId: EnvironmentI
   Atom.make(0).pipe(Atom.keepAlive),
 );
 
+/** Why the last swipe that closes a to-do failed, by the to-do's id, until it is swiped again. */
+export const botTodoSwipeCloseErrorsAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<ReadonlyMap<string, unknown>>(new Map()).pipe(Atom.keepAlive),
+);
+
+const isBotCloseTodosError = Schema.is(BotCloseTodosError);
+const CLOSE_FAILURE_REASONS: Readonly<Record<BotCloseTodosError["reason"], Marked>> = {
+  bot_folder_unavailable: msg("The bot folder is not available."),
+  todo_store_missing: msg("The bot folder has no to-do list."),
+  todo_store_invalid: msg("Could not read the to-do list."),
+  write_failed: msg("Could not save the to-do list."),
+};
+
+/** What a row says when the swipe that should have closed it failed. */
+export function botTodoSwipeCloseErrorText(error: unknown, resolve: M): string {
+  const reason = isBotCloseTodosError(error)
+    ? resolve(CLOSE_FAILURE_REASONS[error.reason])
+    : errorDisplayMessage(error, resolve);
+  return `${resolve(msg("Could not close the to-do."))} ${reason ?? resolve(msg("Try again."))}`;
+}
+
 export interface BotTodoCloserDeps {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly closeTodos: (args: {
@@ -1258,6 +1294,30 @@ export function createBotTodoCloser(deps: BotTodoCloserDeps) {
         ),
       );
       return delivery;
+    },
+    /**
+     * Closes a swiped `todo` as `close` does, and keeps why it failed for the row that comes back.
+     * Resolves to whether it closed.
+     */
+    async closeSwiped(input: {
+      readonly environmentId: EnvironmentId;
+      readonly todo: BotTodo;
+      readonly reviewIdsInFile?: ReadonlySet<string> | undefined;
+    }): Promise<boolean> {
+      const { environmentId, todo, reviewIdsInFile } = input;
+      const errorsAtom = botTodoSwipeCloseErrorsAtom(environmentId);
+      const otherErrors = new Map(deps.registry.get(errorsAtom));
+      if (otherErrors.delete(todo.id)) deps.registry.set(errorsAtom, otherErrors);
+      const result = await this.close({
+        environmentId,
+        todoIds: collectBotTodosToClose(todo),
+        reviewIdsInFile,
+      });
+      if (result._tag === "failure" || result._tag === "interrupted") {
+        const error = result._tag === "failure" ? result.error : null;
+        deps.registry.update(errorsAtom, (errors) => new Map(errors).set(todo.id, error));
+      }
+      return result._tag === "success";
     },
     prune(environmentId: EnvironmentId, reviewIdsInFile: ReadonlySet<string>): void {
       const atom = botTodoPendingClosesAtom(environmentId);

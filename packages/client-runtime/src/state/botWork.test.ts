@@ -1,4 +1,5 @@
 import {
+  BotCloseTodosError,
   botThreadId,
   EnvironmentId,
   MessageId,
@@ -18,6 +19,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -46,6 +48,8 @@ import {
   botTodoRowKey,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
+  botTodoSwipeCloseErrorsAtom,
+  botTodoSwipeCloseErrorText,
   canCloseBotTodo,
   canDeleteBotTodo,
   collectBotTodosToClose,
@@ -59,6 +63,7 @@ import {
   countReviewBotTodosInTrees,
   createBotTodoCloser,
   createBotTodoDeleteBatcher,
+  findReviewBotTodo,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
   formatBotTodoMention,
@@ -1781,6 +1786,57 @@ describe("bot review to-do closing", () => {
     )!;
     closer.prune(environmentId, reviewBotTodoIds(refreshedTree));
     expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["solo-1"]));
+  });
+
+  it("closes a swiped to-do with its review children, and brings it back with the reason when that fails", async () => {
+    const environmentId = EnvironmentId.make("environment-bot-swipe-close");
+    const registry = AtomRegistry.make();
+    const closeTodos = vi.fn(
+      async (_args: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly todoIds: ReadonlyArray<string> };
+      }): Promise<AtomCommandResult<unknown, unknown>> => AsyncResult.success({ closedIds: [] }),
+    );
+    const closer = createBotTodoCloser({ registry, closeTodos });
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("todo-parent", "review"),
+        todo("todo-child", "review", "todo-parent"),
+        todo("todo-done", "done", "todo-parent"),
+        todo("todo-solo", "review"),
+      ]),
+    )!;
+    const parent = findReviewBotTodo(tree, "todo-parent")!;
+    const pending = () => registry.get(botTodoPendingClosesAtom(environmentId));
+    const reason = () => {
+      const errors = registry.get(botTodoSwipeCloseErrorsAtom(environmentId));
+      return errors.has("todo-parent")
+        ? botTodoSwipeCloseErrorText(errors.get("todo-parent"), mSource)
+        : null;
+    };
+    expect(findReviewBotTodo(tree, "todo-child")?.id).toBe("todo-child");
+    expect(findReviewBotTodo(tree, "todo-done")).toBeNull();
+
+    for (const [error, shown] of [
+      [new BotCloseTodosError({ reason: "write_failed" }), "Could not save the to-do list."],
+      [new Error("Offline"), "Offline"],
+    ] as const) {
+      closeTodos.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(error)));
+      const closing = closer.closeSwiped({ environmentId, todo: parent });
+      expect(pending()).toEqual(new Set(["todo-parent", "todo-child"]));
+      expect(reason()).toBeNull();
+      expect(await closing).toBe(false);
+      expect(pending()).toEqual(new Set());
+      expect(reason()).toBe(`Could not close the to-do. ${shown}`);
+    }
+
+    expect(await closer.closeSwiped({ environmentId, todo: parent })).toBe(true);
+    expect(closeTodos).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { todoIds: ["todo-parent", "todo-child"] },
+    });
+    expect(reason()).toBeNull();
+    expect(ids(applyPendingBotTodoCloses(tree, pending()).review)).toEqual(["todo-solo"]);
   });
 
   it("formats and appends bot to-do mentions cleanly without duplicating existing mentions", () => {

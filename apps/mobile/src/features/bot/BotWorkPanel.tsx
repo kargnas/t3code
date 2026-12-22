@@ -23,6 +23,7 @@ import {
   botQuestionKey,
   botThreadAgent,
   botTodoRowKey,
+  botTodoSwipeCloseErrorText,
   canCloseBotTodo,
   canDeleteBotTodo,
   collectReopenedRemoteTaskIds,
@@ -106,7 +107,7 @@ import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useState, type ReactElement, type ReactNode } from "react";
 import {
   Keyboard,
   Pressable,
@@ -141,6 +142,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -165,6 +167,7 @@ import {
   useAssistantMessageText,
   useTimelineVisibleTurnItemsWithLiveReasoning,
 } from "../../state/use-thread-detail";
+import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotDeviceTimestampPartsFormatter, WorkingDots } from "../threads/BotFeedBubbles";
 import { ComposerContextWindowMeter } from "../threads/ComposerContextWindowMeter";
@@ -188,7 +191,12 @@ import {
 } from "./BotQuestions";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
-import { mentionMobileBotTodo, useBotTodos, useMobileBotTodoClose } from "./botTodoClose";
+import {
+  botTodoRowDismissalKey,
+  mentionMobileBotTodo,
+  useBotTodos,
+  useMobileBotTodoClose,
+} from "./botTodoClose";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
 
 const OPEN_MS = 280;
@@ -500,6 +508,7 @@ export function BotWorkContent(props: {
   const { width } = props;
   const surfaceClassName = props.surfaceClassName ?? "bg-sheet-solid";
   const gt = useGT();
+  const m = useMessages();
   const botRef = scopeThreadRef(props.environmentId, props.threadId);
   const botShell = useQuietThreadShell(botRef);
   const { agents, botGroupIds, peers } = useBotAgents(props.environmentId, props.threadId);
@@ -530,6 +539,10 @@ export function BotWorkContent(props: {
     ? preferences.value.botWorkLastTab
     : undefined;
   const tab: BotWorkTab = savedTab !== undefined && tabs.includes(savedTab) ? savedTab : "coding";
+  // Swipeable rows take longer to mount than the rest of the panel, so a long list draws first.
+  const [todosOpened, setTodosOpened] = useState(tab === "todos");
+  if (tab === "todos" && !todosOpened) setTodosOpened(true);
+  const swipeReady = useDeferredValue(todosOpened, false);
   const pageIndex = tabs.indexOf(tab);
   const page = useDerivedValue(() => withTiming(pageIndex, PAGE_TIMING));
   const pagerStyle = useAnimatedStyle(() => ({
@@ -620,7 +633,9 @@ export function BotWorkContent(props: {
   const {
     canClose: canCloseTodos,
     closeTodo,
+    closeSwipedTodo,
     closeAllReviewTodos,
+    swipeCloseErrors,
   } = useMobileBotTodoClose(props.environmentId, rawTodos);
   const collapseExpandedGroupsFor = (closedRoot: BotTodo | ReadonlyArray<BotTodo>) => {
     const roots = Array.isArray(closedRoot) ? closedRoot : [closedRoot];
@@ -646,6 +661,10 @@ export function BotWorkContent(props: {
     collapseExpandedGroupsFor(targetTodo);
     void closeTodo(targetTodo);
   };
+  const handleSwipeCloseTodo = useStableCallback((targetTodo: BotTodo) => {
+    collapseExpandedGroupsFor(targetTodo);
+    void closeSwipedTodo(targetTodo);
+  });
   const handleCloseAllReviewTodos = () => {
     if (!canCloseTodos || todos === null || todos.review.length === 0) return;
     collapseExpandedGroupsFor(todos.review);
@@ -794,6 +813,31 @@ export function BotWorkContent(props: {
         />
       ),
     );
+  const addTodoRow = (todo: BotTodo, row: ReactElement) =>
+    add(
+      todoRows,
+      `todo:${todo.id}`,
+      <>
+        {swipeReady && canCloseTodos && canCloseBotTodo(todo) ? (
+          <SwipeToCloseTodo
+            todo={todo}
+            rowKey={botTodoRowDismissalKey(props.environmentId, todo.id)}
+            width={width - 2 * pagePaddingOf(width)}
+            surfaceClassName={surfaceClassName}
+            onClose={handleSwipeCloseTodo}
+          >
+            {row}
+          </SwipeToCloseTodo>
+        ) : (
+          row
+        )}
+        {swipeCloseErrors.has(todo.id) && canCloseBotTodo(todo) ? (
+          <TodoCloseError>
+            {botTodoSwipeCloseErrorText(swipeCloseErrors.get(todo.id), m)}
+          </TodoCloseError>
+        ) : null}
+      </>,
+    );
   const addTodoTrees = (trees: ReadonlyArray<BotTodo>) => {
     for (const row of visibleBotTodoRows(
       trees,
@@ -859,9 +903,8 @@ export function BotWorkContent(props: {
       const onCloseRow = closeable ? () => handleCloseTodo(todo) : undefined;
       const onMentionRow = closeable ? () => handleMentionTodo(todo) : undefined;
       if (presentation.reviewGroupLevel !== null) {
-        add(
-          todoRows,
-          `todo:${todo.id}`,
+        addTodoRow(
+          todo,
           <ReviewGroupTodoRow
             todo={todo}
             indentLevel={presentation.indentLevel}
@@ -889,9 +932,8 @@ export function BotWorkContent(props: {
         isBotTodoClosed(todo.status) && todo.closedAt !== null
           ? (formatTimestamp(todo.closedAt, nowMs)?.label ?? null)
           : null;
-      add(
-        todoRows,
-        `todo:${todo.id}`,
+      addTodoRow(
+        todo,
         <TodoRow
           todo={todo}
           indentLevel={presentation.indentLevel}
@@ -1215,6 +1257,43 @@ export function BotWorkContent(props: {
   );
 }
 
+const pagePaddingOf = (width: number) => (width <= 360 ? 16 : 20);
+const noDelete = () => {};
+
+/** A to-do waiting for review, which a full left swipe closes. */
+function SwipeToCloseTodo(props: {
+  readonly todo: BotTodo;
+  readonly rowKey: string;
+  readonly width: number;
+  readonly surfaceClassName: string;
+  readonly onClose: (todo: BotTodo) => void;
+  readonly children: ReactNode;
+}) {
+  const { todo, onClose } = props;
+  const gt = useGT();
+  return (
+    <ThreadSwipeable
+      threadKey={props.rowKey}
+      threadTitle={todo.title}
+      backgroundColor="transparent"
+      fullSwipeAction="primary"
+      fullSwipeOnly
+      fullSwipeWidth={props.width}
+      listAnimatesLayout
+      primaryAction={{
+        accessibilityLabel: gt`Close ${{ title: todo.title }}`,
+        icon: "checkmark",
+        label: gt({ context: "verb, close a reviewed to-do as done" })`Close`,
+        onPress: () => onClose(todo),
+      }}
+      secondaryAction={null}
+      onDelete={noDelete}
+    >
+      {() => <View className={props.surfaceClassName}>{props.children}</View>}
+    </ThreadSwipeable>
+  );
+}
+
 /** One tab's list. All tabs stay mounted, so each keeps its scroll and its open sections. */
 function BotWorkPage(props: {
   readonly shown: boolean;
@@ -1223,7 +1302,7 @@ function BotWorkPage(props: {
   readonly children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const horizontalPadding = props.width <= 360 ? 16 : 20;
+  const horizontalPadding = pagePaddingOf(props.width);
   return (
     <View
       style={{ width: props.width }}
@@ -1259,6 +1338,27 @@ function Note(props: { readonly children: string }) {
     <Text textRole="footnote" className="py-3 text-foreground-muted">
       {props.children}
     </Text>
+  );
+}
+
+function TodoCloseError(props: { readonly children: string }) {
+  return (
+    <View
+      accessible
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+      accessibilityLabel={props.children}
+      className="flex-row items-start gap-2 pb-2.5 pl-1"
+    >
+      <SymbolView
+        name="exclamationmark.circle"
+        size={14}
+        tintColorClassName="accent-danger-foreground"
+      />
+      <Text textRole="label" className="min-w-0 flex-1 text-danger-foreground">
+        {props.children}
+      </Text>
+    </View>
   );
 }
 
@@ -1482,6 +1582,7 @@ function ReviewGroupTodoRow(props: {
   const mentionLabel = gt({
     context: "verb, mention a review to-do in the bot composer",
   })`Mention this`;
+  const closeLabel = gt({ context: "verb, close a reviewed to-do as done" })`Close`;
   const deleteLabel = gt({ context: "verb, delete the to-do" })`Delete`;
   const menuActions = [
     ...(onMention === undefined
@@ -1507,6 +1608,7 @@ function ReviewGroupTodoRow(props: {
   ];
   const accessibilityActions = [
     ...(onMention !== undefined && canMention ? [{ name: "mention", label: mentionLabel }] : []),
+    ...(onClose !== undefined && canClose ? [{ name: "close", label: closeLabel }] : []),
     ...(onDelete !== undefined && canDelete ? [{ name: "delete", label: deleteLabel }] : []),
   ];
   const chevronStyle = useAnimatedStyle(() => ({
@@ -1528,6 +1630,7 @@ function ReviewGroupTodoRow(props: {
       accessibilityActions={accessibilityActions.length > 0 ? accessibilityActions : undefined}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === "mention" && canMention) onMention?.();
+        else if (nativeEvent.actionName === "close" && canClose) onClose?.();
         else if (nativeEvent.actionName === "delete" && canDelete) onDelete?.();
       }}
       onPress={onToggle}
@@ -1642,9 +1745,7 @@ function ReviewGroupTodoRow(props: {
               )}
             >
               <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
-              <Text className="font-t3-medium text-xs text-foreground">
-                {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
-              </Text>
+              <Text className="font-t3-medium text-xs text-foreground">{closeLabel}</Text>
             </Pressable>
           </View>
         )}
@@ -1692,6 +1793,7 @@ function TodoRow(props: {
   const mentionLabel = gt({
     context: "verb, mention a review to-do in the bot composer",
   })`Mention this`;
+  const closeLabel = gt({ context: "verb, close a reviewed to-do as done" })`Close`;
   const deleteLabel = gt({ context: "verb, delete the to-do" })`Delete`;
   const menuActions = [
     ...(onMention === undefined
@@ -1717,6 +1819,7 @@ function TodoRow(props: {
   ];
   const accessibilityActions = [
     ...(onMention !== undefined && canMention ? [{ name: "mention", label: mentionLabel }] : []),
+    ...(onClose !== undefined && canClose ? [{ name: "close", label: closeLabel }] : []),
     ...(onDelete !== undefined && canDelete ? [{ name: "delete", label: deleteLabel }] : []),
   ];
   const levels = indentLevel;
@@ -1784,6 +1887,7 @@ function TodoRow(props: {
       accessibilityActions={accessibilityActions.length > 0 ? accessibilityActions : undefined}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === "mention" && canMention) onMention?.();
+        else if (nativeEvent.actionName === "close" && canClose) onClose?.();
         else if (nativeEvent.actionName === "delete" && canDelete) onDelete?.();
       }}
       hitSlop={closed ? { top: 4, bottom: 4 } : undefined}
@@ -1924,9 +2028,7 @@ function TodoRow(props: {
         >
           <View className="flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-1">
             <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
-            <Text className="font-t3-medium text-xs text-foreground">
-              {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
-            </Text>
+            <Text className="font-t3-medium text-xs text-foreground">{closeLabel}</Text>
           </View>
         </Pressable>
       )}

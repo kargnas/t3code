@@ -6,12 +6,12 @@ import { canNavigateHistory, navigateHistory, type HistoryDirection } from "../n
 
 const SWIPE_TRIGGER_DISTANCE = 120;
 // Movement needed before the gesture picks an axis; first events are often diagonal.
-const SWIPE_AXIS_LOCK_DISTANCE = 8;
+export const SWIPE_AXIS_LOCK_DISTANCE = 8;
 // Vertical scrolls drift sideways, so a swipe's horizontal travel must clearly dominate once
 // it has moved far enough for its direction to be more than noise.
 const SWIPE_HORIZONTAL_DOMINANCE = 2;
 const SWIPE_DOMINANCE_DISTANCE = 30;
-const MOMENTUM_SAMPLE_SIZE = 5;
+export const MOMENTUM_SAMPLE_SIZE = 5;
 
 type SwipeBounds = { left: number; top: number; width: number; height: number };
 type SwipeGesture =
@@ -57,7 +57,7 @@ function hasHorizontalScroller(path: readonly EventTarget[]): boolean {
   return false;
 }
 
-function isVerticalScroll(travelX: number, travelY: number): boolean {
+export function isVerticalScroll(travelX: number, travelY: number): boolean {
   return (
     travelX + travelY >= SWIPE_DOMINANCE_DISTANCE && travelX <= SWIPE_HORIZONTAL_DOMINANCE * travelY
   );
@@ -84,6 +84,13 @@ function lockSwipeAxis(
   }
   if (hasHorizontalScroller(path)) return { kind: "ignored" };
   const direction = sumX < 0 ? "back" : "forward";
+  // A left swipe on a to-do waiting for review closes the to-do.
+  if (
+    direction === "forward" &&
+    path.some((node) => node instanceof Element && node.matches("[data-todo-swipe]"))
+  ) {
+    return { kind: "ignored" };
+  }
   if (!canNavigateHistory(direction)) return { kind: "ignored" };
   return {
     kind: "tracking",

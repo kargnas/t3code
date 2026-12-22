@@ -23,6 +23,7 @@ import {
   countBotTodoSummary,
   countClosedBotTodosInTrees,
   countReviewBotTodosInTrees,
+  findReviewBotTodo,
   groupBotAgentsByRepository,
   isBotTodoClosed,
   isBotTodoCollapsed,
@@ -135,6 +136,11 @@ import {
 import { BotTokenUsageTab } from "./botWork/BotTokenUsageTab";
 import { mentionWebBotTodo, useBotTodos, useWebBotTodoClose } from "./botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "./botWork/BotTodoDelete";
+import {
+  BotTodoSwipeError,
+  BotTodoSwipeRow,
+  useBotTodoTrackpadSwipe,
+} from "./botWork/BotTodoSwipeRow";
 import {
   formatBotMessageTimestamp,
   is24HourFromTimestampFormat,
@@ -403,7 +409,9 @@ function BotWorkBoard({
   const {
     canClose: canCloseTodos,
     closeTodo,
+    closeSwipedTodo,
     closeAllReviewTodos,
+    swipeCloseErrors,
   } = useWebBotTodoClose(target.environmentId, rawTodos);
   const collapseExpandedGroupsFor = (closedRoot: BotTodo | ReadonlyArray<BotTodo>) => {
     const roots = Array.isArray(closedRoot) ? closedRoot : [closedRoot];
@@ -474,6 +482,12 @@ function BotWorkBoard({
       return next;
     });
   };
+  const onTodosWheel = useBotTodoTrackpadSwipe(async (todoId) => {
+    const swiped = todos === null ? null : findReviewBotTodo(todos, todoId);
+    if (swiped === null) return;
+    collapseExpandedGroupsFor(swiped);
+    await closeSwipedTodo(swiped);
+  });
   const renderTreeAgent = (agent: Agent, showMachine: boolean) =>
     agent.kind === "thread" ? (
       <ThreadAgentRow
@@ -554,12 +568,15 @@ function BotWorkBoard({
           canDelete: canOperateTodos,
           canMention: canOperateTodos,
           onMention: canCloseBotTodo(targetTodo) ? handleMentionTodo : undefined,
+          canClose: canCloseTodos,
+          onClose: canCloseBotTodo(targetTodo) ? handleCloseTodo : undefined,
           position,
           source,
         })
       }
       canClose={canCloseTodos}
       onCloseTodo={handleCloseTodo}
+      swipeCloseErrors={swipeCloseErrors}
       runs={
         workspaceRoot === null
           ? null
@@ -746,7 +763,7 @@ function BotWorkBoard({
             botShell={botShell}
             questions={questions}
           />
-          <BoardTab shown={tab === "todos"}>
+          <BoardTab shown={tab === "todos"} onWheel={onTodosWheel}>
             {todos !== null && todos.open.length > 0 ? (
               <Section
                 title={gt({
@@ -820,17 +837,21 @@ function BotWorkBoard({
 function BoardTab({
   shown,
   footer,
+  onWheel,
   children,
 }: {
   readonly shown: boolean;
   readonly footer?: ReactNode;
+  readonly onWheel?: ComponentProps<"div">["onWheel"];
   readonly children: ReactNode;
 }) {
   return (
     <div inert={!shown} className="flex h-full w-1/4 flex-col">
       <div className="min-h-0 flex-1">
         <ScrollArea scrollFade>
-          <div className="flex flex-col gap-1 p-1.5">{children}</div>
+          <div className="flex flex-col gap-1 p-1.5" onWheel={onWheel}>
+            {children}
+          </div>
         </ScrollArea>
       </div>
       {footer}
@@ -1718,6 +1739,7 @@ function TodoTree(props: {
   ) => void;
   readonly canClose: boolean;
   readonly onCloseTodo: (todo: BotTodo) => void;
+  readonly swipeCloseErrors: ReadonlyMap<string, unknown>;
   /** What open to-dos look their agents up in, or null while the bot folder is unknown. */
   readonly runs: Omit<ComponentProps<typeof TodoRuns>, "todoId"> | null;
 }) {
@@ -1734,6 +1756,7 @@ function TodoTree(props: {
     onContextMenu,
     canClose,
     onCloseTodo,
+    swipeCloseErrors,
     runs,
   } = props;
   const hasChildren = todo.children.length > 0;
@@ -1774,8 +1797,8 @@ function TodoTree(props: {
       ? (position: { readonly x: number; readonly y: number }, source: ContextMenuSource) =>
           onContextMenu(todo, position, source)
       : undefined;
-  return (
-    <li className="list-none">
+  const tree = (
+    <>
       {todo.contextOnly ? (
         <TodoBranchRow
           branch={todo.title}
@@ -1876,6 +1899,15 @@ function TodoTree(props: {
             </>
           ) : null}
         </ul>
+      ) : null}
+    </>
+  );
+  if (!canClose || !closeable) return <li className="list-none">{tree}</li>;
+  return (
+    <li className="list-none">
+      <BotTodoSwipeRow todoId={todo.id}>{tree}</BotTodoSwipeRow>
+      {swipeCloseErrors.has(todo.id) ? (
+        <BotTodoSwipeError error={swipeCloseErrors.get(todo.id)} />
       ) : null}
     </li>
   );

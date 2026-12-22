@@ -4,16 +4,15 @@ import { registerThreadDismissal, withThreadDismissal } from "./thread-dismissal
 
 describe("thread dismissal", () => {
   it.each([false, "throw"])(
-    "restores dismissed rows when the command returns %s",
+    "restores every dismissed row when the command returns %s",
     async (outcome) => {
       const restore = vi.fn();
-      const unregister = registerThreadDismissal("env:thread", () => ({
-        finished: Promise.resolve(),
-        restore,
-      }));
+      const unregister = ["env:thread", "env:child"].map((key) =>
+        registerThreadDismissal(key, () => ({ finished: Promise.resolve(), restore })),
+      );
       try {
         const result = withThreadDismissal(
-          "env:thread",
+          ["env:thread", "env:child"],
           async () => {
             if (outcome === "throw") throw new Error("Disconnected");
             return outcome;
@@ -22,9 +21,9 @@ describe("thread dismissal", () => {
         );
         if (outcome === "throw") await expect(result).rejects.toThrow("Disconnected");
         else expect(await result).toBe(false);
-        expect(restore).toHaveBeenCalledOnce();
+        expect(restore).toHaveBeenCalledTimes(2);
       } finally {
-        unregister();
+        unregister.forEach((stop) => stop());
       }
     },
   );
