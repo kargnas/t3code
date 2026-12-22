@@ -187,7 +187,7 @@ export function FloatingBotWorkQuestionsTab({
           <FloatingBotWorkNote>
             {gt`The question list has a format this version cannot read.`}
           </FloatingBotWorkNote>
-        ) : pending.length + closed.length === 0 ? (
+        ) : answers.visible.length + closed.length === 0 ? (
           <FloatingBotWorkNote>{gt`The bot has no questions for you.`}</FloatingBotWorkNote>
         ) : null}
       </div>

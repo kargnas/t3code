@@ -24029,6 +24029,8 @@
   "e98f16604c716911": "Recommended",
   "321de757f3cb7b62": "Your own answer",
   "52bf388a5df5047a": "Answer later",
+  "3f9c28ecc23f5356": "Decline",
+  "32519a1f2df22ba6": "Declined",
   "79977d0c5da9592a": ["Cancelled: ", ["reason"]],
   "8add4081e25298b3": "Answered",
   "3c759bd460fcd593": ["Answer: ", ["answer"]],

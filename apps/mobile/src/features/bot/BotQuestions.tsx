@@ -1,24 +1,24 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-agents";
 import {
   BOT_QUESTIONS_FILE,
-  botAnswersTurnInput,
-  botQuestionAnswer,
   botQuestionAnswersSendingAtom,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionKey,
+  botQuestionRows,
   botQuestionsByMessage,
   botQuestionsWaiting,
   botTodoFileRevisionAtom,
-  formatBotQuestionAnswers,
-  withBotAnswersSent,
+  isDeclinedBotQuestion,
+  pendingBotQuestionDrafts,
+  sendBotQuestionAnswers,
   withoutBotAnswersSent,
+  type BotAnswerBatch,
   type BotQuestion,
   type BotQuestionDraft,
-  type BotQuestionDrafts,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -38,7 +38,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useMemo, useState, type ReactNode } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -49,7 +49,6 @@ import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
@@ -162,57 +161,30 @@ export function useBotQuestionAnswers(input: {
   const messages = useMessages();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const drafts = useAtomValue(botQuestionDraftsAtom(environmentId));
+  const registry = useContext(RegistryContext);
   const setDrafts = useAtomSet(botQuestionDraftsAtom(environmentId));
-  const sendingAtom = botQuestionAnswersSendingAtom(environmentId);
-  const sending = useAtomValue(sendingAtom);
-  const setSending = useAtomSet(sendingAtom);
+  const sending = useAtomValue(botQuestionAnswersSendingAtom(environmentId));
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [sendingHere, setSendingHere] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const isSent = (question: BotQuestion) =>
-    drafts.get(botQuestionKey(question))?.sent !== undefined;
-  const open = shown.filter((question) => !isSent(question));
-  const answers = open.flatMap((question) => {
-    const answer = botQuestionAnswer(question, drafts.get(botQuestionKey(question)));
-    return answer === null ? [] : [{ question, answer }];
-  });
+  const { visible, open, sent, answers } = botQuestionRows(shown, drafts);
 
-  // Drafts of the questions the bot has closed go with the next change.
-  const editDrafts = (edit: (current: BotQuestionDrafts) => BotQuestionDrafts) => {
-    const pendingKeys = new Set(pending.map(botQuestionKey));
-    setDrafts((current) => edit(new Map([...current].filter(([key]) => pendingKeys.has(key)))));
-  };
   const unlock = (keys: ReadonlyArray<string>) =>
     setDrafts((current) => withoutBotAnswersSent(current, keys));
-  const send = async () => {
-    if (
-      !canOperate ||
-      botShell === null ||
-      answers.length === 0 ||
-      appAtomRegistry.get(sendingAtom)
-    ) {
-      return;
-    }
+  const send = async (batch: BotAnswerBatch) => {
+    if (!canOperate || botShell === null || sending) return;
     Keyboard.dismiss();
-    const batch = answers;
-    // Locked before the request, so no view, not even one opened meanwhile, sends it twice.
-    editDrafts((current) => withBotAnswersSent(current, batch));
-    setSending(true);
     setSendingHere(true);
     setFailure(null);
-    const result = await startTurn({
-      environmentId,
-      input: botAnswersTurnInput({
-        shell: botShell,
-        messageId: MessageId.make(uuidv4()),
-        text: formatBotQuestionAnswers(batch),
-      }),
-    }).finally(() => {
-      setSending(false);
-      setSendingHere(false);
-    });
-    if (result._tag === "Success") return;
-    unlock(batch.map(({ question }) => botQuestionKey(question)));
+    const result = await sendBotQuestionAnswers({
+      registry,
+      shell: botShell,
+      pending,
+      messageId: MessageId.make(uuidv4()),
+      batch,
+      startTurn,
+    }).finally(() => setSendingHere(false));
+    if (result === null || result._tag === "Success") return;
     if (!isAtomCommandInterrupted(result)) {
       setFailure(
         errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
@@ -224,21 +196,26 @@ export function useBotQuestionAnswers(input: {
   return {
     drafts,
     open,
-    sent: shown.filter(isSent),
+    visible,
+    sent,
     count: answers.length,
     sending,
     sendingHere,
     failure,
     /** For every question's controls: a send in flight anywhere holds them all. */
-    disabled: !canOperate || sending,
+    disabled: !canOperate || botShell === null || sending,
     canSend: canOperate && botShell !== null && answers.length > 0 && !sending,
     editDraft: (question: BotQuestion, change: BotQuestionDraft) =>
-      editDrafts((current) => {
+      setDrafts((current) => {
         const key = botQuestionKey(question);
-        return new Map(current).set(key, { ...current.get(key), ...change });
+        return pendingBotQuestionDrafts(current, pending).set(key, {
+          ...current.get(key),
+          ...change,
+        });
       }),
     unlock,
-    send,
+    send: () => send(answers),
+    decline: (question: BotQuestion) => send([{ question, declined: true }]),
   };
 }
 
@@ -267,12 +244,13 @@ export function BotQuestionCard(props: {
     botRef,
     botShell,
     pending: groups?.pending ?? NO_QUESTIONS,
-    shown: questions.filter((question) => question.status === "pending"),
+    shown: questions,
   });
+  if (answers.visible.length === 0) return null;
 
   return (
     <View className="mb-4 rounded-[20px] border border-border bg-card-alt">
-      {questions.map((question, index) => (
+      {answers.visible.map((question, index) => (
         <View
           key={botQuestionKey(question)}
           className={cn("px-3.5", index > 0 && "border-t border-border-subtle")}
@@ -477,16 +455,22 @@ export function PendingBotQuestionRow(props: {
               accessibilityLabel={gt`Your own answer`}
               onChangeText={(text) => onChange({ custom: text })}
             />
-            <View className="flex-row items-center justify-between gap-2">
-              <Text textRole="label" className="tabular-nums text-foreground-muted">
+            <View className="flex-row flex-wrap items-center justify-end gap-y-1">
+              <Text textRole="label" className="mr-auto tabular-nums text-foreground-muted">
                 <RelativeTime timestamp={question.askedAt} />
               </Text>
               <Button
                 tone="text"
-                size="compact"
                 label={gt`Answer later`}
                 disabled={disabled}
                 onPress={() => onChange({ skipped: true })}
+              />
+              <Button
+                tone="text"
+                label={gt({ context: "decline a bot question" })`Decline`}
+                accessibilityLabel={gt`Decline question #${{ id: key }}`}
+                disabled={disabled}
+                onPress={() => void answers.decline(question)}
               />
             </View>
           </>
@@ -532,13 +516,15 @@ export function ClosedBotQuestionRow(props: {
         {props.messageLink?.missing ? <MessageMissing /> : null}
         <View className="flex-row items-start justify-between gap-2">
           <Text textRole="label" className="min-w-0 flex-1 text-foreground-muted">
-            {cancelled
-              ? question.closeReason === null
-                ? gt`Cancelled`
-                : gt`Cancelled: ${{ reason: question.closeReason }}`
-              : question.answer === null
-                ? gt`Answered`
-                : gt`Answer: ${{ answer: question.answer }}`}
+            {isDeclinedBotQuestion(question)
+              ? gt({ context: "the user declined a bot question" })`Declined`
+              : cancelled
+                ? question.closeReason === null
+                  ? gt`Cancelled`
+                  : gt`Cancelled: ${{ reason: question.closeReason }}`
+                : question.answer === null
+                  ? gt`Answered`
+                  : gt`Answer: ${{ answer: question.answer }}`}
           </Text>
           <Text textRole="label" className="shrink-0 tabular-nums text-foreground-muted">
             <RelativeTime timestamp={question.resolvedAt ?? question.askedAt} />
