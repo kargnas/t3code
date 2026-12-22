@@ -2,7 +2,7 @@ import type { Link, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { bareUrlText, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
@@ -19,9 +19,9 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-/** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
+/** CJK punctuation rewrites the tree and GFM's text pass drops positions inside square brackets. */
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
-  SCRIPT_PUNCTUATION.test(markdown);
+  SCRIPT_PUNCTUATION.test(markdown) || /\[https?:\/\//i.test(markdown);
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
@@ -61,6 +61,8 @@ function inUnfinishedHtmlTag(source: string, start: number): boolean {
   return tag >= 0 && /^<[a-z][^<>]*=["']?$/i.test(source.slice(tag, start));
 }
 
+const BARE_HTTP_URL = /^https?:\/\/[^\s<>\\]+$/i;
+
 /** The `<url>` edit for a bare `http(s)` URL GFM linked, given the node after it, or null. */
 export function nativeAutolinkEdit(
   link: Link,
@@ -73,13 +75,15 @@ export function nativeAutolinkEdit(
   if (
     label?.type !== "text" ||
     label.value !== link.url ||
-    !/^https?:\/\/[^\s<>\\]+$/i.test(link.url) ||
+    !BARE_HTTP_URL.test(link.url) ||
     start === undefined ||
     end === undefined ||
     !isBareLink(link, source) ||
     inUnfinishedHtmlTag(source, start)
   )
     return null;
+  const url = bareUrlText(link.url);
+  if (url !== link.url) return { start, end: start + url.length, content: `<${url}>` };
   // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).
   const suffix = next?.type === "text" ? (/^[_~]+/.exec(next.value)?.[0] ?? "") : "";
   const to = source.startsWith(suffix, end) ? end + suffix.length : end;
@@ -100,7 +104,22 @@ function nativeAutolinkEdits(source: string) {
   const visit = (node: Root | RootContent) => {
     if (mayHoldNativeMath(node, source)) return;
     if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
+    let cursor = node.position?.start.offset ?? 0;
     node.children.forEach((child, index) => {
+      if (
+        child.type === "link" &&
+        !child.position &&
+        BARE_HTTP_URL.test(child.url) &&
+        source[cursor - 1] === "[" &&
+        source.startsWith(child.url + "]", cursor)
+      ) {
+        edits.push({ start: cursor, end: cursor + child.url.length, content: `<${child.url}>` });
+        cursor += child.url.length;
+        return;
+      }
+      cursor =
+        child.position?.end.offset ??
+        (child.type === "text" ? cursor + child.value.length : cursor);
       const edit =
         child.type === "link" ? nativeAutolinkEdit(child, node.children[index + 1], source) : null;
       if (edit) edits.push(edit);
@@ -171,7 +190,7 @@ export function createNativeAutolinker(): (markdown: string) => string {
   const documents: Settled[] = [];
   return (markdown) => {
     if (!HTTP_SCHEME.test(markdown)) return markdown;
-    if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
+    if (UNSETTLED.test(markdown) || SCRIPT_PUNCTUATION.test(markdown))
       return wholeNativeAutolinks(markdown);
     let index = -1;
     documents.forEach((document, at) => {

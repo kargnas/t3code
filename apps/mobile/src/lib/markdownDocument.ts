@@ -515,7 +515,7 @@ function transformNativeMarkdown(
   tableBreaks: boolean,
   autolinks: boolean,
 ): string {
-  // Wrapping URLs in the tree the other edits use saves a parse; only CJK text needs its own.
+  // GFM's unpositioned links and script punctuation need the shared rewriter's tree.
   const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
   const markdown = ownAutolinkParse ? markdownWithNativeAutolinks(input) : input;
   const linkUrls = autolinks && !ownAutolinkParse && /https?:\/\//i.test(markdown);

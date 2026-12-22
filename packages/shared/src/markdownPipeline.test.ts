@@ -64,6 +64,9 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       }
     }
     for (const [markdown, expected] of [
+      ["(https://a.com/b)의", `(${link("https://a.com/b")})의`],
+      ["[https://a.com/b]에서", `[${link("https://a.com/b")}]에서`],
+      ["https://a.com/b입니다", `${link("https://a.com/b")}입니다`],
       ["*https://x.com/dimasike_*", `*${link("https://x.com/dimasike_")}*`],
       ["**https://x.com/dimasike_**", `**${link("https://x.com/dimasike_")}**`],
       ["_https://x.com/dimasike_", `*${link("https://x.com/dimasike")}*`],

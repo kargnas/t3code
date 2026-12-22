@@ -85,6 +85,7 @@ import {
   joinLinksJson,
   markdownLinkUrls,
   markdownParts,
+  markdownWithNativeAutolinks,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -506,7 +507,7 @@ export function useThreadLinkPress(
 }
 
 const MAX_SHARED_FILE_BYTES = 25 * 1024 * 1024;
-const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
+const AUTOLINK = /<(https?:\/\/[^\s<>]+)>|https?:\/\/[^\s<>()[\]"'`]+/gi;
 
 const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
   "open-thread": "bubble.left",
@@ -588,9 +589,12 @@ function threadLinkMenusJson(
   const urls = new Map<string, string>();
   for (const url of markdownLinkUrls(markdown)) urls.set(url, url);
   if (markdown.includes("://")) {
-    // Both spellings get the menu, since the renderers differ on which trailing punctuation they
-    // leave out; the kind is read without it either way.
-    for (const [bare] of markdown.matchAll(BARE_URL)) {
+    for (const [bare, url] of markdownWithNativeAutolinks(markdown).matchAll(AUTOLINK)) {
+      if (url) {
+        urls.set(url, url);
+        continue;
+      }
+      // Native renderers differ on trailing punctuation in unwrapped URLs.
       const trimmed = bare.replace(/[.,;:!?]+$/, "");
       if (!urls.has(bare)) urls.set(bare, trimmed);
       if (!urls.has(trimmed)) urls.set(trimmed, trimmed);
