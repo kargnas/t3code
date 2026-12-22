@@ -58,12 +58,17 @@ export interface FloatingBotViewSize {
   readonly height: number;
 }
 
+interface FloatingBotSnapshot {
+  readonly history: Buffer;
+  readonly dock: Buffer;
+}
+
 export interface FloatingBotNativeGlass {
   readonly kind: FloatingBotNativeGlassKind;
   readonly canBridgeTopResize: boolean;
   readonly updateFrame: (frame: FloatingBotGlassFrame, viewSize: FloatingBotViewSize) => void;
   readonly beginTopResizeBridge: (input: {
-    readonly png: Buffer;
+    readonly png: FloatingBotSnapshot;
     readonly applyBounds: () => {
       readonly layerFrame: FloatingBotRect;
       readonly shiftedFrame: FloatingBotGlassFrame | null;
@@ -376,6 +381,7 @@ export function shiftFloatingBotGlassFrame(
   }
   return {
     ...frame,
+    dockRect: frame.dockRect && shiftRect(frame.dockRect),
     rects: frame.rects.map(shiftRect),
     feedRects: frame.feedRects.map(shiftRect),
     feedMask:
@@ -1284,6 +1290,9 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
   if (typeof value.isDark !== "boolean") return null;
+  if (typeof value.historyInactive !== "boolean") return null;
+  const dockRect = value.dockRect === null ? null : parseGlassRect(value.dockRect);
+  if (value.dockRect !== null && !dockRect) return null;
   const rects = parseGlassRects(value.rects);
   const feedRects = parseGlassRects(value.feedRects);
   if (rects === null || feedRects === null) return null;
@@ -1327,6 +1336,8 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
   }
 
   return {
+    historyInactive: value.historyInactive,
+    dockRect,
     rects,
     feedRects,
     feedMask,
@@ -1681,6 +1692,7 @@ function followPanelCursor(window: Electron.BrowserWindow, rt: MacObjcRuntime, n
 }
 
 export interface WindowsMouseRuntime {
+  readonly sendToBack: (handle: Buffer) => void;
   readonly getAsyncKeyState: (virtualKey: number) => number;
   readonly getSystemMetrics: (index: number) => number;
 }
@@ -1696,9 +1708,16 @@ async function loadWindowsMouseRuntime(): Promise<WindowsMouseRuntime | null> {
     .then((mod) => {
       const koffi = mod.default ?? mod;
       const user32 = koffi.load("user32.dll");
+      const setWindowPos = user32.func(
+        "int32_t __stdcall SetWindowPos(uintptr_t hwnd, uintptr_t after, int32_t x, int32_t y, int32_t cx, int32_t cy, uint32_t flags)",
+      );
       const getAsyncKeyState = user32.func("int16_t __stdcall GetAsyncKeyState(int32_t vKey)");
       const getSystemMetrics = user32.func("int32_t __stdcall GetSystemMetrics(int32_t nIndex)");
       return {
+        sendToBack: (handle) => {
+          // HWND_BOTTOM, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE.
+          setWindowPos(handle.readBigUInt64LE(), 1, 0, 0, 0, 0, 0x13);
+        },
         getAsyncKeyState: (virtualKey: number) => Number(getAsyncKeyState(virtualKey)),
         getSystemMetrics: (index: number) => Number(getSystemMetrics(index)),
       } satisfies WindowsMouseRuntime;
@@ -1770,9 +1789,62 @@ export function revealFloatingBotPanel(
   }
 }
 
+function dockGlassFrame(frame: FloatingBotGlassFrame): FloatingBotGlassFrame {
+  return {
+    ...frame,
+    rects: frame.dockRect ? [frame.dockRect] : [],
+    feedRects: [],
+    feedMask: null,
+    backdrop: null,
+  };
+}
+
 export async function attachFloatingBotNativeGlass(
+  historyWindow: Electron.BrowserWindow,
+  dockWindow: Electron.BrowserWindow,
+  platform: NodeJS.Platform,
+): Promise<FloatingBotNativeGlass> {
+  const [history, dock] = await Promise.all([
+    attachLayerGlass(historyWindow, platform, "history"),
+    attachLayerGlass(dockWindow, platform, "dock"),
+  ]);
+  return {
+    ...history,
+    canBridgeTopResize: history.canBridgeTopResize && dock.canBridgeTopResize,
+    updateFrame(frame, size) {
+      history.updateFrame(frame, size);
+      dock.updateFrame(dockGlassFrame(frame), size);
+    },
+    beginTopResizeBridge({ png, applyBounds }) {
+      return history.beginTopResizeBridge({
+        png,
+        applyBounds() {
+          const placed = applyBounds();
+          const shiftedFrame = placed.shiftedFrame && dockGlassFrame(placed.shiftedFrame);
+          const bridged = dock.beginTopResizeBridge({
+            png,
+            applyBounds: () => ({ ...placed, shiftedFrame }),
+          });
+          if (!bridged && shiftedFrame) dock.updateFrame(shiftedFrame, placed.viewSize);
+          return placed;
+        },
+      });
+    },
+    endTopResizeBridge() {
+      history.endTopResizeBridge();
+      dock.endTopResizeBridge();
+    },
+    dispose() {
+      history.dispose();
+      dock.dispose();
+    },
+  };
+}
+
+async function attachLayerGlass(
   window: Electron.BrowserWindow,
   platform: NodeJS.Platform,
+  layer: keyof FloatingBotSnapshot,
 ): Promise<FloatingBotNativeGlass> {
   if (platform === "win32") {
     void loadWindowsForegroundApi().catch(() => undefined);
@@ -2269,7 +2341,8 @@ export async function attachFloatingBotNativeGlass(
         }
         if (backdropView) fadeBackdrop(allowNativeGlass && frame.backdrop !== null);
       },
-      beginTopResizeBridge: ({ png, applyBounds }) => {
+      beginTopResizeBridge: ({ png: snapshot, applyBounds }) => {
+        const png = snapshot[layer];
         if (
           disposed ||
           window.isDestroyed() ||
@@ -2386,29 +2459,76 @@ export interface FloatingBotPanelWindowLike {
   readonly setPosition: (x: number, y: number, animate?: boolean) => void;
   readonly setOpacity: (opacity: number) => void;
   readonly getContentSize: () => readonly number[];
-  readonly capturePagePng: (rect: FloatingBotRect) => Promise<Buffer | null>;
+  readonly capturePagePng: (rect: FloatingBotRect) => Promise<FloatingBotSnapshot | null>;
 }
 
 export function wrapElectronFloatingBotWindow(
   panel: Electron.BrowserWindow,
-): FloatingBotPanelWindowLike {
+  dock: Electron.BrowserWindow,
+  platform: NodeJS.Platform,
+) {
+  let behind = false;
+  const setHistoryInactive = (inactive: boolean) => {
+    if (inactive === behind) return;
+    behind = inactive;
+    if (platform === "darwin") {
+      // One level below ordinary windows, or one below the floating input panel.
+      panel.setAlwaysOnTop(true, inactive ? "normal" : "floating", -1);
+      return;
+    }
+    panel.setAlwaysOnTop(!inactive, "floating");
+    if (!inactive) {
+      dock.moveTop();
+    } else if (platform === "win32") {
+      void loadWindowsMouseRuntime().then((runtime) => {
+        if (behind && !panel.isDestroyed()) runtime?.sendToBack(panel.getNativeWindowHandle());
+      });
+    }
+  };
   return {
-    isDestroyed: () => panel.isDestroyed(),
+    show() {
+      panel.setAlwaysOnTop(true, "floating", platform === "darwin" ? -1 : 0);
+      behind = false;
+      panel.showInactive();
+      revealFloatingBotPanel(dock, platform);
+    },
+    setHistoryInactive,
+    hide() {
+      behind = false;
+      panel.hide();
+      dock.hide();
+    },
+    isDestroyed: () => panel.isDestroyed() || dock.isDestroyed(),
     isVisible: () => panel.isVisible(),
     isResizable: () => panel.isResizable(),
-    setResizable: (resizable) => panel.setResizable(resizable),
+    setResizable: (resizable) => {
+      panel.setResizable(resizable);
+      dock.setResizable(resizable);
+    },
     getBounds: () => panel.getBounds(),
-    setBounds: (bounds, animate) => panel.setBounds(bounds, animate),
-    setPosition: (x, y, animate) => panel.setPosition(x, y, animate),
-    setOpacity: (opacity) => panel.setOpacity(opacity),
+    setBounds: (bounds, animate) => {
+      panel.setBounds(bounds, animate);
+      dock.setBounds(panel.getBounds(), animate);
+    },
+    setPosition: (x, y, animate) => {
+      panel.setPosition(x, y, animate);
+      dock.setPosition(x, y, animate);
+    },
+    setOpacity: (opacity) => {
+      panel.setOpacity(opacity);
+      dock.setOpacity(opacity);
+    },
     getContentSize: () => panel.getContentSize(),
-    capturePagePng: (rect) =>
-      panel.isDestroyed()
-        ? Promise.resolve(null)
-        : panel.webContents
-            .capturePage(rect)
-            .then((image) => image.toPNG())
-            .catch(() => null),
+    capturePagePng: async (rect: FloatingBotRect) => {
+      if (panel.isDestroyed() || dock.isDestroyed()) return null;
+      return Promise.all([panel.webContents.capturePage(rect), dock.webContents.capturePage(rect)])
+        .then(([history, input]) => ({ history: history.toPNG(), dock: input.toPNG() }))
+        .catch(() => null);
+    },
+  } satisfies FloatingBotPanelWindowLike & {
+    show: () => void;
+    hide: () => void;
+    setHistoryInactive: (inactive: boolean) => void;
   };
 }
 

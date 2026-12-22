@@ -142,7 +142,9 @@ export interface FloatingBotFeedMask {
 }
 
 export interface FloatingBotGlassFrame {
-  /** Fixed chrome: the header, pending cards and the composer. */
+  readonly historyInactive: boolean;
+  readonly dockRect: FloatingBotGlassRect | null;
+  /** Fixed chrome in the history window, including pending cards and the work panel. */
   readonly rects: ReadonlyArray<FloatingBotGlassRect>;
   /** Scrolling bubbles at their full size; `feedMask` fades them out at the feed's edges. */
   readonly feedRects: ReadonlyArray<FloatingBotGlassRect>;
@@ -1254,7 +1256,10 @@ export interface DesktopBridge {
   hideFloatingBot?: () => Promise<void>;
   resizeFloatingBot?: (size: FloatingBotContentSize) => Promise<void>;
   setFloatingBotFrame?: (frame: FloatingBotGlassFrame) => void;
-  setFloatingBotIgnoreMouseEvents?: (ignore: boolean) => void;
+  setFloatingBotMouseMode?: (
+    layer: "history" | "dock",
+    mode: "capture" | "forward" | "margin",
+  ) => void;
   /** Starts a move or an edge resize that follows the OS cursor; `null` ends it. */
   setFloatingBotGesture?: (gesture: FloatingBotGesture | null) => void;
   getFloatingBotContentSize?: () => Promise<FloatingBotContentSize | null>;

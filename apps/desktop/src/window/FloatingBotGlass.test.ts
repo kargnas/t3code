@@ -780,9 +780,19 @@ describe("FloatingBotGlass", () => {
   it("validates and clamps multi-rect renderer glass frames", () => {
     const feedMask = { fadeInStart: 40, fadeInEnd: 68, fadeOutStart: 270, fadeOutEnd: 292 };
     expect(parseFloatingBotGlassFrame(null)).toBeNull();
-    expect(parseFloatingBotGlassFrame({ rects: "bad", feedRects: [], isDark: true })).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
+        rects: "bad",
+        feedRects: [],
+        isDark: true,
+      }),
+    ).toBeNull();
+    expect(
+      parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
         rects: [],
         feedRects: [],
         feedMask: { ...feedMask, fadeOutEnd: Number.NaN },
@@ -792,6 +802,8 @@ describe("FloatingBotGlass", () => {
     // Finite, but far outside any view: AppKit would throw on it.
     expect(
       parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
         rects: [],
         feedRects: [{ x: 12, y: -1e300, width: 300, height: 1e300, cornerRadius: 16, opacity: 1 }],
         feedMask,
@@ -800,6 +812,8 @@ describe("FloatingBotGlass", () => {
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
         rects: [
           { x: 12, y: 6, width: 380, height: 26, cornerRadius: 13, opacity: 1.4 },
           { x: 12, y: 280, width: 380, height: 48, cornerRadius: 20, opacity: -0.2 },
@@ -811,6 +825,8 @@ describe("FloatingBotGlass", () => {
         isDark: true,
       }),
     ).toEqual({
+      historyInactive: false,
+      dockRect: null,
       rects: [
         { x: 12, y: 6, width: 380, height: 26, cornerRadius: 13, opacity: 1 },
         { x: 12, y: 280, width: 380, height: 48, cornerRadius: 20, opacity: 0 },
@@ -826,14 +842,29 @@ describe("FloatingBotGlass", () => {
     });
     // The height the window shows must be a real one.
     expect(
-      parseFloatingBotGlassFrame({ rects: [], feedRects: [], fitHeight: 148, isDark: true })
-        ?.fitHeight,
+      parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
+        rects: [],
+        feedRects: [],
+        fitHeight: 148,
+        isDark: true,
+      })?.fitHeight,
     ).toBe(148);
     expect(
-      parseFloatingBotGlassFrame({ rects: [], feedRects: [], fitHeight: 0, isDark: true }),
+      parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
+        rects: [],
+        feedRects: [],
+        fitHeight: 0,
+        isDark: true,
+      }),
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
         rects: [],
         feedRects: [],
         composerOnlyHeight: 120,
@@ -843,6 +874,8 @@ describe("FloatingBotGlass", () => {
     ).toMatchObject({ composerOnlyHeight: 120, composerOnly: true });
     expect(
       parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
         rects: [],
         feedRects: [],
         composerOnlyHeight: 0,
@@ -851,6 +884,8 @@ describe("FloatingBotGlass", () => {
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
         rects: [],
         feedRects: [],
         composerOnly: "yes",
@@ -859,10 +894,18 @@ describe("FloatingBotGlass", () => {
     ).toBeNull();
     // A frame without a backdrop leaves it out, and a broken one rejects the frame.
     expect(
-      parseFloatingBotGlassFrame({ rects: [], feedRects: [], isDark: false })?.backdrop,
+      parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
+        rects: [],
+        feedRects: [],
+        isDark: false,
+      })?.backdrop,
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
+        historyInactive: false,
+        dockRect: null,
         rects: [],
         feedRects: [],
         backdrop: { x: 6, y: 174, width: 392, height: 160, cornerRadius: Number.NaN },
@@ -957,7 +1000,9 @@ describe("FloatingBotGlass", () => {
     });
 
     const frame: FloatingBotGlassFrame = {
-      rects: [{ x: 32, y: 834, width: 490, height: 48, cornerRadius: 20, opacity: 1 }],
+      historyInactive: true,
+      rects: [],
+      dockRect: { x: 32, y: 834, width: 490, height: 48, cornerRadius: 20, opacity: 1 },
       feedRects: [{ x: 32, y: 600, width: 300, height: 40, cornerRadius: 16, opacity: 1 }],
       feedMask: { fadeInStart: 542, fadeInEnd: 570, fadeOutStart: 810, fadeOutEnd: 832 },
       interactiveRect: { x: 32, y: 542, width: 490, height: 340 },
@@ -968,7 +1013,7 @@ describe("FloatingBotGlass", () => {
       isDark: true,
     };
     const shifted = shiftFloatingBotGlassFrame(frame, -518, 0);
-    expect(shifted.rects[0]?.y).toBe(316);
+    expect(shifted.dockRect?.y).toBe(316);
     expect(shifted.feedRects[0]?.y).toBe(82);
     expect(shifted.feedMask).toEqual({
       fadeInStart: 24,
@@ -988,7 +1033,7 @@ describe("FloatingBotGlass", () => {
       const sentHeadrooms: number[] = [];
       const updateFrameCalls: FloatingBotGlassFrame[] = [];
       const pendingTimers: Array<{ delayMs: number; fn: () => void }> = [];
-      const captureResolvers: Array<(png: Buffer | null) => void> = [];
+      const captureResolvers: Array<() => void> = [];
       let bridgeActive = false;
       let bridgeStarts = 0;
       let bridgeEnds = 0;
@@ -1013,8 +1058,10 @@ describe("FloatingBotGlass", () => {
         },
         getContentSize: () => [bounds.width, bounds.height],
         capturePagePng: () =>
-          new Promise<Buffer | null>((resolve) => {
-            captureResolvers.push(resolve);
+          new Promise((resolve) => {
+            captureResolvers.push(() =>
+              resolve({ history: Buffer.from([1]), dock: Buffer.from([2]) }),
+            );
           }),
       };
 
@@ -1050,7 +1097,7 @@ describe("FloatingBotGlass", () => {
 
       const flushCapture = async () => {
         const resolve = captureResolvers.shift();
-        if (resolve) resolve(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        resolve?.();
         await Promise.resolve();
         await Promise.resolve();
       };
@@ -1080,6 +1127,8 @@ describe("FloatingBotGlass", () => {
       fitHeight: number | null,
       options?: { composerOnlyHeight?: number | null; composerOnly?: boolean },
     ): FloatingBotGlassFrame => ({
+      historyInactive: false,
+      dockRect: null,
       rects: [],
       feedRects: [],
       feedMask: null,
@@ -1218,6 +1267,7 @@ describe("FloatingBotGlass", () => {
     let swapped = 0;
     let keyState = 0x8000;
     const glass = createWindowsFloatingBotGlass({
+      sendToBack: () => {},
       getSystemMetrics: (index) => {
         expect(index).toBe(23);
         return swapped;

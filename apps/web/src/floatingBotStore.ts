@@ -18,7 +18,11 @@ import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 import { setFocusedFloatingWindow } from "./threadPopoutStore";
 
-export interface FloatingBotSurface {
+export interface FloatingBotSurface extends FloatingBotLayer {
+  readonly dock: FloatingBotLayer;
+}
+
+export interface FloatingBotLayer {
   readonly name: string;
   readonly window: Window;
   /**
@@ -150,16 +154,19 @@ export function setFloatingBotComposerOnly(composerOnly: boolean): void {
 
 /** The floating bot window if it currently owns keyboard focus. */
 export function focusedFloatingBotWindow(): Window | undefined {
-  const win = useFloatingBotStore.getState().surface?.window;
-  return win !== undefined && !win.closed && win.document.hasFocus() ? win : undefined;
+  const surface = useFloatingBotStore.getState().surface;
+  if (!surface) return undefined;
+  return [surface.dock.window, surface.window].find(
+    (win) => !win.closed && win.document.hasFocus(),
+  );
 }
 setFocusedFloatingWindow(focusedFloatingBotWindow);
 window.desktopBridge?.onFloatingBotHeadroom?.((headroom) => {
   floatingBotHeadroom = headroom;
   const surface = useFloatingBotStore.getState().surface;
-  if (surface) {
-    surface.box.style.top = `${headroom}px`;
-    surface.box.style.setProperty("--floating-bot-cut", `${Math.max(0, -headroom)}px`);
+  for (const layer of surface ? [surface, surface.dock] : []) {
+    layer.box.style.top = `${headroom}px`;
+    layer.box.style.setProperty("--floating-bot-cut", `${Math.max(0, -headroom)}px`);
   }
   for (const listener of headroomListeners) listener(headroom);
 });
@@ -248,7 +255,35 @@ function waitForStylesLoaded(child: Document): Promise<unknown> {
   );
 }
 
-/** Pre-warms the lightweight hidden NSPanel portal without loading the full ChatView bundle. */
+async function openFloatingBotLayer(name: string): Promise<FloatingBotLayer | null> {
+  await window.desktopBridge?.allowFloatingBot?.(name);
+  const child = window.open("about:blank", name, "popup");
+  if (child === null) return null;
+
+  makeNodesWithMainDocument(child.document);
+  const stopMirroringStyles = mirrorFloatingBotStyles(child.document);
+  const closed = new Promise<"closed">((resolve) => {
+    child.addEventListener("pagehide", () => resolve("closed"), { once: true });
+  });
+  const ready = await Promise.race([waitForStylesLoaded(child.document), closed]);
+  if (ready === "closed" || child.closed) {
+    stopMirroringStyles();
+    return null;
+  }
+  // The box contains fixed positions and clips, so dialogs, menus and tooltips stay inside it,
+  // as in a window of its size.
+  const box = createContainer(child.document.body);
+  box.className = "fixed inset-0 overflow-hidden [contain:layout]";
+  const root = createContainer(box);
+  const popups = createContainer(box);
+  return { name, window: child, box, root, popups, stopMirroringStyles };
+}
+
+function closeFloatingBotLayer(layer: FloatingBotLayer) {
+  layer.stopMirroringStyles();
+  if (!layer.window.closed) layer.window.close();
+}
+
 export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
   const existing = useFloatingBotStore.getState().surface;
   if (existing !== null && !existing.window.closed) {
@@ -262,48 +297,23 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
   const task = (async (): Promise<FloatingBotSurface | null> => {
     openedSurfaces += 1;
     const name = `t3-floating-bot:${openedSurfaces}`;
-    await window.desktopBridge?.allowFloatingBot?.(name);
-    const child = window.open("about:blank", name, "popup");
-    if (child === null) return null;
-
-    makeNodesWithMainDocument(child.document);
-    const stopMirroringStyles = mirrorFloatingBotStyles(child.document);
-    const closed = new Promise<"closed">((resolve) => {
-      child.addEventListener("pagehide", () => resolve("closed"), { once: true });
+    const history = await openFloatingBotLayer(name);
+    if (!history) return null;
+    const dock = await openFloatingBotLayer(`${name}:dock`).catch((error) => {
+      closeFloatingBotLayer(history);
+      throw error;
     });
-    const ready = await Promise.race([waitForStylesLoaded(child.document), closed]);
-    if (ready === "closed" || child.closed) {
-      stopMirroringStyles();
+    if (!dock || history.window.closed) {
+      closeFloatingBotLayer(history);
+      if (dock) closeFloatingBotLayer(dock);
       return null;
     }
-    // The box contains fixed positions and clips, so dialogs, menus and tooltips stay inside it,
-    // as in a window of its size.
-    const box = createContainer(child.document.body);
-    box.className = "fixed inset-0 overflow-hidden [contain:layout]";
-    const root = createContainer(box);
-    const popups = createContainer(box);
-    const surface: FloatingBotSurface = {
-      name,
-      window: child,
-      box,
-      root,
-      popups,
-      stopMirroringStyles,
+    const surface = { ...history, dock };
+    const onClose = () => {
+      if (useFloatingBotStore.getState().surface === surface) destroyFloatingBotSurface();
     };
-    child.addEventListener("pagehide", () => {
-      if (useFloatingBotStore.getState().surface === surface) {
-        openGeneration += 1;
-        floatingBotHeadroom = 0;
-        surface.stopMirroringStyles();
-        useFloatingBotStore.setState({
-          surface: null,
-          open: false,
-          mounted: false,
-          nativeGlassKind: "none",
-          stash: null,
-        });
-      }
-    });
+    history.window.addEventListener("pagehide", onClose, { once: true });
+    dock.window.addEventListener("pagehide", onClose, { once: true });
     useFloatingBotStore.setState({ surface });
     return surface;
   })();
@@ -508,7 +518,7 @@ export function destroyFloatingBotSurface(): void {
     stash: null,
   });
   if (surface !== null) {
-    surface.stopMirroringStyles();
-    if (!surface.window.closed) surface.window.close();
+    closeFloatingBotLayer(surface.dock);
+    closeFloatingBotLayer(surface);
   }
 }

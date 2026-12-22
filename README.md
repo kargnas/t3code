@@ -8,7 +8,7 @@ This personal fork of [T3 Code](https://github.com/pingdotgg/t3code) adds a pers
 
 ## Keep the bot beside your work
 
-Open **Bot** from the sidebar. On desktop, press <kbd>Alt</kbd> + <kbd>&#96;</kbd> from another app to open the floating window.
+Open **Bot** from the sidebar. On desktop, press <kbd>Alt</kbd> + <kbd>&#96;</kbd> from another app to open the floating window. When you switch back to work and move the pointer away, the composer stays on top and the conversation moves behind other windows. Hover over the composer or a visible message to bring the conversation back.
 
 The **Coding** tab shows what the bot started, grouped by repository and status. Here, the bot is testing an offline map while you discuss which trail to feature.
 
