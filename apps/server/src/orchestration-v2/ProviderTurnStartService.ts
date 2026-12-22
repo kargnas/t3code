@@ -97,6 +97,7 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
@@ -1447,7 +1448,15 @@ export const layer: Layer.Layer<
                   });
                   if (setup.status === "started" && setup.completion) {
                     if (setup.async) {
-                      yield* setup.completion.pipe(Effect.forkDetach);
+                      // A composer may have scanned the worktree before the script linked its skills.
+                      yield* setup.completion.pipe(
+                        Effect.andThen(() =>
+                          Option.isSome(providerRegistry)
+                            ? providerRegistry.value.rescanWorkspace(worktreePath)
+                            : Effect.void,
+                        ),
+                        Effect.forkDetach,
+                      );
                     } else {
                       const { exitCode } = yield* setup.completion;
                       if (Option.isSome(providerRegistry)) {
@@ -1615,6 +1624,12 @@ export const layer: Layer.Layer<
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
+          initialTurnAllowsPromptSuggestions: canSuggestPrompt({
+            appThread: projection.thread,
+            message,
+            resume: manualResume,
+            restartContinuationOfRunId: run.restartContinuationOfRunId,
+          }),
           providerSessionId,
           modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
@@ -2114,7 +2129,10 @@ export const layer: Layer.Layer<
         );
         const coveredItemIds = new Set([
           ...deliveredItemIds,
-          ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
+          ...settledHandoffs.flatMap((handoff) => [
+            ...(handoff.history?.omittedItemIds ?? []),
+            ...(handoff.delivery?.omittedItemIds ?? []),
+          ]),
         ]);
         const droppedAttemptIds = new Set(
           projection.providerTurns
@@ -3299,8 +3317,10 @@ export const layer: Layer.Layer<
       const { routableSubagents } = projection;
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
         handoff: OrchestrationV2ContextHandoff,
+        firstWrite = false,
       ) {
         const updatedAt = yield* DateTime.now;
+        const { history: _history, ...record } = handoff;
         yield* eventSink.write({
           events: [
             {
@@ -3312,7 +3332,9 @@ export const layer: Layer.Layer<
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
               occurredAt: updatedAt,
-              payload: { ...handoff, updatedAt },
+              payload: firstWrite
+                ? { ...handoff, updatedAt }
+                : { ...record, summaryText: "", bodyOmitted: true, updatedAt },
             },
           ],
         });
@@ -3331,6 +3353,8 @@ export const layer: Layer.Layer<
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
+          // Delivery is what first stores a retry handoff; every other one is already stored.
+          const unstoredHandoffIds = new Set(retryHandoffIds);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
@@ -3347,7 +3371,10 @@ export const layer: Layer.Layer<
                       ...history,
                     }),
                 }),
-            persist: persistHandoff,
+            persist: (handoff) =>
+              persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
+                Effect.tap(() => Effect.sync(() => unstoredHandoffIds.delete(handoff.id))),
+              ),
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;

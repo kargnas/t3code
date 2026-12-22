@@ -18,6 +18,7 @@ import { openNoProjectDraft } from "../../threads/open-no-project-draft";
 import { draftRouteIdentity } from "../../threads/thread-route-state";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
+import { readNewThreadProject } from "../../../state/new-thread-project";
 
 type Route = { readonly name: string; readonly params?: object };
 type ThreadRouteParams = ReactNavigation.RootParamList["Thread"];
@@ -112,7 +113,8 @@ export function WorkspaceThreadSidebar() {
       onOpenSettings={() => openWorkspaceTab("settings")}
       onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
       onOpenProjectFilter={() => navigation.navigate("ThreadProjectFilter")}
-      onNewThreadInProject={(project: EnvironmentProject) =>
+      onNewThreadInProject={(folderProject: EnvironmentProject) => {
+        const project = readNewThreadProject(folderProject);
         selectThreadRoute({
           draft: {
             requestId: uuidv4(),
@@ -120,8 +122,8 @@ export function WorkspaceThreadSidebar() {
             projectId: String(project.id),
             title: project.title,
           },
-        })
-      }
+        });
+      }}
       onNewThreadOnBranch={(thread: EnvironmentThreadShell) =>
         selectThreadRoute({
           draft: {

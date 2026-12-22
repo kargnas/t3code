@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   BOT_THREAD_ID_PREFIX,
   isBotThreadId,
@@ -133,9 +134,7 @@ function compactText(text: string, maxLength = 240): string {
   if (compacted.length <= maxLength) {
     return compacted;
   }
-  const end = maxLength - 3;
-  const last = compacted.charCodeAt(end - 1);
-  return `${compacted.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}...`;
+  return `${graphemePrefix(compacted, maxLength - 3)}...`;
 }
 
 export function visibleDeltaRunOrdinals(

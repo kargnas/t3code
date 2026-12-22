@@ -34,6 +34,7 @@ import {
   formatModelSlugName,
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
+import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon, PaperclipIcon, SquareIcon } from "lucide-react";
 import {
@@ -80,7 +81,7 @@ import { floatingBotOutbox } from "../../state/bot";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { readPreparedConnection, useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -109,7 +110,7 @@ import {
   clipboardHtmlImageContent,
   clipboardImageNotReady,
   composerOtherFilesForPresentation,
-  environmentFileAttachmentBytes,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   imagesToAttachBesidePastedText,
@@ -272,9 +273,9 @@ export function FloatingBotComposer({
 
   const attachmentUploadsCapabilityKnown = serverConfig !== null;
   const supportsAttachmentUploads = serverConfig !== null;
-  const maxFileAttachmentBytes = environmentFileAttachmentBytes(
+  const { maxFileAttachmentBytes, indirectRoute } = environmentFileUploadLimit(
     serverConfig,
-    readPreparedConnection(environmentId),
+    Option.getOrNull(usePreparedConnection(environmentId)),
   );
   const fileStagingLimit = fileAttachmentStagingLimit({
     attachmentUploadsCapabilityKnown,
@@ -382,6 +383,7 @@ export function FloatingBotComposer({
         attachmentUploadsCapabilityKnown,
         supportsAttachmentUploads,
         maxFileAttachmentBytes,
+        indirectRoute,
       },
       m,
     ) ??
@@ -447,6 +449,7 @@ export function FloatingBotComposer({
       attachmentTargetKey: draftTargetKey,
       attachmentDraftTarget: draftTarget,
       fileStagingLimit,
+      indirectUploadRoute: indirectRoute,
       promptRef,
       composerImagesRef,
       composerFilesRef,
