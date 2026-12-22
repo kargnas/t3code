@@ -1288,6 +1288,42 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
   }
 });
 
+function floatingBotLayer(stack: AsyncDisposableStack, name: string) {
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("data-testid", name);
+  iframe.style.cssText = "position:fixed;inset:0;width:480px;height:400px;border:0;";
+  document.body.append(iframe);
+  stack.defer(() => iframe.remove());
+  const childWindow = iframe.contentWindow;
+  if (childWindow === null) throw new Error("Expected iframe contentWindow for floating bot test");
+  for (const styleSource of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+    childWindow.document.head.appendChild(childWindow.document.importNode(styleSource, true));
+  }
+  childWindow.document.documentElement.setAttribute("data-floating-bot-window", "true");
+  Object.defineProperties(childWindow.document, {
+    createElement: { value: document.createElement.bind(document) },
+    createElementNS: { value: document.createElementNS.bind(document) },
+    createTextNode: { value: document.createTextNode.bind(document) },
+    createComment: { value: document.createComment.bind(document) },
+    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
+  });
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;width:480px;height:400px;overflow:hidden;";
+  const root = document.createElement("div");
+  root.style.cssText = "position:relative;width:100%;height:100%;";
+  const popups = document.createElement("div");
+  box.append(root, popups);
+  childWindow.document.body.append(box);
+  return {
+    name,
+    window: childWindow,
+    box,
+    root,
+    popups,
+    stopMirroringStyles: () => {},
+  };
+}
+
 it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typing, using the X-button close path", async () => {
   const idleRaw = makeRawBotShell({ status: "completed", activeRunId: null });
   const shellAtom = Atom.make<EnvironmentThreadShell | null>(
@@ -1304,7 +1340,7 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
 
   const hideFloatingBot = vi.fn(() => Promise.resolve());
   const setFloatingBotFrame = vi.fn();
-  const setFloatingBotIgnoreMouseEvents = vi.fn();
+  const setFloatingBotMouseMode = vi.fn();
 
   await using stack = new AsyncDisposableStack();
   stack.use(
@@ -1315,7 +1351,7 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
       getLocalEnvironmentBootstraps: () => [],
       hideFloatingBot,
       setFloatingBotFrame,
-      setFloatingBotIgnoreMouseEvents,
+      setFloatingBotMouseMode,
     }),
   );
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
@@ -1357,37 +1393,11 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
   registry.mount(botWorkspaceRootAtom(ENVIRONMENT_ID));
   stack.defer(() => registry.dispose());
 
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("data-testid", "floating-bot-frame");
-  iframe.style.width = "480px";
-  iframe.style.height = "400px";
-  document.body.append(iframe);
-  stack.defer(() => iframe.remove());
-  const childWindow = iframe.contentWindow;
-  if (childWindow === null) throw new Error("Expected iframe contentWindow for floating bot test");
-  Object.defineProperties(childWindow.document, {
-    createElement: { value: document.createElement.bind(document) },
-    createElementNS: { value: document.createElementNS.bind(document) },
-    createTextNode: { value: document.createTextNode.bind(document) },
-    createComment: { value: document.createComment.bind(document) },
-    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
-  });
-  const box = document.createElement("div");
-  box.style.cssText = "position:fixed;inset:0;width:480px;height:400px;overflow:hidden;";
-  const root = document.createElement("div");
-  root.style.cssText = "position:relative;width:100%;height:100%;";
-  const popups = document.createElement("div");
-  box.append(root, popups);
-  childWindow.document.body.append(box);
   const surface: FloatingBotSurface = {
-    name: "t3-floating-bot:test",
-    window: childWindow,
-    box,
-    root,
-    popups,
-    stopMirroringStyles: () => {},
+    ...floatingBotLayer(stack, "floating-bot-history"),
+    dock: floatingBotLayer(stack, "floating-bot-frame"),
   };
-
+  const childWindow = surface.dock.window;
   stack.defer(() => {
     useFloatingBotStore.setState({
       open: false,
@@ -1972,7 +1982,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
 
   const hideFloatingBot = vi.fn(() => Promise.resolve());
   const setFloatingBotFrame = vi.fn();
-  const setFloatingBotIgnoreMouseEvents = vi.fn();
+  const setFloatingBotMouseMode = vi.fn();
 
   await using stack = new AsyncDisposableStack();
   stack.use(
@@ -1983,7 +1993,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
       getLocalEnvironmentBootstraps: () => [],
       hideFloatingBot,
       setFloatingBotFrame,
-      setFloatingBotIgnoreMouseEvents,
+      setFloatingBotMouseMode,
     }),
   );
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
@@ -2025,41 +2035,12 @@ it("dims only the conversation history when the desktop floating bot loses focus
   registry.mount(botWorkspaceRootAtom(ENVIRONMENT_ID));
   stack.defer(() => registry.dispose());
 
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("data-testid", "floating-bot-opacity-frame");
-  iframe.style.width = "480px";
-  iframe.style.height = "400px";
-  document.body.append(iframe);
-  stack.defer(() => iframe.remove());
-  const childWindow = iframe.contentWindow;
-  if (childWindow === null) throw new Error("Expected iframe contentWindow for floating bot test");
-  for (const styleSource of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
-    childWindow.document.head.appendChild(childWindow.document.importNode(styleSource, true));
-  }
-  childWindow.document.documentElement.setAttribute("data-floating-bot-window", "true");
-  Object.defineProperties(childWindow.document, {
-    createElement: { value: document.createElement.bind(document) },
-    createElementNS: { value: document.createElementNS.bind(document) },
-    createTextNode: { value: document.createTextNode.bind(document) },
-    createComment: { value: document.createComment.bind(document) },
-    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
-  });
-  const box = document.createElement("div");
-  box.style.cssText = "position:fixed;inset:0;width:480px;height:400px;overflow:hidden;";
-  const root = document.createElement("div");
-  root.style.cssText = "position:relative;width:100%;height:100%;";
-  const popups = document.createElement("div");
-  box.append(root, popups);
-  childWindow.document.body.append(box);
   const surface: FloatingBotSurface = {
-    name: "t3-floating-bot:opacity-test",
-    window: childWindow,
-    box,
-    root,
-    popups,
-    stopMirroringStyles: () => {},
+    ...floatingBotLayer(stack, "floating-bot-history"),
+    dock: floatingBotLayer(stack, "floating-bot-opacity-frame"),
   };
-
+  const childWindow = surface.window;
+  const dockWindow = surface.dock.window;
   stack.defer(() => {
     useFloatingBotStore.setState({
       open: false,
@@ -2102,7 +2083,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
     const feedReveal = childWindow.document.querySelector<HTMLElement>(
       '[data-slot="floating-bot-feed"]',
     );
-    const composer = childWindow.document.querySelector<HTMLElement>(
+    const composer = dockWindow.document.querySelector<HTMLElement>(
       '[data-slot="floating-bot-composer"]',
     );
     const outline = childWindow.document.querySelector<HTMLElement>(".floating-bot-box-outline");
@@ -2126,14 +2107,14 @@ it("dims only the conversation history when the desktop floating bot loses focus
 
   // Concentric bottom-left corner geometry: 20px composer radius + 6px outline inset = 26px outline,
   // with no separate CSS outline path doubling the border curve.
-  expect(childWindow.getComputedStyle(composer!).borderBottomLeftRadius).toBe("20px");
+  expect(dockWindow.getComputedStyle(composer!).borderBottomLeftRadius).toBe("20px");
   expect(childWindow.getComputedStyle(outline!).borderBottomLeftRadius).toBe("26px");
   expect(childWindow.getComputedStyle(outline!).outlineStyle).toBe("none");
 
   // Active focused state starts at full opacity for both history and composer.
   expect(airStack!.hasAttribute("data-history-inactive")).toBe(false);
   expect(Number.parseFloat(childWindow.getComputedStyle(feedReveal!).opacity)).toBeCloseTo(1, 2);
-  expect(Number.parseFloat(childWindow.getComputedStyle(composer!).opacity)).toBeCloseTo(1, 2);
+  expect(Number.parseFloat(dockWindow.getComputedStyle(composer!).opacity)).toBeCloseTo(1, 2);
 
   // Losing focus with no pointer inside dims only the conversation history and bubble glass rects.
   const ChildFocusEvent = (childWindow as Window & typeof globalThis).FocusEvent;
@@ -2147,15 +2128,28 @@ it("dims only the conversation history when the desktop floating bot loses focus
       2,
     );
   });
-  expect(Number.parseFloat(childWindow.getComputedStyle(composer!).opacity)).toBeCloseTo(1, 2);
+  expect(Number.parseFloat(dockWindow.getComputedStyle(composer!).opacity)).toBeCloseTo(1, 2);
   const dimmedFrame = lastGlassFrame();
+  expect(dimmedFrame?.historyInactive).toBe(true);
+  expect(dimmedFrame?.dockRect?.opacity).toBe(1);
+  expect(childWindow.document.querySelector('[data-slot="floating-bot-composer"]')).toBeNull();
   expect(dimmedFrame?.feedRects.length).toBeGreaterThan(0);
   expect(dimmedFrame?.feedRects[0]?.opacity).toBeCloseTo(FLOATING_BOT_INACTIVE_HISTORY_OPACITY, 2);
+  const rows = registry.get(visibleItemsAtom);
+  registry.set(visibleItemsAtom, [
+    ...rows,
+    makeBotReplyRow(BOT_THREAD_REF, "arrived", 12, "A reply while reading", true),
+  ]);
+  await vi.waitFor(() => {
+    expect(childWindow.document.body.textContent).toContain("A reply while reading");
+    expect(lastGlassFrame()?.historyInactive).toBe(true);
+    expect(readNodes().composer).toBe(composer);
+  });
   expect(dimmedFrame?.rects.every((rect: { opacity: number }) => rect.opacity === 1)).toBe(true);
 
   // Moving the mouse onto the floating window while still blurred restores history immediately.
   const composerRect = composer!.getBoundingClientRect();
-  childWindow.document.documentElement.dispatchEvent(
+  dockWindow.document.documentElement.dispatchEvent(
     new ChildPointerEvent("pointerenter", {
       clientX: composerRect.left + 20,
       clientY: composerRect.top + 10,
@@ -2165,11 +2159,13 @@ it("dims only the conversation history when the desktop floating bot loses focus
   expect(airStack!.hasAttribute("data-history-inactive")).toBe(false);
   expect(Number.parseFloat(childWindow.getComputedStyle(feedReveal!).opacity)).toBeCloseTo(1, 2);
   const hoveredFrame = lastGlassFrame();
+  expect(hoveredFrame?.historyInactive).toBe(false);
+  expect(setFloatingBotMouseMode).toHaveBeenCalledWith("dock", "capture");
   expect(hoveredFrame?.feedRects[0]?.opacity).toBe(1);
   expect(hoveredFrame?.backdrop?.cornerRadius).toBe(26);
 
   // Leaving while still blurred dims history again without touching the composer.
-  childWindow.document.documentElement.dispatchEvent(
+  dockWindow.document.documentElement.dispatchEvent(
     new ChildPointerEvent("pointerleave", { buttons: 0 }),
   );
   expect(airStack!.hasAttribute("data-history-inactive")).toBe(true);
@@ -2179,7 +2175,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
       2,
     );
   });
-  expect(Number.parseFloat(childWindow.getComputedStyle(composer!).opacity)).toBeCloseTo(1, 2);
+  expect(Number.parseFloat(dockWindow.getComputedStyle(composer!).opacity)).toBeCloseTo(1, 2);
 
   // Clicking into the composer and typing works cleanly and restores active history opacity,
   // and closing via the X button still hides the panel cleanly.
@@ -2187,7 +2183,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
     .frameLocator(page.getByTestId("floating-bot-opacity-frame"))
     .getByRole("textbox", { name: "Message Bot" });
   await frameEditor.click();
-  childWindow.dispatchEvent(new ChildFocusEvent("focus"));
+  dockWindow.dispatchEvent(new ChildFocusEvent("focus"));
   expect(airStack!.hasAttribute("data-history-inactive")).toBe(false);
   expect(Number.parseFloat(childWindow.getComputedStyle(feedReveal!).opacity)).toBeCloseTo(1, 2);
   await userEvent.type(frameEditor, "still typing cleanly");
@@ -2197,7 +2193,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
     );
   });
 
-  const closeButton = childWindow.document.querySelector<HTMLButtonElement>(
+  const closeButton = dockWindow.document.querySelector<HTMLButtonElement>(
     '[data-slot="floating-bot-composer"] button[aria-label="Close bot"]',
   );
   expect(closeButton).not.toBeNull();

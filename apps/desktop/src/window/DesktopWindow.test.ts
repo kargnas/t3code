@@ -1,3 +1,4 @@
+import { wrapElectronFloatingBotWindow } from "./FloatingBotGlass.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts";
@@ -138,6 +139,10 @@ function makeFakeBrowserWindow() {
     }),
     restore: vi.fn(),
     setAlwaysOnTop: vi.fn(),
+    setBounds: vi.fn(),
+    setPosition: vi.fn(),
+    showInactive: vi.fn(),
+    setIgnoreMouseEvents: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setFullScreen: vi.fn(),
@@ -584,6 +589,33 @@ describe("DesktopWindow", () => {
     }),
   );
 
+  it("lowers only history, keeps incoming frames behind, and moves, resizes and hides both panels together", () => {
+    const history = makeFakeBrowserWindow().window;
+    const dock = makeFakeBrowserWindow().window;
+    const panel = wrapElectronFloatingBotWindow(history, dock, "darwin");
+    panel.show();
+    assert.deepEqual(vi.mocked(history.setAlwaysOnTop).mock.lastCall, [true, "floating", -1]);
+    assert.equal(vi.mocked(dock.focus).mock.calls.length, 1);
+    panel.setHistoryInactive(true);
+    panel.setHistoryInactive(true);
+    assert.deepEqual(vi.mocked(history.setAlwaysOnTop).mock.calls.slice(1), [[true, "normal", -1]]);
+    assert.equal(vi.mocked(dock.setAlwaysOnTop).mock.calls.length, 0);
+    assert.equal(vi.mocked(history.focus).mock.calls.length, 0);
+    assert.equal(vi.mocked(dock.focus).mock.calls.length, 1);
+    panel.setHistoryInactive(false);
+    assert.deepEqual(vi.mocked(history.setAlwaysOnTop).mock.lastCall, [true, "floating", -1]);
+    panel.setPosition(80, 140, false);
+    const next = { x: 80, y: 120, width: 500, height: 400 };
+    vi.mocked(history.getBounds).mockReturnValue(next);
+    panel.setBounds(next, false);
+    panel.hide();
+    for (const layer of [history, dock]) {
+      assert.deepEqual(vi.mocked(layer.setPosition).mock.lastCall, [80, 140, false]);
+      assert.deepEqual(vi.mocked(layer.setBounds).mock.lastCall, [next, false]);
+      assert.equal(vi.mocked(layer.hide).mock.calls.length, 1);
+    }
+  });
+
   it.effect.each([
     { platform: "darwin" as const, meta: true, control: false },
     { platform: "win32" as const, meta: false, control: true },
@@ -608,7 +640,9 @@ describe("DesktopWindow", () => {
           if (!didCreateWindow) {
             return yield* Effect.die("did-create-window listener was not registered");
           }
-          didCreateWindow(floatingPopout.window, { frameName: "t3-floating-bot:1" });
+          const history = makeFakeBrowserWindow();
+          didCreateWindow(history.window, { frameName: "t3-floating-bot:1" });
+          didCreateWindow(floatingPopout.window, { frameName: "t3-floating-bot:1:dock" });
 
           const beforeInput = floatingPopout.webContentsListeners.get("before-input-event");
           if (!beforeInput) {

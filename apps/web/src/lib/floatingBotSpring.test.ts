@@ -105,6 +105,7 @@ describe("floatingBotSpring", () => {
 
   it("hands scrolling bubbles to the feed mask, cut only where it hides them, and takes the mouse in the whole box", () => {
     const frame = buildFloatingBotGlassFrame({
+      historyInactive: false,
       elements: [
         // Scrolled far above the viewport — omitted
         { role: "bubble", x: 12, y: -200, width: 300, height: 30, cornerRadius: 16 },
@@ -132,8 +133,15 @@ describe("floatingBotSpring", () => {
     });
 
     expect(frame.isDark).toBe(true);
+    expect(frame.dockRect).toEqual({
+      x: 12,
+      y: 288,
+      width: 380,
+      height: 48,
+      cornerRadius: 20,
+      opacity: 1,
+    });
     expect(frame.rects).toEqual([
-      { x: 12, y: 288, width: 380, height: 48, cornerRadius: 20, opacity: 1 },
       { x: 402, y: 58, width: 320, height: 278, cornerRadius: 20, opacity: 1 },
     ]);
     // Bubbles ordered newest-to-oldest so dense threads keep the bottom bubbles' glass
@@ -157,6 +165,7 @@ describe("floatingBotSpring", () => {
 
     // Dense stacks (>40 rects) always retain the pending card, the dock, and the newest bubbles
     const denseFrame = buildFloatingBotGlassFrame({
+      historyInactive: false,
       elements: [
         ...Array.from({ length: 45 }, (_, idx) => ({
           role: "bubble" as const,
@@ -176,15 +185,17 @@ describe("floatingBotSpring", () => {
       openOpacity: 1,
       isDark: false,
     });
-    expect(denseFrame.rects.map((rect) => rect.y)).toEqual([496, 524]);
+    expect(denseFrame.rects.map((rect) => rect.y)).toEqual([496]);
+    expect(denseFrame.dockRect?.y).toBe(524);
     expect(denseFrame.backdrop).toBeNull();
-    expect(denseFrame.feedRects).toHaveLength(38);
+    expect(denseFrame.feedRects).toHaveLength(39);
     expect(denseFrame.feedRects[0]!.y).toBe(44 + 44 * 10);
 
     // A feed shorter than both fades together keeps its middle half opaque, and the CSS stops
     // describe the same band as the native mask.
     const shortFade = computeFloatingBotFeedFade({ scrollTop: 300, distanceFromBottom: 300 });
     const shortFrame = buildFloatingBotGlassFrame({
+      historyInactive: false,
       elements: [{ role: "bubble", x: 12, y: 0, width: 300, height: 200, cornerRadius: 16 }],
       feedClip: { top: 40, bottom: 70, fade: shortFade },
       box: null,

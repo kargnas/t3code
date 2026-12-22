@@ -168,8 +168,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   resizeFloatingBot: (size) => ipcRenderer.invoke(IpcChannels.RESIZE_FLOATING_BOT_CHANNEL, size),
   setFloatingBotFrame: (frame) =>
     ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_FRAME_CHANNEL, frame),
-  setFloatingBotIgnoreMouseEvents: (ignore) =>
-    ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, ignore),
+  setFloatingBotMouseMode: (layer, mode) =>
+    ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_MOUSE_MODE_CHANNEL, layer, mode),
   setFloatingBotGesture: (gesture) =>
     ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_GESTURE_CHANNEL, gesture),
   getFloatingBotContentSize: () =>

@@ -316,6 +316,8 @@ const MAX_FLOATING_BOT_GLASS_RECTS = 40;
 
 export function emptyFloatingBotGlassFrame(isDark: boolean): FloatingBotGlassFrame {
   return {
+    historyInactive: false,
+    dockRect: null,
     rects: [],
     feedRects: [],
     feedMask: null,
@@ -416,6 +418,7 @@ export function floatingBotFitWaitMs(
 }
 
 export function buildFloatingBotGlassFrame(input: {
+  readonly historyInactive: boolean;
   readonly elements: ReadonlyArray<FloatingBotMeasuredElement>;
   readonly feedClip: FloatingBotFeedClip | null;
   /** The islands' box. The panel takes the mouse inside it, air included, and nowhere else. */
@@ -439,6 +442,7 @@ export function buildFloatingBotGlassFrame(input: {
 
   // Fixed chrome (the dock, pending cards) always gets glass; bubbles follow newest
   // first, so a dense thread loses glass on its oldest visible bubbles and never on the composer.
+  let dockRect: FloatingBotGlassRect | null = null;
   const rects: FloatingBotGlassRect[] = [];
   const feedRects: FloatingBotGlassRect[] = [];
 
@@ -456,19 +460,24 @@ export function buildFloatingBotGlassFrame(input: {
       if (glassBottom - glassTop <= 0.5) continue;
     }
 
-    (inFeed ? feedRects : rects).push({
+    const rect = {
       x: el.x,
       y: glassTop,
       width: el.width,
       height: glassBottom - glassTop,
       cornerRadius: el.cornerRadius,
       opacity,
-    });
+    };
+    if (el.role === "composer") dockRect = rect;
+    else if (inFeed) feedRects.push(rect);
+    else rects.push(rect);
   }
 
   feedRects.reverse();
 
   return {
+    historyInactive: input.historyInactive,
+    dockRect,
     rects: rects.slice(0, MAX_FLOATING_BOT_GLASS_RECTS),
     feedRects: feedRects.slice(0, Math.max(0, MAX_FLOATING_BOT_GLASS_RECTS - rects.length)),
     feedMask,

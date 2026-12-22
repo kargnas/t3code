@@ -51,6 +51,7 @@ import {
   toggleFloatingBotWork,
   unstashFloatingBot,
   useFloatingBotStore,
+  type FloatingBotLayer,
   type FloatingBotSurface,
 } from "../floatingBotStore";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
@@ -208,6 +209,14 @@ function createFloatingBotRouter(router: AppRouter): AppRouter {
   return Object.create(router, { navigate: { value: navigate } });
 }
 
+function isFeedGap(target: Element | null): boolean {
+  return (
+    target !== null &&
+    target.closest("[data-floating-bot-feed-content]") !== null &&
+    !target.closest(`[data-floating-glass-rect], ${PRESS_CONTROL_SELECTOR}`)
+  );
+}
+
 function pressTargetAt(
   target: Element,
   stack: HTMLElement | null,
@@ -227,7 +236,7 @@ function pressTargetAt(
     return "other";
   }
   const island = target.closest("[data-floating-glass-rect]");
-  if (island === null) return "air";
+  if (island === null) return isFeedGap(target) ? "other" : "air";
   if (
     island.matches(FLOATING_BOT_DOCK_SELECTOR) ||
     island.getAttribute("data-floating-glass-rect") === "panel"
@@ -390,7 +399,7 @@ export function FloatingBotHost() {
       window.desktopBridge?.setFloatingBotFrame?.(
         emptyFloatingBotGlassFrame(document.documentElement.classList.contains("dark")),
       );
-      window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
+      window.desktopBridge?.setFloatingBotMouseMode?.("history", "capture");
       void window.desktopBridge?.hideFloatingBot?.();
     }
   }, [hasTarget]);
@@ -417,7 +426,14 @@ function FloatingBotPortalWindow({
   const shouldRenderShell = open || mounted;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- enables area focus management inside the floating bot's separate document
-  useEffect(() => startWorkspaceFocusIn(surface.window.document), [surface.window]);
+  useEffect(() => {
+    const stopHistory = startWorkspaceFocusIn(surface.window.document);
+    const stopDock = startWorkspaceFocusIn(surface.dock.window.document);
+    return () => {
+      stopHistory();
+      stopDock();
+    };
+  }, [surface]);
 
   return createPortal(
     <RouterContextProvider router={floatingRouter}>
@@ -429,6 +445,7 @@ function FloatingBotPortalWindow({
               {shouldRenderShell ? (
                 <FloatingBotAirFloatShell
                   target={target}
+                  dock={surface.dock}
                   ownerWindow={surface.window}
                   popupContainer={surface.popups}
                   desktopPanel
@@ -493,6 +510,7 @@ interface PanelDragSession {
 }
 
 function FloatingBotAirFloatShell({
+  dock,
   target,
   ownerWindow,
   popupContainer,
@@ -500,6 +518,7 @@ function FloatingBotAirFloatShell({
   onCloseSettled,
 }: {
   readonly target: BotTarget;
+  readonly dock?: FloatingBotLayer;
   readonly ownerWindow: Window;
   readonly popupContainer: HTMLElement;
   readonly desktopPanel: boolean;
@@ -525,11 +544,17 @@ function FloatingBotAirFloatShell({
   const shell = useQuietThreadShell(threadRef);
   const status = shell === null ? null : resolveThreadListStatus(shell);
 
+  const dockWindow = dock?.window;
+  const animationWindow = dockWindow ?? ownerWindow;
+  const dockStackRef = useRef<HTMLDivElement>(null);
+  const dockPanelRef = useRef<HTMLDivElement>(null);
+  const dockSpaceRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const feedRevealRef = useRef<HTMLDivElement>(null);
   const stashButtonRef = useRef<HTMLButtonElement>(null);
+  const windowFocusedRef = useRef(true);
   const focusGainedAtRef = useRef(Number.NEGATIVE_INFINITY);
   const pressedSinceFocusRef = useRef(false);
   const pressMovesPanelAt = useStableCallback((target: Element, clientX: number, clientY: number) =>
@@ -542,7 +567,7 @@ function FloatingBotAirFloatShell({
         clientY,
       ),
       {
-        focused: ownerWindow.document.hasFocus(),
+        focused: windowFocusedRef.current,
         msSinceFocus: performance.now() - focusGainedAtRef.current,
         pressedSinceFocus: pressedSinceFocusRef.current,
       },
@@ -559,7 +584,6 @@ function FloatingBotAirFloatShell({
     target: isComposerOnly ? 0 : 1,
   });
   const historyOpacitySpringRef = useRef<SpringState>({ x: 1, v: 0, target: 1 });
-  const windowFocusedRef = useRef(true);
   const pointerPressedRef = useRef(false);
   const previewOpenRef = useRef(false);
   const prevComposerOnlyRef = useRef(isComposerOnly);
@@ -569,7 +593,12 @@ function FloatingBotAirFloatShell({
   const geometryRafIdRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number | null>(null);
   const lastGlassFrameRef = useRef<FloatingBotGlassFrame | null>(null);
-  const lastIgnoreMouseRef = useRef<boolean | null>(null);
+  const mouseModeRef = useRef<"capture" | "forward" | "margin" | null>(null);
+  const setHistoryMouse = useStableCallback((mode: "capture" | "forward" | "margin") => {
+    if (mouseModeRef.current === mode && mode !== "margin") return;
+    mouseModeRef.current = mode;
+    window.desktopBridge?.setFloatingBotMouseMode?.("history", mode);
+  });
   const pointerRef = useRef<{
     readonly x: number;
     readonly y: number;
@@ -606,6 +635,13 @@ function FloatingBotAirFloatShell({
     narrowWorkOverlayRef.current = workLayout.narrowOverlay;
   }, [workLayout.narrowOverlay]);
 
+  const popupOpen = useStableCallback(
+    () =>
+      (popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document)) ||
+      (dock !== undefined &&
+        dock.popups.childElementCount > 0 &&
+        hasOpenPopup(dock.window.document)),
+  );
   const fitRef = useRef<FloatingBotFit | null>(null);
   const fitTimerRef = useRef<number | null>(null);
   // Counts the waits for the window to follow the conversation that ran out; each refits it.
@@ -634,12 +670,14 @@ function FloatingBotAirFloatShell({
       if (boxRef.current !== null && boxRef.current.offsetHeight <= 0) {
         return fitRef.current?.height ?? null;
       }
-      const popupOpen = popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document);
+      const holdsPopup = popupOpen();
       const resizing = gestureRef.current !== null && gestureRef.current !== "move";
       const input = isComposerOnly
         ? {
             contentHeight:
-              composerOnlyHeight === null || holdsWholeBox || popupOpen ? null : composerOnlyHeight,
+              composerOnlyHeight === null || holdsWholeBox || holdsPopup
+                ? null
+                : composerOnlyHeight,
             active: false,
             loadingHistory: false,
             resizing,
@@ -650,7 +688,7 @@ function FloatingBotAirFloatShell({
             const content = stack.querySelector<HTMLElement>("[data-floating-bot-feed-content]");
             return {
               contentHeight:
-                content === null || holdsWholeBox || popupOpen ? null : content.offsetHeight,
+                content === null || holdsWholeBox || holdsPopup ? null : content.offsetHeight,
               active,
               loadingHistory: content?.hasAttribute("data-loading-history") === true,
               resizing,
@@ -722,9 +760,7 @@ function FloatingBotAirFloatShell({
       gestureRef.current !== null ||
       pointerSessionRef.current !== null ||
       (pointerRef.current !== null && pointerRef.current.buttons !== 0),
-    popupOpen:
-      previewOpenRef.current ||
-      (popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document)),
+    popupOpen: previewOpenRef.current || popupOpen(),
   });
 
   // Returns whether the box's attribute changed.
@@ -742,7 +778,7 @@ function FloatingBotAirFloatShell({
     const activity = readHistoryActivity();
     const inactive = isFloatingBotHistoryInactive(activity);
     const target = resolveFloatingBotHistoryOpacity(activity);
-    stackRef.current?.toggleAttribute("data-history-inactive", inactive);
+    if (activity.open) stackRef.current?.toggleAttribute("data-history-inactive", inactive);
     const spring = historyOpacitySpringRef.current;
     const targetChanged = spring.target !== target;
     spring.target = target;
@@ -774,6 +810,17 @@ function FloatingBotAirFloatShell({
       const whole = stashVisuals.panelScale === 1;
       panel.style.transform = whole ? "" : `scale(${stashVisuals.panelScale.toFixed(4)})`;
       panel.style.opacity = whole ? "" : stashVisuals.panelOpacity.toFixed(4);
+    }
+    const dockStack = dockStackRef.current;
+    if (dockStack) {
+      dockStack.style.transform = stack.style.transform;
+      dockStack.style.opacity = stack.style.opacity;
+    }
+    const dockPanel = dockPanelRef.current;
+    if (panel && dockPanel) {
+      dockPanel.style.transformOrigin = panel.style.transformOrigin;
+      dockPanel.style.transform = panel.style.transform;
+      dockPanel.style.opacity = panel.style.opacity;
     }
     const stashButton = stashButtonRef.current;
     if (stashButton !== null) {
@@ -834,6 +881,13 @@ function FloatingBotAirFloatShell({
         needsHistoryFade = syncHistorySpringState() === "animate";
       }
       const target = ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
+      if (
+        boxElement?.hasAttribute("data-pointer-inside") &&
+        !popupOpen() &&
+        !isLayoutSpringActive()
+      ) {
+        setHistoryMouse(isFeedGap(target) ? "forward" : "capture");
+      }
       stack.toggleAttribute(
         "data-press-moves",
         target !== null && pressMovesPanelAt(target, pointer.x, pointer.y),
@@ -875,7 +929,9 @@ function FloatingBotAirFloatShell({
     }
 
     const elements: FloatingBotMeasuredElement[] = [];
-    const nodes = stack.querySelectorAll<HTMLElement>("[data-floating-glass-rect]");
+    const nodes = [...stack.querySelectorAll<HTMLElement>("[data-floating-glass-rect]")];
+    const dockNode = dockPanel?.querySelector<HTMLElement>(FLOATING_BOT_DOCK_SELECTOR);
+    if (dockNode && !narrowWorkOverlayRef.current) nodes.push(dockNode);
     for (const node of nodes) {
       if (node.closest("[data-floating-glass-suppressed]") !== null) continue;
       const role = node.getAttribute("data-floating-glass-rect");
@@ -884,7 +940,11 @@ function FloatingBotAirFloatShell({
       if (rect.width <= 0.5 || rect.height <= 0.5) continue;
       const rawRadius = Number(node.getAttribute("data-floating-glass-radius") ?? "16");
       const fallbackRadius = Number.isFinite(rawRadius) ? rawRadius : 16;
-      const cornerRadius = resolveGlassCornerRadius(node, fallbackRadius, ownerWindow);
+      const cornerRadius = resolveGlassCornerRadius(
+        node,
+        fallbackRadius,
+        node.ownerDocument.defaultView ?? ownerWindow,
+      );
       elements.push({
         role,
         x: rect.left,
@@ -914,7 +974,7 @@ function FloatingBotAirFloatShell({
           }
         : null;
 
-    const composerNode = stack.querySelector<HTMLElement>('[data-slot="floating-bot-composer"]');
+    const composerNode = dockNode?.matches('[data-slot="floating-bot-composer"]') ? dockNode : null;
     const errorNode = stack.querySelector<HTMLElement>('[data-slot="floating-bot-error"]');
     const composerOnlyHeight =
       composerNode === null
@@ -927,6 +987,7 @@ function FloatingBotAirFloatShell({
     const outlineNode = boxElement?.querySelector<HTMLElement>(".floating-bot-box-outline") ?? null;
     const outlineRadius = resolveGlassCornerRadius(outlineNode, BOX_OUTLINE_RADIUS_PX, ownerWindow);
     const frame = buildFloatingBotGlassFrame({
+      historyInactive: stashRect === null && stack.hasAttribute("data-history-inactive"),
       elements,
       feedClip,
       box,
@@ -971,7 +1032,7 @@ function FloatingBotAirFloatShell({
   const kickSpringLoop = useStableCallback(() => {
     if (rafIdRef.current !== null) return;
     if (geometryRafIdRef.current !== null) {
-      ownerWindow.cancelAnimationFrame(geometryRafIdRef.current);
+      animationWindow.cancelAnimationFrame(geometryRafIdRef.current);
       geometryRafIdRef.current = null;
     }
     lastFrameTimeRef.current = null;
@@ -979,10 +1040,9 @@ function FloatingBotAirFloatShell({
       desktopPanel &&
       openSpringRef.current.target > 0 &&
       isLayoutSpringActive() &&
-      lastIgnoreMouseRef.current === true
+      mouseModeRef.current !== "capture"
     ) {
-      lastIgnoreMouseRef.current = false;
-      window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
+      setHistoryMouse("capture");
     }
 
     const step = (timestamp: number) => {
@@ -1027,24 +1087,24 @@ function FloatingBotAirFloatShell({
           pointerPressedRef.current = false;
           clearActiveGesture();
           if (desktopPanel) {
-            window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
-            lastIgnoreMouseRef.current = false;
+            window.desktopBridge?.setFloatingBotMouseMode?.("history", "capture");
+            mouseModeRef.current = "capture";
             void window.desktopBridge?.hideFloatingBot?.();
           }
           onCloseSettled?.();
         }
         return;
       }
-      rafIdRef.current = ownerWindow.requestAnimationFrame(step);
+      rafIdRef.current = animationWindow.requestAnimationFrame(step);
     };
 
-    rafIdRef.current = ownerWindow.requestAnimationFrame(step);
+    rafIdRef.current = animationWindow.requestAnimationFrame(step);
   });
 
   const scheduleGeometrySync = useStableCallback(() => {
     if (!desktopPanel || openSpringRef.current.x <= 0.005) return;
     if (geometryRafIdRef.current !== null || rafIdRef.current !== null) return;
-    geometryRafIdRef.current = ownerWindow.requestAnimationFrame(() => {
+    geometryRafIdRef.current = animationWindow.requestAnimationFrame(() => {
       geometryRafIdRef.current = null;
       if (syncGlassFrameNow(openSpringRef.current.x)) kickSpringLoop();
     });
@@ -1095,7 +1155,7 @@ function FloatingBotAirFloatShell({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives interruptible 120fps RK4 open/close spring and focuses the detached composer on open
   useEffect(() => {
-    lastIgnoreMouseRef.current = null;
+    mouseModeRef.current = null;
     if (!open) {
       clearUnfoldWait();
       pointerSessionRef.current = null;
@@ -1114,7 +1174,7 @@ function FloatingBotAirFloatShell({
     kickSpringLoop();
     if (open) {
       const focusTimer = ownerWindow.setTimeout(() => {
-        editorRef.current?.focus();
+        if (windowFocusedRef.current) editorRef.current?.focus();
       }, 32);
       return () => ownerWindow.clearTimeout(focusTimer);
     }
@@ -1198,7 +1258,9 @@ function FloatingBotAirFloatShell({
     stashSpringRef.current.target = stash === null ? 0 : 1;
     kickSpringLoop();
     if (stash !== null) return undefined;
-    const focusTimer = ownerWindow.setTimeout(() => editorRef.current?.focus(), 32);
+    const focusTimer = ownerWindow.setTimeout(() => {
+      if (windowFocusedRef.current) editorRef.current?.focus();
+    }, 32);
     return () => ownerWindow.clearTimeout(focusTimer);
   }, [stash, ownerWindow, kickSpringLoop]);
 
@@ -1215,7 +1277,7 @@ function FloatingBotAirFloatShell({
   const shellReady = shell !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer once a freshly bootstrapped bot thread mounts its textarea
   useEffect(() => {
-    if (!open || !shellReady) return;
+    if (!open || !shellReady || !windowFocusedRef.current) return;
     editorRef.current?.focus();
   }, [open, shellReady]);
 
@@ -1226,6 +1288,15 @@ function FloatingBotAirFloatShell({
     clearHudError();
     scheduleGeometrySync();
   }, [threadKey, clearHudError, scheduleGeometrySync]);
+
+  const measureDock = (column: HTMLDivElement | null) => {
+    if (!column) return;
+    return observeResize(column, () => {
+      const space = dockSpaceRef.current;
+      if (space) space.style.height = `${column.offsetHeight}px`;
+      scheduleGeometrySync();
+    });
+  };
 
   const geometryTrigger = `${expanded ? "1" : "0"}:${isComposerOnly ? "1" : "0"}:${workLayout.sidebarVisible ? workLayout.mode : "closed"}:${nativeGlassKind}:${active ? "1" : "0"}:${holdsWholeBox ? "1" : "0"}:${fitWaitsDone}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures multi-bubble glass rects when window height toggles or native glass attaches, and refits the native window when a run, a draft or a preview stops holding its height or a wait to follow the conversation ran out
@@ -1252,11 +1323,11 @@ function FloatingBotAirFloatShell({
   useEffect(() => {
     return () => {
       if (rafIdRef.current !== null) {
-        ownerWindow.cancelAnimationFrame(rafIdRef.current);
+        animationWindow.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
       if (geometryRafIdRef.current !== null) {
-        ownerWindow.cancelAnimationFrame(geometryRafIdRef.current);
+        animationWindow.cancelAnimationFrame(geometryRafIdRef.current);
         geometryRafIdRef.current = null;
       }
       if (errorTimerRef.current !== null) {
@@ -1276,11 +1347,11 @@ function FloatingBotAirFloatShell({
             ownerWindow.document.documentElement.classList.contains("dark"),
           ),
         );
-        window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
+        window.desktopBridge?.setFloatingBotMouseMode?.("history", "capture");
         void window.desktopBridge?.hideFloatingBot?.();
       }
     };
-  }, [ownerWindow, desktopPanel, clearUnfoldWait, endGesture]);
+  }, [ownerWindow, animationWindow, desktopPanel, clearUnfoldWait, endGesture]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps native NSGlassEffectView appearance and bubble rects synced across theme changes and window resizes
   useEffect(() => {
@@ -1385,7 +1456,7 @@ function FloatingBotAirFloatShell({
       if (!desktopPanel && !insideStack) return;
 
       if (event.key === "Escape") {
-        if (hasOpenPopup(doc) || event.defaultPrevented) return;
+        if (popupOpen() || event.defaultPrevented) return;
         event.preventDefault();
         if (narrowWorkOverlayRef.current) {
           setFloatingBotWorkOpen(false);
@@ -1393,12 +1464,6 @@ function FloatingBotAirFloatShell({
         }
         closeFloatingBot();
       }
-    };
-
-    const setIgnoreMouse = (ignore: boolean) => {
-      if (!ignore && lastIgnoreMouseRef.current === false) return;
-      lastIgnoreMouseRef.current = ignore;
-      window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(ignore);
     };
 
     const clearStaleGesture = () => {
@@ -1416,8 +1481,26 @@ function FloatingBotAirFloatShell({
         : { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
     };
 
+    let dockAcceptsMouse = false;
+    const setDockMouse = (accepts: boolean) => {
+      if (!dock || dockAcceptsMouse === accepts) return;
+      dockAcceptsMouse = accepts;
+      window.desktopBridge?.setFloatingBotMouseMode?.("dock", accepts ? "capture" : "forward");
+    };
+    const dockPopupOpen = () =>
+      dock !== undefined && dock.popups.childElementCount > 0 && hasOpenPopup(dock.window.document);
     const onPointerMove = (event: PointerEvent) => {
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
+      if (dockWindow) {
+        const fromDock =
+          event.view === dockWindow || event.target === dockWindow.document.documentElement;
+        if (event.buttons === 0) {
+          const target = dockWindow.document.elementFromPoint(event.clientX, event.clientY);
+          setDockMouse(target?.closest(FLOATING_BOT_DOCK_SELECTOR) != null || dockPopupOpen());
+        }
+        // Electron forwards moves across the transparent dock even over a different app.
+        if (fromDock && !dockAcceptsMouse) return;
+      }
       pointerRef.current = { x: event.clientX, y: event.clientY, buttons: event.buttons };
       if (event.buttons === 0) clearStaleGesture();
       const held = gestureRef.current !== null || pointerSessionRef.current !== null;
@@ -1437,20 +1520,13 @@ function FloatingBotAirFloatShell({
             pressMovesPanelAt(event.target, event.clientX, event.clientY),
         );
       }
-      if (held || event.buttons !== 0) {
-        setIgnoreMouse(false);
-        return;
-      }
-      if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
-        setIgnoreMouse(false);
-        return;
-      }
-      if (isLayoutSpringActive()) {
-        setIgnoreMouse(false);
+      if (held || event.buttons !== 0 || popupOpen() || isLayoutSpringActive()) {
+        setHistoryMouse("capture");
         return;
       }
       if (lastGlassFrameRef.current === null) return;
-      setIgnoreMouse(!inside);
+      const gap = isElementOfAnyWindow(event.target) && isFeedGap(event.target);
+      setHistoryMouse(!inside ? "margin" : gap ? "forward" : "capture");
     };
 
     const onWindowPointerDown = () => {
@@ -1464,7 +1540,12 @@ function FloatingBotAirFloatShell({
       reconcileHistoryOpacity();
     };
     const onPointerLeave = (event: PointerEvent) => {
-      lastIgnoreMouseRef.current = null;
+      if (event.target === dockWindow?.document.documentElement) {
+        if (!dockAcceptsMouse) return;
+        if (event.buttons === 0 && !dockPopupOpen()) setDockMouse(false);
+      } else if (dockAcceptsMouse) return;
+      if (mouseModeRef.current === "forward") setHistoryMouse("capture");
+      mouseModeRef.current = null;
       pointerRef.current = null;
       if (
         event.buttons === 0 &&
@@ -1476,14 +1557,20 @@ function FloatingBotAirFloatShell({
       setPointerInside(false);
       reconcileHistoryOpacity();
     };
-    const onWindowFocus = () => {
+    const onWindowFocus = (event: FocusEvent) => {
       focusGainedAtRef.current = performance.now();
       pressedSinceFocusRef.current = false;
       windowFocusedRef.current = true;
       reconcileHistoryOpacity();
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
-      const active = doc.activeElement;
-      if (active === null || active === doc.body || active === doc.documentElement) {
+      if (dockWindow && event.currentTarget !== dockWindow) return;
+      const focusedDocument = dockWindow?.document ?? doc;
+      const active = focusedDocument.activeElement;
+      if (
+        active === null ||
+        active === focusedDocument.body ||
+        active === focusedDocument.documentElement
+      ) {
         editorRef.current?.focus();
       }
     };
@@ -1499,48 +1586,61 @@ function FloatingBotAirFloatShell({
     const popupObserver = desktopPanel
       ? new MutationObserver(() => {
           if (!useFloatingBotStore.getState().open) return;
-          // An open popup holds the whole box (see `fitWindowHeight`).
+          setDockMouse(
+            dockPopupOpen() ||
+              dockWindow?.document.querySelector(`${FLOATING_BOT_DOCK_SELECTOR}:hover`) != null,
+          );
           scheduleGeometrySync();
           reconcileHistoryOpacity();
-          if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
-            setIgnoreMouse(false);
+          if (popupOpen()) {
+            setHistoryMouse("capture");
           }
         })
       : null;
-    popupObserver?.observe(popupContainer, { childList: true, subtree: true, attributes: true });
-
+    const options = { childList: true, subtree: true, attributes: true };
+    popupObserver?.observe(popupContainer, options);
+    if (dock) popupObserver?.observe(dock.popups, options);
     reconcileHistoryOpacity();
-
-    ownerWindow.addEventListener("keydown", onCaptureKeyDown, true);
-    ownerWindow.addEventListener("keydown", onBubbleKeyDown);
-    ownerWindow.addEventListener("focus", onWindowFocus);
-    ownerWindow.addEventListener("blur", onWindowBlur);
-    if (desktopPanel) {
-      ownerWindow.addEventListener("pointerdown", onWindowPointerDown, true);
-      ownerWindow.addEventListener("pointermove", onPointerMove);
-      ownerWindow.addEventListener("pointerup", onWindowPointerUp);
-      ownerWindow.addEventListener("pointercancel", onWindowPointerUp);
-      doc.documentElement.addEventListener("pointerenter", onPointerMove);
-      doc.documentElement.addEventListener("pointerleave", onPointerLeave);
+    const windows = dockWindow ? [ownerWindow, dockWindow] : [ownerWindow];
+    for (const view of windows) {
+      view.addEventListener("keydown", onCaptureKeyDown, true);
+      view.addEventListener("keydown", onBubbleKeyDown);
+      view.addEventListener("focus", onWindowFocus);
+      view.addEventListener("blur", onWindowBlur);
+      if (desktopPanel) {
+        view.addEventListener("pointerdown", onWindowPointerDown, true);
+        view.addEventListener("pointermove", onPointerMove);
+        view.addEventListener("pointerup", onWindowPointerUp);
+        view.addEventListener("pointercancel", onWindowPointerUp);
+        view.document.documentElement.addEventListener("pointerenter", onPointerMove);
+        view.document.documentElement.addEventListener("pointerleave", onPointerLeave);
+      }
     }
     return () => {
       popupObserver?.disconnect();
-      ownerWindow.removeEventListener("keydown", onCaptureKeyDown, true);
-      ownerWindow.removeEventListener("keydown", onBubbleKeyDown);
-      ownerWindow.removeEventListener("focus", onWindowFocus);
-      ownerWindow.removeEventListener("blur", onWindowBlur);
-      if (desktopPanel) {
-        ownerWindow.removeEventListener("pointerdown", onWindowPointerDown, true);
-        ownerWindow.removeEventListener("pointermove", onPointerMove);
-        ownerWindow.removeEventListener("pointerup", onWindowPointerUp);
-        ownerWindow.removeEventListener("pointercancel", onWindowPointerUp);
-        doc.documentElement.removeEventListener("pointerenter", onPointerMove);
-        doc.documentElement.removeEventListener("pointerleave", onPointerLeave);
+      setDockMouse(false);
+      for (const view of windows) {
+        view.removeEventListener("keydown", onCaptureKeyDown, true);
+        view.removeEventListener("keydown", onBubbleKeyDown);
+        view.removeEventListener("focus", onWindowFocus);
+        view.removeEventListener("blur", onWindowBlur);
+        if (desktopPanel) {
+          view.removeEventListener("pointerdown", onWindowPointerDown, true);
+          view.removeEventListener("pointermove", onPointerMove);
+          view.removeEventListener("pointerup", onWindowPointerUp);
+          view.removeEventListener("pointercancel", onWindowPointerUp);
+          view.document.documentElement.removeEventListener("pointerenter", onPointerMove);
+          view.document.documentElement.removeEventListener("pointerleave", onPointerLeave);
+        }
       }
     };
   }, [
     ownerWindow,
+    dockWindow,
+    dock,
     popupContainer,
+    popupOpen,
+    setHistoryMouse,
     desktopPanel,
     endGesture,
     isLayoutSpringActive,
@@ -1575,9 +1675,8 @@ function FloatingBotAirFloatShell({
     event.preventDefault();
     // A press that catches the panel as it lands keeps it whole.
     landedStashRef.current = null;
-    if (desktopPanel && lastIgnoreMouseRef.current !== false) {
-      lastIgnoreMouseRef.current = false;
-      window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
+    if (desktopPanel && mouseModeRef.current !== "capture") {
+      setHistoryMouse("capture");
     }
     pointerSessionRef.current = {
       pointerId: event.pointerId,
@@ -1749,6 +1848,24 @@ function FloatingBotAirFloatShell({
       closeButton={closeButton}
     />
   );
+  const composer = (
+    <FloatingBotComposer
+      key={threadKey}
+      threadRef={threadRef}
+      status={status}
+      editorRef={editorRef}
+      draggable={desktopPanel}
+      dragHandlers={dockDragHandlers}
+      menu={menu}
+      workToggle={workToggle}
+      closeButton={closeButton}
+      onExpandImage={setExpandedImage}
+      onOpenFile={setOpenedFile}
+      onError={showHudError}
+      onGeometryChange={scheduleGeometrySync}
+    />
+  );
+  const dockSpace = <div ref={dockSpaceRef} aria-hidden className="shrink-0" />;
   const handleJumpToMessage = useStableCallback((itemId: string) => {
     setJump({ itemId });
     if (narrowWorkOverlayRef.current) setFloatingBotWorkOpen(false);
@@ -1756,6 +1873,27 @@ function FloatingBotAirFloatShell({
   const handleJumped = useStableCallback(() => setJump(null));
   const sidebarTopOffset = desktopPanel ? DRAG_BAR_HEIGHT_PX + 6 : 0;
 
+  const previews = (
+    <>
+      {expandedImage !== null ? (
+        <ExpandedImageDialog
+          key={expandedImageKey(expandedImage)}
+          preview={expandedImage}
+          onClose={closePreview}
+        />
+      ) : null}
+      {openedFile !== null ? (
+        <AttachmentFilePreviewDialog
+          key={openedFile.id}
+          name={openedFile.name}
+          mimeType={openedFile.mimeType}
+          sizeBytes={openedFile.sizeBytes}
+          asset={{ environmentId: target.environmentId, attachmentId: openedFile.id }}
+          onClose={closePreview}
+        />
+      ) : null}
+    </>
+  );
   return (
     <div
       className={cn(
@@ -1880,12 +2018,12 @@ function FloatingBotAirFloatShell({
                   >
                     <PoppedOutThreadState threadRef={threadRef} />
                   </div>
-                  {dockBar}
+                  {dock ? dockSpace : dockBar}
                 </>
               ) : shell === null ? (
                 <>
                   <FloatingBotBootstrapState target={target} threadRef={threadRef} />
-                  {dockBar}
+                  {dock ? dockSpace : dockBar}
                 </>
               ) : (
                 <FloatingBotFeed
@@ -1932,22 +2070,7 @@ function FloatingBotAirFloatShell({
                       {isComposerOnly ? null : (
                         <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
                       )}
-                      <FloatingBotComposer
-                        key={threadKey}
-                        threadRef={threadRef}
-                        status={status}
-                        editorRef={editorRef}
-                        draggable={desktopPanel}
-                        dragHandlers={dockDragHandlers}
-                        menu={menu}
-                        workToggle={workToggle}
-                        closeButton={closeButton}
-
-                        onExpandImage={setExpandedImage}
-                        onOpenFile={setOpenedFile}
-                        onError={showHudError}
-                        onGeometryChange={scheduleGeometrySync}
-                      />
+                      {dock ? dockSpace : composer}
                     </>
                   }
                 />
@@ -1980,23 +2103,53 @@ function FloatingBotAirFloatShell({
           </div>
         ) : null}
       </div>
-      {expandedImage !== null ? (
-        <ExpandedImageDialog
-          key={expandedImageKey(expandedImage)}
-          preview={expandedImage}
-          onClose={closePreview}
-        />
-      ) : null}
-      {openedFile !== null ? (
-        <AttachmentFilePreviewDialog
-          key={openedFile.id}
-          name={openedFile.name}
-          mimeType={openedFile.mimeType}
-          sizeBytes={openedFile.sizeBytes}
-          asset={{ environmentId: target.environmentId, attachmentId: openedFile.id }}
-          onClose={closePreview}
-        />
-      ) : null}
+      {dock
+        ? createPortal(
+            <OwnerWindowContext value={dock.window}>
+              <PortalContainerContext value={dock.popups}>
+                <ConfirmDialogHost />
+                <SharedTooltipProvider>
+                  <div
+                    ref={dockStackRef}
+                    data-floating-bot-surface=""
+                    data-native-glass={nativeGlassKind}
+                    className="pointer-events-none absolute inset-0 select-none text-foreground will-change-[transform,opacity]"
+                    style={botBubbleThemeStyle}
+                    inert={!open || undefined}
+                  >
+                    {panelMounted ? (
+                      <div
+                        ref={dockPanelRef}
+                        className="absolute"
+                        style={{ inset: PANEL_PADDING }}
+                        inert={stash !== null || workLayout.narrowOverlay || undefined}
+                      >
+                        <div
+                          ref={measureDock}
+                          className={cn(
+                            "@container/bot-chat absolute bottom-0 left-0 flex flex-col",
+                            workLayout.narrowOverlay && "invisible",
+                          )}
+                          style={{
+                            maxHeight: `calc(100% - ${DRAG_BAR_HEIGHT_PX}px)`,
+                            right:
+                              workLayout.sidebarVisible && workLayout.mode === "wide"
+                                ? `calc(${workLayout.sidebarWidth}px + var(--spacing) * 2.5)`
+                                : 0,
+                          }}
+                        >
+                          {poppedOut || !shellReady ? dockBar : composer}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                  {previews}
+                </SharedTooltipProvider>
+              </PortalContainerContext>
+            </OwnerWindowContext>,
+            dock.root,
+          )
+        : previews}
     </div>
   );
 }

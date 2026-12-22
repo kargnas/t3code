@@ -46,7 +46,7 @@ import {
   QUIT_SHORTCUT_CHANNEL,
   SET_FLOATING_BOT_FRAME_CHANNEL,
   SET_FLOATING_BOT_GESTURE_CHANNEL,
-  SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL,
+  SET_FLOATING_BOT_MOUSE_MODE_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   SYSTEM_RESUME_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
@@ -94,11 +94,9 @@ import {
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
   recoverFloatingBotBoundsForDisplays,
-  revealFloatingBotPanel,
   wrapElectronFloatingBotWindow,
   type FloatingBotCursorSample,
   type FloatingBotNativeGlass,
-  type FloatingBotPanelWindowLike,
   type FloatingBotPoint,
   type FloatingBotRect,
   type FloatingBotThrow,
@@ -495,7 +493,8 @@ export const make = Effect.gen(function* () {
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
   let allowedFloatingBotName: string | null = null;
   let floatingBotWindow: Electron.BrowserWindow | null = null;
-  let floatingBotPanel: FloatingBotPanelWindowLike | null = null;
+  let floatingBotPanel: ReturnType<typeof wrapElectronFloatingBotWindow> | null = null;
+  let floatingBotDock: Electron.BrowserWindow | null = null;
   // The page that draws the panel.
   let floatingBotOwner: Electron.WebContents | null = null;
   let floatingBotGlass: FloatingBotNativeGlass | null = null;
@@ -504,7 +503,7 @@ export const make = Effect.gen(function* () {
   const floatingBotCollapsedXByDisplay = new Map<number, number>();
   const floatingBotCollapsedYByDisplay = new Map<number, number>();
   let floatingBotTargetSize: FloatingBotContentSize = FLOATING_BOT_DEFAULT_CONTENT_SIZE;
-  let floatingBotIgnoreMouse = false;
+  let floatingBotMouseMode: "capture" | "forward" | "margin" = "capture";
   let floatingBotVisibilityGeneration = 0;
   let floatingBotGestureFiber: Fiber.Fiber<void, never> | null = null;
   let floatingBotHoverWatchFiber: Fiber.Fiber<void, never> | null = null;
@@ -582,7 +581,12 @@ export const make = Effect.gen(function* () {
     const fiber = runFork(
       Effect.sync(() => {
         const panel = floatingBotWindow;
-        if (!panel || panel.isDestroyed() || !floatingBotIgnoreMouse || !panel.isVisible()) {
+        if (
+          !panel ||
+          panel.isDestroyed() ||
+          floatingBotMouseMode !== "margin" ||
+          !panel.isVisible()
+        ) {
           return false;
         }
         const cursor = Electron.screen.getCursorScreenPoint();
@@ -596,7 +600,7 @@ export const make = Effect.gen(function* () {
         const nearCard =
           lastFrame !== null && isPointInsideFloatingBotFrame(cursor, bounds, lastFrame, 16);
         if (outsidePanel || nearCard) {
-          floatingBotIgnoreMouse = false;
+          floatingBotMouseMode = "capture";
           panel.setIgnoreMouseEvents(false);
           return false;
         }
@@ -617,7 +621,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     selfFiber = fiber;
-    if (floatingBotIgnoreMouse) floatingBotHoverWatchFiber = fiber;
+    if (floatingBotMouseMode === "margin") floatingBotHoverWatchFiber = fiber;
   };
   const rememberFloatingBotOffset = (display: Electron.Display, bounds: FloatingBotRect) => {
     const area = floatingBotPlacementArea(display.workArea);
@@ -887,7 +891,7 @@ export const make = Effect.gen(function* () {
               // The panel can keep the focus on a Space the user left; the page brings it here
               // instead of closing it.
               const target: BotShortcutTarget =
-                focused !== null && focused !== floatingBotWindow
+                focused !== null && focused !== floatingBotWindow && focused !== floatingBotDock
                   ? "pane"
                   : focused !== null && floatingBotGlass?.isOnActiveSpace() === false
                     ? "floating-elsewhere"
@@ -940,8 +944,8 @@ export const make = Effect.gen(function* () {
       if (environment.platform === "darwin") syncMacosWindowButtons(popout);
     }
     // Chromium propagates host zoom across same-origin popups; keep the fixed HUD panel at 100%.
-    if (floatingBotWindow && !floatingBotWindow.isDestroyed()) {
-      floatingBotWindow.webContents.setZoomLevel(0);
+    for (const floating of [floatingBotWindow, floatingBotDock]) {
+      if (floating && !floating.isDestroyed()) floating.webContents.setZoomLevel(0);
     }
     // App zoom propagates to guests; restore each preview's own zoom.
     yield* previewManager.reapplyZoom();
@@ -1404,6 +1408,7 @@ export const make = Effect.gen(function* () {
         if (floatingBotWindow && !floatingBotWindow.isDestroyed()) {
           floatingBotPlacement.cancelTransitionForQuit();
           concealPendingQuitWindow(floatingBotWindow);
+          if (floatingBotDock) concealPendingQuitWindow(floatingBotDock);
         }
       },
       quit: () => {
@@ -1412,42 +1417,56 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       if (frameName.startsWith("t3-floating-bot:")) {
-        stopFloatingBotGesture();
-        stopFloatingBotHoverWatch();
-        floatingBotIgnoreMouse = false;
-        if (floatingBotWindow && !floatingBotWindow.isDestroyed() && floatingBotWindow !== popout) {
-          floatingBotWindow.destroy();
+        const isDock = frameName.endsWith(":dock");
+        if (isDock) {
+          const history = floatingBotWindow;
+          if (!history || floatingBotDock || floatingBotOwner !== window.webContents) {
+            popout.destroy();
+            return;
+          }
+          floatingBotDock = popout;
+          popout.setIgnoreMouseEvents(true, { forward: true });
+          floatingBotPanel = wrapElectronFloatingBotWindow(history, popout, environment.platform);
+          floatingBotGlassReady = attachFloatingBotNativeGlass(
+            history,
+            popout,
+            environment.platform,
+          ).then((glass) => {
+            if (floatingBotDock === popout && !popout.isDestroyed()) {
+              floatingBotGlass = glass;
+              const lastFrame = floatingBotPlacement.getLastFrame();
+              if (lastFrame) glass.updateFrame(lastFrame, floatingBotViewSize(popout));
+            } else {
+              glass.dispose();
+            }
+            return glass;
+          });
+        } else {
+          stopFloatingBotGesture();
+          stopFloatingBotHoverWatch();
+          floatingBotMouseMode = "capture";
+          if (
+            floatingBotWindow &&
+            !floatingBotWindow.isDestroyed() &&
+            floatingBotWindow !== popout
+          ) {
+            floatingBotWindow.destroy();
+          }
+          floatingBotWindow = popout;
+          floatingBotOwner = window.webContents;
+          floatingBotPlacement.resetForNewWindow(popout.getBounds());
+          floatingBotGlass?.dispose();
+          floatingBotGlass = null;
+          floatingBotCollapsedXByDisplay.clear();
+          floatingBotCollapsedYByDisplay.clear();
         }
-        floatingBotWindow = popout;
-        floatingBotPanel = wrapElectronFloatingBotWindow(popout);
-        floatingBotOwner = window.webContents;
-        floatingBotPlacement.resetForNewWindow(popout.getBounds());
-        floatingBotGlass?.dispose();
-        floatingBotGlass = null;
-        floatingBotCollapsedXByDisplay.clear();
-        floatingBotCollapsedYByDisplay.clear();
         // Fixed HUD panel stays at 100% zoom so CSS geometry matches DIP native glass & hit-testing.
         popout.webContents.setZoomLevel(0);
         void popout.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
         popout.webContents.on("zoom-changed", () => {
           if (!popout.isDestroyed()) popout.webContents.setZoomLevel(0);
         });
-        popout.setAlwaysOnTop(true, "floating");
-        const glassPromise = attachFloatingBotNativeGlass(popout, environment.platform).then(
-          (glass) => {
-            if (floatingBotWindow === popout && !popout.isDestroyed()) {
-              floatingBotGlass = glass;
-              const lastFrame = floatingBotPlacement.getLastFrame();
-              if (lastFrame !== null) {
-                glass.updateFrame(lastFrame, floatingBotViewSize(popout));
-              }
-            } else {
-              glass.dispose();
-            }
-            return glass;
-          },
-        );
-        floatingBotGlassReady = glassPromise;
+        if (isDock) popout.setAlwaysOnTop(true, "floating");
         popout.on("blur", () => {
           if (
             floatingBotGesture !== null &&
@@ -1474,13 +1493,19 @@ export const make = Effect.gen(function* () {
           }
         });
         popout.once("closed", () => {
-          if (floatingBotWindow === popout) {
+          if (floatingBotDock === popout) {
+            floatingBotDock = null;
+            floatingBotWindow?.destroy();
+          } else if (floatingBotWindow === popout) {
             stopFloatingBotGesture();
             stopFloatingBotHoverWatch();
-            floatingBotIgnoreMouse = false;
+            floatingBotMouseMode = "capture";
             floatingBotCollapsedXByDisplay.clear();
             floatingBotCollapsedYByDisplay.clear();
             floatingBotWindow = null;
+            const dock = floatingBotDock;
+            floatingBotDock = null;
+            dock?.destroy();
             floatingBotPanel = null;
             floatingBotPlacement.resetOnClosed();
             floatingBotOwner = null;
@@ -1549,41 +1574,54 @@ export const make = Effect.gen(function* () {
       if (!floatingBotWindow || floatingBotWindow.isDestroyed() || !floatingBotPanel) return;
       const frame = parseFloatingBotGlassFrame(raw);
       if (frame === null) return;
+      if (frame.interactiveRect && floatingBotWindow.isVisible()) {
+        floatingBotPanel.setHistoryInactive(frame.historyInactive);
+      }
       floatingBotPlacement.onFrame(floatingBotPanel, frame, floatingBotGestureFiber !== null);
-      if (floatingBotIgnoreMouse && floatingBotGestureFiber === null) {
+      if (floatingBotMouseMode === "margin" && floatingBotGestureFiber === null) {
         const lastFrame = floatingBotPlacement.getLastFrame();
         const cursor = Electron.screen.getCursorScreenPoint();
         if (
           lastFrame !== null &&
           isPointInsideFloatingBotFrame(cursor, floatingBotWindow.getBounds(), lastFrame, 16)
         ) {
-          floatingBotIgnoreMouse = false;
+          floatingBotMouseMode = "capture";
           floatingBotWindow.setIgnoreMouseEvents(false);
           stopFloatingBotHoverWatch();
         }
       }
     };
-    const onFloatingBotIgnoreMouse = (event: Electron.IpcMainEvent, ignore: unknown) => {
-      if (event.sender.id !== window.webContents.id || typeof ignore !== "boolean") return;
-      if (!floatingBotWindow || floatingBotWindow.isDestroyed()) return;
-      let nextIgnore = ignore;
-      if (nextIgnore && floatingBotGestureFiber !== null) return;
+    const onFloatingBotMouseMode = (
+      event: Electron.IpcMainEvent,
+      layer: unknown,
+      mode: unknown,
+    ) => {
+      if (event.sender.id !== window.webContents.id) return;
+      if (mode !== "capture" && mode !== "forward" && mode !== "margin") return;
+      if (layer === "dock") {
+        floatingBotDock?.setIgnoreMouseEvents(mode === "forward", { forward: true });
+        return;
+      }
+      const panel = floatingBotWindow;
+      if (layer !== "history" || !panel || panel.isDestroyed()) return;
+      if (mode !== "capture" && floatingBotGestureFiber !== null) return;
       const lastFrame = floatingBotPlacement.getLastFrame();
-      if (nextIgnore && lastFrame !== null) {
-        const cursor = Electron.screen.getCursorScreenPoint();
-        if (isPointInsideFloatingBotFrame(cursor, floatingBotWindow.getBounds(), lastFrame, 16)) {
-          nextIgnore = false;
-        }
-      }
-      if (nextIgnore === floatingBotIgnoreMouse) return;
-      floatingBotIgnoreMouse = nextIgnore;
-      if (nextIgnore) {
-        floatingBotWindow.setIgnoreMouseEvents(true, { forward: true });
-        startFloatingBotHoverWatch();
-      } else {
-        stopFloatingBotHoverWatch();
-        floatingBotWindow.setIgnoreMouseEvents(false);
-      }
+      const next =
+        mode === "margin" &&
+        lastFrame &&
+        isPointInsideFloatingBotFrame(
+          Electron.screen.getCursorScreenPoint(),
+          panel.getBounds(),
+          lastFrame,
+          16,
+        )
+          ? "capture"
+          : mode;
+      if (next === floatingBotMouseMode) return;
+      floatingBotMouseMode = next;
+      panel.setIgnoreMouseEvents(next !== "capture", { forward: true });
+      if (next === "margin") startFloatingBotHoverWatch();
+      else stopFloatingBotHoverWatch();
     };
     const onFloatingBotGesture = (event: Electron.IpcMainEvent, raw: unknown) => {
       if (event.sender.id !== window.webContents.id) return;
@@ -1614,9 +1652,9 @@ export const make = Effect.gen(function* () {
       const moveShown = kind.value === "move" && composerOnly && currentHeadroom < 0;
       const startBox = floatingBotGestureStartBox(kind.value, box, currentHeadroom, moveShown);
       stopFloatingBotHoverWatch();
-      floatingBotIgnoreMouse = false;
+      floatingBotMouseMode = "capture";
       panel.setIgnoreMouseEvents(false);
-      if (kind.value !== "move") panel.setResizable(true);
+      if (kind.value !== "move") floatingBotPanel?.setResizable(true);
       floatingBotGesture = {
         kind: kind.value,
         startCursor: Electron.screen.getCursorScreenPoint(),
@@ -1687,7 +1725,7 @@ export const make = Effect.gen(function* () {
     screen?.on?.("display-metrics-changed", onFloatingBotDisplayMetricsChanged);
     const ipcMain = readElectronIpcMain();
     ipcMain?.on?.(SET_FLOATING_BOT_FRAME_CHANNEL, onFloatingBotFrame);
-    ipcMain?.on?.(SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, onFloatingBotIgnoreMouse);
+    ipcMain?.on?.(SET_FLOATING_BOT_MOUSE_MODE_CHANNEL, onFloatingBotMouseMode);
     ipcMain?.on?.(SET_FLOATING_BOT_GESTURE_CHANNEL, onFloatingBotGesture);
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
@@ -1980,7 +2018,7 @@ export const make = Effect.gen(function* () {
       stopFloatingBotHoverWatch();
       closeThreadPopouts();
       ipcMain?.removeListener?.(SET_FLOATING_BOT_FRAME_CHANNEL, onFloatingBotFrame);
-      ipcMain?.removeListener?.(SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, onFloatingBotIgnoreMouse);
+      ipcMain?.removeListener?.(SET_FLOATING_BOT_MOUSE_MODE_CHANNEL, onFloatingBotMouseMode);
       ipcMain?.removeListener?.(SET_FLOATING_BOT_GESTURE_CHANNEL, onFloatingBotGesture);
       screen?.removeListener?.("display-removed", onFloatingBotDisplayRemoved);
       screen?.removeListener?.("display-metrics-changed", onFloatingBotDisplayMetricsChanged);
@@ -2225,13 +2263,14 @@ export const make = Effect.gen(function* () {
     }),
     showFloatingBot: Effect.gen(function* () {
       const panel = floatingBotWindow;
-      if (!panel || panel.isDestroyed()) return "none" as FloatingBotNativeGlassKind;
+      const layers = floatingBotPanel;
+      if (!panel || panel.isDestroyed() || !layers) return "none" as FloatingBotNativeGlassKind;
       const generation = ++floatingBotVisibilityGeneration;
       const ready = floatingBotGlassReady;
       const glass = floatingBotGlass ?? (ready ? yield* Effect.promise(() => ready) : null);
       if (
         panel.isDestroyed() ||
-        floatingBotWindow !== panel ||
+        floatingBotPanel !== layers ||
         floatingBotVisibilityGeneration !== generation
       ) {
         return "none" as FloatingBotNativeGlassKind;
@@ -2254,20 +2293,17 @@ export const make = Effect.gen(function* () {
           headroom,
         );
         // A shown panel keeps its window: placing it again would resize it while visible.
-        if (
-          floatingBotPanel &&
-          (!panel.isVisible() || floatingBotPlacement.getLandedBox() === null)
-        ) {
-          floatingBotPlacement.place(floatingBotPanel, box, headroom);
+        if (!panel.isVisible() || floatingBotPlacement.getLandedBox() === null) {
+          floatingBotPlacement.place(layers, box, headroom);
         }
         stopFloatingBotHoverWatch();
         // A click on the transparent margin must reach the app below before the pointer has moved.
         const overMargin = isPointOverFloatingBotMargin(cursor, panel.getBounds());
-        floatingBotIgnoreMouse = overMargin;
+        floatingBotMouseMode = overMargin ? "margin" : "capture";
         panel.setIgnoreMouseEvents(false);
-        revealFloatingBotPanel(panel, environment.platform);
+        layers.show();
         if (overMargin) panel.setIgnoreMouseEvents(true, { forward: true });
-        if (floatingBotPanel) floatingBotPlacement.warmUp(floatingBotPanel);
+        floatingBotPlacement.warmUp(layers);
         if (overMargin) startFloatingBotHoverWatch();
       });
       return glass?.kind ?? "none";
@@ -2278,14 +2314,15 @@ export const make = Effect.gen(function* () {
         floatingBotVisibilityGeneration += 1;
         stopFloatingBotGesture();
         stopFloatingBotHoverWatch();
-        floatingBotIgnoreMouse = false;
+        floatingBotMouseMode = "capture";
         if (Option.isSome(main) && !main.value.isDestroyed()) {
           holdBackgroundThrottlingOff(main.value.webContents, "floating-bot", false);
         }
         const panel = floatingBotWindow;
         if (panel && !panel.isDestroyed()) {
           panel.webContents.setIgnoreMenuShortcuts(false);
-          panel.hide();
+          floatingBotDock?.webContents.setIgnoreMenuShortcuts(false);
+          floatingBotPanel?.hide();
         }
         floatingBotPlacement.resetOnHide();
       });
@@ -2371,7 +2408,7 @@ export const make = Effect.gen(function* () {
       shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
         // The floating bot panel is transparent; the theme's background color would fill it.
-        window === floatingBotWindow
+        window === floatingBotWindow || window === floatingBotDock
           ? Effect.void
           : syncWindowAppearance(
               window,
