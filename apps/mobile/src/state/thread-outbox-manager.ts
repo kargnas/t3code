@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, isBotThreadId, MessageId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -113,6 +113,19 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
       try {
         await options.storage.write(message);
       } catch (cause) {
+        if (
+          isBotThreadId(message.threadId) &&
+          !message.creation &&
+          message.restoreToDraft !== false
+        ) {
+          setMessages(
+            currentMessages().map((candidate) =>
+              candidate === message ? { ...message, saveFailed: true } : candidate,
+            ),
+          );
+          warn("[thread-outbox] could not save bot message", cause);
+          return;
+        }
         // Rollback by reference: a retry with the same id may already own a newer optimistic entry.
         setMessages(currentMessages().filter((candidate) => candidate !== message));
         // Remove compensating persisted copies after rollback unless a same-id entry survives, or restart resurrects rejected messages.
@@ -134,7 +147,7 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
 
   // Confirm durability before dispatch so a failed write cannot follow successful delivery.
   const confirmQueued = (message: QueuedThreadMessage): Promise<boolean> =>
-    serialize(async () => currentMessages().some((candidate) => candidate === message));
+    serialize(async () => !message.saveFailed && currentMessages().includes(message));
 
   // Enqueue may publish during writes; persist the winning revision before settling to avoid stale crash recovery.
   const update = (message: QueuedThreadMessage, expectedRevision?: number): Promise<boolean> =>
@@ -384,6 +397,12 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
     serialize,
     load,
     enqueue,
+    retrySave: (messageId: MessageId) =>
+      modify(messageId, (current) => {
+        if (!current.saveFailed) return null;
+        const { saveFailed: _, ...saved } = current;
+        return saved;
+      }),
     confirmQueued,
     revisionOf: (messageId: MessageId): number => revisions.get(messageId) ?? 0,
     update,

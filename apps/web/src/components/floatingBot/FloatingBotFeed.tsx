@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { botSendFailureAtom } from "@t3tools/client-runtime/state/bot";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -24,6 +25,8 @@ import {
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { flashBotMessage } from "../../botMessageJump";
+import { useAttachmentUploadProgress } from "../../hooks/useAttachmentUploadProgress";
+import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -256,6 +259,7 @@ export function FloatingBotFeed({
   });
 
   const threadKey = scopedThreadKey(threadRef);
+  const sendFailure = useAtomValue(botSendFailureAtom(threadKey));
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
@@ -319,7 +323,7 @@ export function FloatingBotFeed({
   // After its final reply the bot only repeats that text to end the run.
   const showWorking =
     lastBubble?.kind === "user"
-      ? working || lastBubble.pending
+      ? working || (lastBubble.pending && sendFailure === null)
       : working && !(lastBubble?.kind === "assistant" && lastBubble.botMessage?.final === true);
   // A merged error or automation run changes no id and no length, yet its row can grow.
   const mergedCount = bubbles.reduce(
@@ -1225,6 +1229,44 @@ function FloatingBotBubbleRow({
   }
 }
 
+function BotAttachmentProgress({ id }: { readonly id: string }) {
+  const upload = useAttachmentUploadStore((state) => state.uploadsByImageId[id]);
+  const progress = useAttachmentUploadProgress(id, upload);
+  return progress === null ? null : (
+    <span role="status" className="mt-1 flex items-center justify-end gap-1 text-xs tabular-nums">
+      <Spinner size="xs" />
+      {progress}
+    </span>
+  );
+}
+
+function BotPendingDelivery({
+  bubble,
+  threadRef,
+}: {
+  readonly bubble: Extract<FloatingBotBubble, { readonly kind: "user" }>;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const gt = useGT();
+  const failure = useAtomValue(botSendFailureAtom(scopedThreadKey(threadRef)));
+  if (failure?.messageId !== bubble.id) {
+    return bubble.attachments.map((attachment) => (
+      <BotAttachmentProgress key={attachment.id} id={attachment.id} />
+    ));
+  }
+  return (
+    <button
+      type="button"
+      aria-description={failure.detail}
+      onClick={failure.retry}
+      className="mt-1 flex cursor-pointer items-center gap-1 text-xs font-medium"
+    >
+      <AlertCircleIcon aria-hidden className="size-3.5" />
+      {gt`Failed`} · <span className="underline">{gt`Retry`}</span>
+    </button>
+  );
+}
+
 /**
  * The main timeline's user message, arranged inside one glass bubble: the same image tiles,
  * reference chips and Markdown body. Media stays inside the bubble, because the panel takes
@@ -1248,6 +1290,7 @@ function FloatingBotUserBubble({
   readonly onOpenFile: (file: ChatFileAttachment) => void;
 }) {
   const environmentId = threadRef.environmentId;
+
   const resources = selectMessageImageResources(bubble.attachments);
   const previewUrls = useAssetUrls(environmentId, resources);
   const images = bubble.attachments.filter(isImageAttachment);
@@ -1379,6 +1422,7 @@ function FloatingBotUserBubble({
           threadRef={threadRef}
           className={cn("text-inherit", !pane && "floating-bot-md text-xs! leading-snug!")}
         />
+        {bubble.pending ? <BotPendingDelivery bubble={bubble} threadRef={threadRef} /> : null}
       </div>
       <BotBubbleTimestamp
         createdAt={bubble.createdAt}

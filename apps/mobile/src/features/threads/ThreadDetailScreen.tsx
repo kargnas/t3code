@@ -1684,10 +1684,12 @@ function ThreadDetailBody(
             );
           }
         : undefined;
+    const keepFocus = isBotThreadId(props.selectedThread.id);
     let dismissingKeyboard = false;
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
       if (
         scope.aborted ||
+        keepFocus ||
         Platform.OS !== "ios" ||
         !hasUserMessage ||
         !isAtEnd ||
@@ -1712,6 +1714,11 @@ function ThreadDetailBody(
       deliveryDeferred: props.connectionStateLabel !== "connected",
     });
     setAnchorMessageId(nextAnchorMessageId);
+    if (keepFocus) {
+      composerEditorRef.current?.focus();
+      if (isAtEnd) void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false });
+      return messageId;
+    }
     if (!dismissingKeyboard) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&

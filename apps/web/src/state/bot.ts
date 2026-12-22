@@ -1,5 +1,6 @@
 import {
   createBotEnvironmentIdsAtom,
+  createBotOutbox,
   createBotTargetAtom,
   createBotWorkspaceRootAtom,
   createConnectedEnvironmentIdsAtom,
@@ -10,11 +11,14 @@ import {
 } from "@t3tools/client-runtime/state/bot";
 import { Atom } from "effect/reactivity";
 
+import type { FloatingBotOptimisticMessage } from "../components/floatingBot/floatingBotTimeline";
 import { environmentCatalog } from "../connection/catalog";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { botSync } from "./botSync";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
+
+export const floatingBotOutbox = createBotOutbox<FloatingBotOptimisticMessage>();
 
 const botEnvironmentIdAtom = Atom.make((get) => {
   get.addFinalizer(

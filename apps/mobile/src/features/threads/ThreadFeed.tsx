@@ -1,4 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import { botSendFailureAtom } from "@t3tools/client-runtime/state/bot";
+import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
+import { useComposerAttachmentUploadState } from "../../state/composer-attachment-uploads";
 import {
   linkPastedSecretReferences,
   secretRequestPrivacyNote,
@@ -363,6 +366,7 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { threadOutboxManager } from "../../state/thread-outbox";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { useThreadFeedPositionMemory } from "./thread-feed-position-memory";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
@@ -2572,6 +2576,58 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
   );
 });
 
+function BotUploadProgress({
+  message,
+  attachment,
+}: {
+  readonly message: QueuedThreadMessage;
+  readonly attachment: QueuedThreadMessage["attachments"][number];
+}) {
+  const gt = useGT();
+  const upload = useComposerAttachmentUploadState(message.environmentId, attachment.id);
+  if (upload?.status !== "uploading") return null;
+  const name = attachment.name;
+  return (
+    <View className="mt-1 flex-row items-center gap-1">
+      <AppActivityIndicator size="small" />
+      <Text className="shrink font-t3-medium text-xs text-foreground-secondary">
+        {gt`Uploading ${{ name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`}
+      </Text>
+    </View>
+  );
+}
+
+function BotSendStatus({ message }: { readonly message: QueuedThreadMessage }) {
+  const gt = useGT();
+  const m = useMessages();
+  const failure = useAtomValue(
+    botSendFailureAtom(scopedThreadKey(message.environmentId, message.threadId)),
+  );
+  if (message.saveFailed || failure?.messageId === message.messageId) {
+    const retrySave = () => {
+      void threadOutboxManager
+        .retrySave(message.messageId)
+        .catch((error: unknown) => console.warn("[thread-outbox] retry save failed", error));
+    };
+    return (
+      <Pressable
+        accessibilityRole="button"
+        onPress={message.saveFailed ? retrySave : failure?.retry}
+        hitSlop={8}
+        className="mt-1 flex-row items-center gap-2 py-1"
+      >
+        <Text className="shrink text-xs text-danger-foreground">
+          {message.saveFailed ? m(msg("Failed to save the queued message.")) : failure?.detail}
+        </Text>
+        <Text className="font-t3-medium text-xs text-foreground underline">{gt`Retry`}</Text>
+      </Pressable>
+    );
+  }
+  return message.attachments.map((attachment) => (
+    <BotUploadProgress key={attachment.id} message={message} attachment={attachment} />
+  ));
+}
+
 function renderFeedEntry(
   info: { item: GroupedThreadFeedRow; index: number },
   props: Pick<
@@ -3421,6 +3477,11 @@ function renderFeedEntry(
             )
           ) : null}
           {modelSwitchNote}
+          {entry.pendingMessage &&
+          !entry.acknowledged &&
+          isBotThreadId(entry.pendingMessage.threadId) ? (
+            <BotSendStatus message={entry.pendingMessage} />
+          ) : null}
           {bubbleBodyVisible && showUserActionRow ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (

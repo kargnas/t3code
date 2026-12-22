@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { botSendFailureAtom } from "@t3tools/client-runtime/state/bot";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -21,6 +22,7 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
+  isBotThreadId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -835,12 +837,28 @@ export function createThreadOutboxDelivery(): {
     setQueuedMessageRetrying(messageId, false);
   };
 
+  function failBotMessage(message: QueuedThreadMessage, detail: string) {
+    const key = scopedThreadKey(message.environmentId, message.threadId);
+    const failure = botSendFailureAtom(key);
+    const retry = () => {
+      if (disposed || appAtomRegistry.get(failure)?.retry !== retry) return;
+      appAtomRegistry.set(failure, null);
+      clearRetry(message.messageId);
+      wakeThreads();
+    };
+    appAtomRegistry.set(failure, { messageId: message.messageId, detail, retry });
+  }
+
   // An over-cap draft blocks recovery until the user changes its attachments;
   // parking on the draft avoids hammering the restore with backoff retries.
   const restoreQueuedMessage = Effect.fn("ThreadOutbox.restoreQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     message: string,
   ) {
+    if (isBotThreadId(queuedMessage.threadId) && !queuedMessage.creation) {
+      if (yield* confirmQueued(queuedMessage)) failBotMessage(queuedMessage, message);
+      return;
+    }
     const result = yield* restoreRejectedQueuedMessage(queuedMessage, message);
     if (result === "retry") return yield* retryDelivery;
     if (result !== "blocked" || disposed || blockedRecoveries.has(queuedMessage.messageId)) {
@@ -1296,10 +1314,17 @@ export function createThreadOutboxDelivery(): {
       operableEnvironments,
     } = inputs;
     const nextQueuedMessage = queuedMessages[0];
-    if (!nextQueuedMessage) {
+    if (!nextQueuedMessage || nextQueuedMessage.saveFailed) {
       return { _tag: "Wait" };
     }
     const messageId = nextQueuedMessage.messageId;
+    if (isBotThreadId(nextQueuedMessage.threadId)) {
+      const failure = botSendFailureAtom(threadKey);
+      if (appAtomRegistry.get(failure)?.messageId === messageId) {
+        if (!retries.has(messageId)) return { _tag: "Wait" };
+        if (retryNotBefore(messageId) <= Date.now()) appAtomRegistry.set(failure, null);
+      }
+    }
     if (
       nextQueuedMessage.creation === undefined &&
       acknowledgedExistingThreadMessageIds.has(messageId)
@@ -1554,7 +1579,14 @@ export function createThreadOutboxDelivery(): {
           Effect.uninterruptible,
         );
         if (sent) clearRetry(step.messageId);
-        else scheduleRetry(step.messageId);
+        else {
+          scheduleRetry(step.messageId);
+          const head = inputs.queuedMessagesByThreadKey[threadKey]?.[0];
+          if (head && isBotThreadId(head.threadId)) {
+            const m = yield* Effect.promise(() => getMessages());
+            failBotMessage(head, m(msg("The message could not be sent.")));
+          }
+        }
       }),
     );
 
@@ -1581,6 +1613,12 @@ export function createThreadOutboxDelivery(): {
     );
     for (const message of queued) {
       if (ready.has(message.environmentId) && !readyEnvironmentIds.has(message.environmentId)) {
+        if (retries.has(message.messageId) && isBotThreadId(message.threadId)) {
+          appAtomRegistry.set(
+            botSendFailureAtom(scopedThreadKey(message.environmentId, message.threadId)),
+            null,
+          );
+        }
         clearRetry(message.messageId);
       }
     }
@@ -1602,6 +1640,7 @@ export function createThreadOutboxDelivery(): {
 
     for (const [threadKey, entry] of threadFibers) {
       if ((queuedMessagesByThreadKey[threadKey]?.length ?? 0) > 0 || entry.retiring) continue;
+      appAtomRegistry.set(botSendFailureAtom(threadKey), null);
       entry.retiring = true;
       if (entry.fiber !== undefined) Effect.runFork(Fiber.interrupt(entry.fiber));
     }
@@ -1644,7 +1683,8 @@ export function createThreadOutboxDelivery(): {
       disposed = true;
       stopDelivering();
       stopCollectingOutcomes();
-      for (const { fiber } of threadFibers.values()) {
+      for (const [key, { fiber }] of threadFibers) {
+        appAtomRegistry.set(botSendFailureAtom(key), null);
         if (fiber !== undefined) Effect.runFork(Fiber.interrupt(fiber));
       }
       threadFibers.clear();
