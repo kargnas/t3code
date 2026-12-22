@@ -1178,8 +1178,6 @@ export interface BotTodoCloserDeps {
 export interface CloseBotTodosInput {
   readonly environmentId: EnvironmentId;
   readonly todoIds: ReadonlyArray<string>;
-  /** Review ids in the latest list file, used to drop already-closed ids from pending state. */
-  readonly reviewIdsInFile?: ReadonlySet<string> | undefined;
 }
 
 export type BotTodoCloseResult =
@@ -1245,20 +1243,7 @@ export function createBotTodoCloser(deps: BotTodoCloserDeps) {
       const inFlight = inFlightSet(environmentId);
       for (const id of batch) inFlight.add(id);
 
-      updatePending(environmentId, (current) => {
-        const next = new Set<string>();
-        for (const id of current) {
-          if (
-            input.reviewIdsInFile === undefined ||
-            input.reviewIdsInFile.has(id) ||
-            inFlight.has(id)
-          ) {
-            next.add(id);
-          }
-        }
-        for (const id of batch) next.add(id);
-        return next;
-      });
+      updatePending(environmentId, (current) => new Set([...current, ...batch]));
 
       const previous = queues.get(environmentId) ?? Promise.resolve();
       const delivery = previous.then(async (): Promise<BotTodoCloseResult> => {
@@ -1302,17 +1287,12 @@ export function createBotTodoCloser(deps: BotTodoCloserDeps) {
     async closeSwiped(input: {
       readonly environmentId: EnvironmentId;
       readonly todo: BotTodo;
-      readonly reviewIdsInFile?: ReadonlySet<string> | undefined;
     }): Promise<boolean> {
-      const { environmentId, todo, reviewIdsInFile } = input;
+      const { environmentId, todo } = input;
       const errorsAtom = botTodoSwipeCloseErrorsAtom(environmentId);
       const otherErrors = new Map(deps.registry.get(errorsAtom));
       if (otherErrors.delete(todo.id)) deps.registry.set(errorsAtom, otherErrors);
-      const result = await this.close({
-        environmentId,
-        todoIds: collectBotTodosToClose(todo),
-        reviewIdsInFile,
-      });
+      const result = await this.close({ environmentId, todoIds: collectBotTodosToClose(todo) });
       if (result._tag === "failure" || result._tag === "interrupted") {
         const error = result._tag === "failure" ? result.error : null;
         deps.registry.update(errorsAtom, (errors) => new Map(errors).set(todo.id, error));

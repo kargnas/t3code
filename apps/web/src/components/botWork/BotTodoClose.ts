@@ -86,18 +86,14 @@ export function useBotTodos(botRef: ScopedThreadRef) {
 }
 
 /** Closes review to-dos directly via `bot.closeTodos` without sending any chat message. */
-export function useWebBotTodoClose(environmentId: EnvironmentId, rawTodos: BotTodoTree | null) {
+export function useWebBotTodoClose(environmentId: EnvironmentId) {
   const registry = useContext(RegistryContext);
   const canClose = useAtomValue(projectEnvironment.closeBotTodos.permissionAtom(environmentId));
   const swipeCloseErrors = useAtomValue(botTodoSwipeCloseErrorsAtom(environmentId));
 
   const closeIds = async (todoIds: ReadonlyArray<string>): Promise<boolean> => {
     if (todoIds.length === 0) return false;
-    const result = await botTodoCloserFor(registry).close({
-      environmentId,
-      todoIds,
-      ...(rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(rawTodos) }),
-    });
+    const result = await botTodoCloserFor(registry).close({ environmentId, todoIds });
     if (result._tag !== "failure") return result._tag === "success";
     const m = await getMessages();
     const title =
@@ -118,11 +114,7 @@ export function useWebBotTodoClose(environmentId: EnvironmentId, rawTodos: BotTo
     closeTodo: (todo: BotTodo) => closeIds(collectBotTodosToClose(todo)),
     /** A failure stays in `swipeCloseErrors` for the row instead of a toast. */
     closeSwipedTodo: (todo: BotTodo) =>
-      botTodoCloserFor(registry).closeSwiped({
-        environmentId,
-        todo,
-        ...(rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(rawTodos) }),
-      }),
+      botTodoCloserFor(registry).closeSwiped({ environmentId, todo }),
     swipeCloseErrors,
     closeAllReviewTodos: (tree: BotTodoTree) => closeIds(collectReviewSectionBotTodoIds(tree)),
   };

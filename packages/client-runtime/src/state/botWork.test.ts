@@ -1719,11 +1719,7 @@ describe("bot review to-do closing", () => {
           resolveFirst = resolve;
         }),
     );
-    const firstPromise = closer.close({
-      environmentId,
-      todoIds: ["item-3a-1"],
-      reviewIdsInFile: reviewBotTodoIds(tree),
-    });
+    const firstPromise = closer.close({ environmentId, todoIds: ["item-3a-1"] });
     expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["item-3a-1"]));
     const afterFirstOptimistic = applyPendingBotTodoCloses(
       tree,

@@ -100,18 +100,14 @@ export const botTodoRowDismissalKey = (environmentId: EnvironmentId, todoId: str
   `bot-todo:${environmentId}:${todoId}`;
 
 /** Closes review to-dos on mobile directly via `bot.closeTodos` without sending any chat message. */
-export function useMobileBotTodoClose(environmentId: EnvironmentId, rawTodos: BotTodoTree | null) {
+export function useMobileBotTodoClose(environmentId: EnvironmentId) {
   const registry = useContext(RegistryContext);
   const canClose = useAtomValue(projectEnvironment.closeBotTodos.permissionAtom(environmentId));
   const swipeCloseErrors = useAtomValue(botTodoSwipeCloseErrorsAtom(environmentId));
 
   const closeIds = async (todoIds: ReadonlyArray<string>): Promise<boolean> => {
     if (todoIds.length === 0) return false;
-    const result = await botTodoCloserFor(registry).close({
-      environmentId,
-      todoIds,
-      ...(rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(rawTodos) }),
-    });
+    const result = await botTodoCloserFor(registry).close({ environmentId, todoIds });
     if (result._tag !== "failure") return result._tag === "success";
     const m = await getMessages();
     const title =
@@ -130,12 +126,7 @@ export function useMobileBotTodoClose(environmentId: EnvironmentId, rawTodos: Bo
     closeSwipedTodo: (todo: BotTodo) =>
       withThreadDismissal(
         todoIdsIn(todo).map((id) => botTodoRowDismissalKey(environmentId, id)),
-        () =>
-          botTodoCloserFor(registry).closeSwiped({
-            environmentId,
-            todo,
-            ...(rawTodos === null ? {} : { reviewIdsInFile: reviewBotTodoIds(rawTodos) }),
-          }),
+        () => botTodoCloserFor(registry).closeSwiped({ environmentId, todo }),
         (closed) => closed,
       ),
     swipeCloseErrors,

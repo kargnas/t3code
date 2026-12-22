@@ -152,7 +152,7 @@ export function FloatingBotWorkTodosTab({
     closeSwipedTodo,
     closeAllReviewTodos,
     swipeCloseErrors,
-  } = useWebBotTodoClose(botRef.environmentId, rawTodos);
+  } = useWebBotTodoClose(botRef.environmentId);
 
   const [closedShown, setClosedShown] = useState(0);
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlyArray<string>>(() =>
@@ -202,43 +202,17 @@ export function FloatingBotWorkTodosTab({
     });
   };
 
-  const collapseExpandedGroupsFor = (closedRoot: BotTodo | ReadonlyArray<BotTodo>) => {
-    const roots = Array.isArray(closedRoot) ? closedRoot : [closedRoot];
-    const ids = new Set<string>();
-    const collect = (node: BotTodo) => {
-      ids.add(node.id);
-      for (const child of node.children) collect(child);
-    };
-    for (const root of roots) collect(root);
-    setExpandedReviewGroupIds((current) => {
-      if (current.size === 0) return current;
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of current) {
-        if (ids.has(id)) changed = true;
-        else next.add(id);
-      }
-      return changed ? next : current;
-    });
-  };
-
   const handleCloseTodo = (targetTodo: BotTodo) => {
-    if (!canCloseTodos) return;
-    collapseExpandedGroupsFor(targetTodo);
-    void closeTodo(targetTodo);
+    if (canCloseTodos) void closeTodo(targetTodo);
   };
 
   const onTodosWheel = useBotTodoTrackpadSwipe(async (todoId) => {
     const swiped = todos === null ? null : findReviewBotTodo(todos, todoId);
-    if (swiped === null) return;
-    collapseExpandedGroupsFor(swiped);
-    await closeSwipedTodo(swiped);
+    if (swiped !== null) await closeSwipedTodo(swiped);
   });
 
   const handleCloseAllReviewTodos = () => {
-    if (!canCloseTodos || todos === null || todos.review.length === 0) return;
-    collapseExpandedGroupsFor(todos.review);
-    void closeAllReviewTodos(todos);
+    if (canCloseTodos && todos !== null) void closeAllReviewTodos(todos);
   };
 
   const handleMentionTodo = (targetTodo: BotTodo) => {
