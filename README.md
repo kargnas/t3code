@@ -13,7 +13,7 @@ Open **Bot** from the sidebar. On desktop, press <kbd>Alt</kbd> + <kbd>&#96;</kb
 The **Coding** tab shows what the bot started, grouped by repository and status. Here, the bot is testing an offline map while you discuss which trail to feature.
 
 <p align="center">
-  <img src="./docs/fork-readme/floating-bot.webp" width="740" alt="Floating bot discussing an offline trail guide beside the Coding tab, with one map test running and four finished threads across two projects" />
+  <img src="./docs/fork-readme/floating-bot.webp" width="388" alt="Floating bot discussing offline maps and recommending a trail to feature" /><img src="./docs/fork-readme/coding.webp" width="342" alt="Coding tab with one map test running and four finished threads grouped under Trail Atlas and Field Notes" />
 </p>
 
 ## Answer questions and review to-dos
