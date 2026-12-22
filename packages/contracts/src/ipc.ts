@@ -1256,10 +1256,11 @@ export interface DesktopBridge {
   hideFloatingBot?: () => Promise<void>;
   resizeFloatingBot?: (size: FloatingBotContentSize) => Promise<void>;
   setFloatingBotFrame?: (frame: FloatingBotGlassFrame) => void;
-  setFloatingBotMouseMode?: (
-    layer: "history" | "dock",
-    mode: "capture" | "forward" | "margin",
-  ) => void;
+  /**
+   * What a layer's window takes the mouse on: all of it ("capture"), or only what it draws, with
+   * clicks beside that passed on ("margin"). The main process follows the cursor for "margin".
+   */
+  setFloatingBotMouseMode?: (layer: "history" | "dock", mode: "capture" | "margin") => void;
   /** Starts a move or an edge resize that follows the OS cursor; `null` ends it. */
   setFloatingBotGesture?: (gesture: FloatingBotGesture | null) => void;
   getFloatingBotContentSize?: () => Promise<FloatingBotContentSize | null>;
