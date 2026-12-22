@@ -488,7 +488,7 @@ function BotPaneThread({
     // The attribute is how the embedded chat knows the keyboard is meant for it.
     <div
       data-side-chat-pane={threadRef.threadId}
-      className="flex min-h-0 flex-1 flex-col"
+      className={cn("flex min-h-0 flex-1 flex-col", cleanView && "@container/bot-chat")}
       // The kept chat does not mount again, so the ref attaches each time the pane opens.
       ref={open ? focusComposer : undefined}
     >
