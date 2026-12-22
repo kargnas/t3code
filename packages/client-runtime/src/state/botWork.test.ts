@@ -34,8 +34,11 @@ import {
   applyPendingBotTodoDeletes,
   botAgentGroup,
   botQuestionAnswer,
+  botQuestionDraftsAtom,
   botQuestionMessageStep,
+  botQuestionRows,
   botQuestionsByMessage,
+  botQuestionsWaiting,
   botTaskAgent,
   botThreadAgent,
   botTodoFileRevisionAtom,
@@ -68,6 +71,7 @@ import {
   isBotTodoCollapsed,
   isBotTodoCollapsedByDefault,
   isBotTodosMessage,
+  isDeclinedBotQuestion,
   openBotTodoCount,
   parseBotDeletedTodosMessage,
   parseBotQuestionGroups,
@@ -81,6 +85,7 @@ import {
   reviewBotTodoCount,
   reviewBotTodoIds,
   reviewGroupItemCount,
+  sendBotQuestionAnswers,
   toggleCollapsedBotCodingRepo,
   totalBotTodoCount,
   visibleBotTodoRows,
@@ -1135,6 +1140,13 @@ describe("botQuestionAnswer", () => {
 });
 
 describe("formatBotQuestionAnswers", () => {
+  it("declines without an answer, even when the question recommends one", () => {
+    const declined = { ...question(106, "pending"), text: "Which trail\nshould we feature?" };
+    expect(formatBotQuestionAnswers([{ question: declined, declined: true }])).toBe(
+      '[t3-answers v1]\n- Which trail should we feature? → 거절함\n{"answers":[{"id":106,"declined":true}]}',
+    );
+  });
+
   it("starts with the marker the bot's hook looks for and ends with every answer as JSON", () => {
     const lines = formatBotQuestionAnswers([
       { question: { ...question(1, "pending"), text: "When\nto ship?" }, answer: "night" },
@@ -1149,6 +1161,59 @@ describe("formatBotQuestionAnswers", () => {
       ],
     });
   });
+});
+
+it("locks a single decline across views, restores failed drafts and keeps other answers", async () => {
+  const environmentId = EnvironmentId.make("bot-questions");
+  const shell = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: botThreadId(environmentId),
+  });
+  const registry = AtomRegistry.make();
+  const drafts = botQuestionDraftsAtom(environmentId);
+  const first = question(1, "pending");
+  const second = question(2, "pending");
+  const third = question(3, "pending");
+  const pending = [first, second, third];
+  const picks = new Map([
+    ["1", { custom: "unfinished" }],
+    ["2", { choice: "morning" }],
+    ["3", { custom: "at noon" }],
+  ]);
+  registry.set(drafts, picks);
+  const startTurn = vi
+    .fn<Parameters<typeof sendBotQuestionAnswers>[0]["startTurn"]>()
+    .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))))
+    .mockResolvedValue(AsyncResult.success({}));
+  const input = { registry, shell, pending, startTurn, messageId: MessageId.make("decline") };
+  const decline = () =>
+    sendBotQuestionAnswers({ ...input, batch: [{ question: first, declined: true }] });
+  const staleAnswers = botQuestionRows(pending, picks).answers;
+  const failed = decline();
+  const locked = registry.get(drafts);
+  expect(botQuestionRows([first], locked).visible).toEqual([]);
+  expect(botQuestionsWaiting({ pending, closed: [] }, locked)).toBe(2);
+  expect(botQuestionRows(pending, locked).answers).toEqual(staleAnswers.slice(1));
+  expect(await decline()).toBeNull();
+  expect((await failed)?._tag).toBe("Failure");
+  expect(registry.get(drafts)).toEqual(picks);
+  expect((await decline())?._tag).toBe("Success");
+  expect(await sendBotQuestionAnswers({ ...input, batch: staleAnswers })).toBeNull();
+  expect(await decline()).toBeNull();
+  expect(startTurn).toHaveBeenCalledTimes(2);
+  expect(botQuestionRows(pending, registry.get(drafts)).open).toEqual([second, third]);
+  registry.dispose();
+});
+
+it("keeps a recorded decline only in closed questions and distinguishes other cancellations", () => {
+  const declined = { ...question(1, "cancelled"), closeReason: "사용자가 거절함" };
+  const cancelled = question(2, "cancelled");
+  const answered = question(3, "answered");
+  expect(isDeclinedBotQuestion(declined)).toBe(true);
+  expect(botQuestionRows([declined, cancelled, answered], new Map()).visible).toEqual([
+    cancelled,
+    answered,
+  ]);
 });
 
 describe("withBotAnswersSent", () => {

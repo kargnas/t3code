@@ -2428,7 +2428,7 @@ function BotQuestionsTab({
         />
       ) : null}
       {groups !== null ? (
-        pending.length + groups.closed.length === 0 ? (
+        answers.visible.length + groups.closed.length === 0 ? (
           <Note>
             <T>The bot has no questions for you.</T>
           </Note>
