@@ -40,6 +40,7 @@ import {
   botThreadAgent,
   botTodoFileRevisionAtom,
   botTodoOpenDescendantCount,
+  botTodoRowKey,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
   canCloseBotTodo,
@@ -287,7 +288,7 @@ describe("parseBotTodoTree", () => {
     expect(parseBotTodoTree("")).toBeNull();
     expect(parseBotTodoTree('{"items":[]}')).toBeNull();
     expect(parseBotTodoTree(JSON.stringify([{ id: "todo-a", status: 123 }]))).toBeNull();
-    expect(parseBotTodoTree("[]")).toEqual({ open: [], review: [], closed: [] });
+    expect(parseBotTodoTree("[]")).toEqual({ activeRoots: [], open: [], review: [], closed: [] });
 
     const withUnknown = parseBotTodoTree(
       JSON.stringify([
@@ -320,11 +321,13 @@ describe("parseBotTodoTree", () => {
     expect(totalBotTodoCount(counts)).toBe(3);
   });
 
-  it("places review to-dos in the review section, detaches review subtrees with parent title, and orders summary statuses", () => {
+  it("groups review siblings and grandchildren under their shared path without closing the ancestors", () => {
     const tree = parseBotTodoTree(
       JSON.stringify([
         todo("open-root", "doing", null, { title: "Release prep" }),
         todo("open-child", "open", "open-root", { title: "Run smoke test" }),
+        todo("grandchild", "review", "open-child"),
+        todo("sibling", "review", "open-root"),
         todo("detached-review", "review", "open-root", { title: "Update docs" }),
         todo("detached-review-done", "done", "detached-review", { title: "Draft outline" }),
         todo("review-root", "review", null, { title: "Review PR" }),
@@ -338,20 +341,40 @@ describe("parseBotTodoTree", () => {
 
     expect(ids(tree.open)).toEqual(["open-root"]);
     expect(ids(tree.open[0]!.children)).toEqual(["open-child"]);
-    expect(ids(tree.review)).toEqual(["detached-review", "review-root", "done-parent-review"]);
-    expect(tree.review[0]?.detachedParentTitle).toBe("Release prep");
-    expect(ids(tree.review[0]?.children ?? [])).toEqual(["detached-review-done"]);
-    expect(tree.review[1]?.detachedParentTitle).toBeUndefined();
-    expect(ids(tree.review[1]?.children ?? [])).toEqual(["review-child", "review-done-child"]);
-    expect(tree.review[2]?.detachedParentTitle).toBe("Cleanup");
+    const path = tree.review[0]!;
+    expect(ids(tree.review)).toEqual(["open-root", "review-root", "done-parent"]);
+    expect(
+      visibleBotTodoRows([path], new Set(["open-root"])).map((row) =>
+        row.kind === "todo"
+          ? [row.todo.id, row.depth, !!row.todo.contextOnly]
+          : [`closed:${row.parent.id}`, row.depth, false],
+      ),
+    ).toEqual([
+      ["open-root", 0, true],
+      ["open-child", 1, true],
+      ["grandchild", 2, false],
+      ["sibling", 1, false],
+      ["detached-review", 1, false],
+      ["closed:detached-review", 2, false],
+    ]);
+    expect(visibleBotTodoRows([path], new Set([botTodoRowKey(path)]))).toHaveLength(1);
+    expect(canDeleteBotTodo(path)).toBe(false);
+    expect(tree.review[2]?.contextOnly).toBe(true);
     expect(ids(tree.closed)).toEqual(["closed-root", "done-parent"]);
-    expect(countReviewBotTodos(tree)).toBe(4);
-    expect(collectReviewSectionBotTodoIds(tree)).toEqual([
+    expect(countReviewBotTodos(tree)).toBe(6);
+    const closeIds = collectReviewSectionBotTodoIds(tree);
+    expect(closeIds).toEqual([
+      "grandchild",
+      "sibling",
       "detached-review",
       "review-root",
       "review-child",
       "done-parent-review",
     ]);
+    const after = applyPendingBotTodoCloses(tree, new Set(closeIds));
+    expect(after.review).toEqual([]);
+    expect(ids(after.open)).toEqual(["open-root"]);
+    expect(after.open[0]?.children[0]?.status).toBe("open");
     expect(collectBotTodosToClose(tree.review[1]!)).toEqual(["review-root", "review-child"]);
     expect(canCloseBotTodo(tree.review[1]!)).toBe(true);
     expect(canCloseBotTodo(tree.open[0]!)).toBe(false);
@@ -412,7 +435,7 @@ describe("parseBotTodoTree", () => {
     ]);
   });
 
-  it("collapses reviewGroup parents by default, avoids double-counting, and closes the whole group from the parent id", () => {
+  it("expands review groups by default, avoids double-counting, and closes the whole group from the parent id", () => {
     const tree = parseBotTodoTree(
       JSON.stringify([
         todo("rg-1", "review", null, {
@@ -447,14 +470,13 @@ describe("parseBotTodoTree", () => {
     expect(group.content).toBeNull();
     expect(normalParent.reviewGroup).toBe(false);
 
-    // reviewGroup with children starts collapsed by default; normal parents stay expanded by default.
-    expect(isBotTodoCollapsedByDefault(group)).toBe(true);
+    expect(isBotTodoCollapsedByDefault(group)).toBe(false);
     expect(isBotTodoCollapsedByDefault(normalParent)).toBe(false);
     expect(isBotTodoCollapsedByDefault(emptyGroup)).toBe(false);
     expect(isBotTodoCollapsedByDefault(closedGroup)).toBe(true);
 
-    expect(isBotTodoCollapsed(group, new Set())).toBe(true);
-    expect(isBotTodoCollapsed(group, new Set(), new Set(["rg-1"]))).toBe(false);
+    expect(isBotTodoCollapsed(group, new Set())).toBe(false);
+    expect(isBotTodoCollapsed(group, new Set(["rg-1"]))).toBe(true);
     expect(isBotTodoCollapsed(normalParent, new Set())).toBe(false);
     expect(isBotTodoCollapsed(normalParent, new Set(["normal-review-parent"]))).toBe(true);
 
@@ -463,18 +485,14 @@ describe("parseBotTodoTree", () => {
         row.kind === "todo" ? `${row.todo.id}@${row.depth}` : `closed:${row.parent.id}`,
       );
 
-    // Collapsed by default: rg-1 children hidden, normal-review-parent child visible.
-    expect(rowIds(visibleBotTodoRows(tree.review, new Set()))).toEqual([
+    expect(rowIds(visibleBotTodoRows(tree.review, new Set(["rg-1"])))).toEqual([
       "rg-1@0",
       "standalone-review@0",
       "normal-review-parent@0",
       "normal-review-child@1",
       "empty-rg@0",
     ]);
-    // Expanded: rg-1 children appear indented underneath.
-    expect(
-      rowIds(visibleBotTodoRows(tree.review, new Set(), new Set(), new Set(["rg-1"]))),
-    ).toEqual([
+    expect(rowIds(visibleBotTodoRows(tree.review, new Set()))).toEqual([
       "rg-1@0",
       "rg-1-a@1",
       "rg-1-b@1",
@@ -484,7 +502,6 @@ describe("parseBotTodoTree", () => {
       "normal-review-child@1",
       "empty-rg@0",
     ]);
-    // Closed reviewGroup also starts collapsed by default.
     expect(rowIds(visibleBotTodoRows(tree.closed, new Set()))).toEqual(["closed-rg@0"]);
     expect(
       rowIds(visibleBotTodoRows(tree.closed, new Set(), new Set(), new Set(["closed-rg"]))),
@@ -603,8 +620,6 @@ describe("parseBotTodoTree", () => {
       "item-2b-1",
     ]);
 
-    // Levels 1-3 start collapsed by default; groups past level 3 stay expanded by default and clamp
-    // visual indentation at level 3 with a parent breadcrumb.
     const rowShape = (row: BotTodoRow) => {
       if (row.kind === "closed-group") {
         const presentation = resolveClosedTodoGroupRowPresentation({
@@ -631,14 +646,7 @@ describe("parseBotTodoTree", () => {
       ].join("|");
     };
 
-    expect(visibleBotTodoRows([l1], new Set()).map(rowShape)).toEqual([
-      "rg-l1|indent=0|tier=1|clamped=no",
-    ]);
-    expect(
-      visibleBotTodoRows([l1], new Set(), new Set(), new Set(["rg-l1", "rg-l2-a", "rg-l3-a"])).map(
-        rowShape,
-      ),
-    ).toEqual([
+    expect(visibleBotTodoRows([l1], new Set(["rg-l2-b"])).map(rowShape)).toEqual([
       "rg-l1|indent=0|tier=1|clamped=no",
       "rg-l2-a|indent=1|tier=2|clamped=no",
       "rg-l3-a|indent=2|tier=3|clamped=no",
@@ -649,16 +657,7 @@ describe("parseBotTodoTree", () => {
       "closed:rg-l1:2@indent=1",
     ]);
 
-    // Opening levels 1-3 of the 5-level tree immediately reveals overflow groups 4 and 5 clamped at
-    // indent 3, with parent breadcrumbs on rows past the indent cap.
-    expect(
-      visibleBotTodoRows(
-        [over1],
-        new Set(),
-        new Set(),
-        new Set(["rg-over-1", "rg-over-2", "rg-over-3"]),
-      ).map(rowShape),
-    ).toEqual([
+    expect(visibleBotTodoRows([over1], new Set()).map(rowShape)).toEqual([
       "rg-over-1|indent=0|tier=1|clamped=no",
       "rg-over-2|indent=1|tier=2|clamped=no",
       "rg-over-3|indent=2|tier=3|clamped=no",
@@ -667,15 +666,7 @@ describe("parseBotTodoTree", () => {
       "rg-over-5|indent=3|tier=3|under=깊은 4단계",
       "item-over-5|indent=3|tier=-|under=깊은 5단계",
     ]);
-    // Overflow groups remain manually collapsible via the normal collapsed set.
-    expect(
-      visibleBotTodoRows(
-        [over1],
-        new Set(["rg-over-4"]),
-        new Set(),
-        new Set(["rg-over-1", "rg-over-2", "rg-over-3"]),
-      ).map(rowShape),
-    ).toEqual([
+    expect(visibleBotTodoRows([over1], new Set(["rg-over-4"])).map(rowShape)).toEqual([
       "rg-over-1|indent=0|tier=1|clamped=no",
       "rg-over-2|indent=1|tier=2|clamped=no",
       "rg-over-3|indent=2|tier=3|clamped=no",

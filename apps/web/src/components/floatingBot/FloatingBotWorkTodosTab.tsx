@@ -1,5 +1,6 @@
 import {
   BOT_TODO_SUMMARY_ORDER,
+  botTodoRowKey,
   canCloseBotTodo,
   canDeleteBotTodo,
   countBotTodos,
@@ -271,10 +272,10 @@ export function FloatingBotWorkTodosTab({
             maxIndentLevels: TODO_INDENT_LEVELS,
           });
           return (
-            <ClosedTodoGroupRow
+            <TodoBranchRow
               key={`todo-closed:${row.parent.id}`}
               indentLevel={closedPresentation.indentLevel}
-              count={row.count}
+              branch={row.count}
               expanded={row.expanded}
               under={closedPresentation.parentLabel}
               onToggle={() => toggleExpandedClosedTodos(row.parent.id)}
@@ -298,9 +299,21 @@ export function FloatingBotWorkTodosTab({
           if (isBotTodoCollapsedByDefault(todo, reviewGroupDepth)) {
             toggleExpandedReviewGroup(todo.id);
           } else {
-            toggleTodo(todo.id);
+            toggleTodo(botTodoRowKey(todo));
           }
         };
+        if (todo.contextOnly) {
+          return (
+            <TodoBranchRow
+              key={botTodoRowKey(todo)}
+              indentLevel={presentation.indentLevel}
+              branch={todo.title}
+              expanded={!isCollapsed}
+              under={presentation.parentLabel}
+              onToggle={onToggleRow}
+            />
+          );
+        }
         const closeable = canCloseBotTodo(todo);
         const onCloseRow = closeable ? () => handleCloseTodo(todo) : undefined;
         const onContextRow = makeContextHandler(todo);
@@ -429,15 +442,15 @@ export function FloatingBotWorkTodosTab({
   );
 }
 
-function ClosedTodoGroupRow({
+function TodoBranchRow({
   indentLevel,
-  count,
+  branch,
   expanded,
   under,
   onToggle,
 }: {
   readonly indentLevel: number;
-  readonly count: number;
+  readonly branch: string | number;
   readonly expanded: boolean;
   readonly under: string | null;
   readonly onToggle: () => void;
@@ -474,12 +487,18 @@ function ClosedTodoGroupRow({
           />
         </span>
         <span className="flex w-3.5 shrink-0 justify-center">
-          <TodoStatusIcon status="done" small />
+          {typeof branch === "string" ? (
+            <ListTreeIcon aria-hidden className="size-3 text-muted-foreground" />
+          ) : (
+            <TodoStatusIcon status="done" small />
+          )}
         </span>
         <span className="min-w-0 flex-1 truncate text-2xs font-medium text-muted-foreground tabular-nums">
-          {gt({
-            context: "toggle label for folded completed sub-to-dos",
-          })`${{ count }} completed`}
+          {typeof branch === "string"
+            ? branch
+            : gt({
+                context: "toggle label for folded completed sub-to-dos",
+              })`${{ count: branch }} completed`}
         </span>
         {under === null ? null : (
           <span className="ml-1 flex max-w-24 shrink items-center gap-0.5 text-3xs text-muted-foreground">
