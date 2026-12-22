@@ -77,7 +77,7 @@ const BotTodoRecord = Schema.Struct({
   autoClosed: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   /** Short explanation recorded when `autoClosed` is true. */
   autoCloseReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  /** Whether this parent summarizes similar review to-dos behind one collapsed group row. */
+  /** Whether this parent summarizes related review to-dos. */
   reviewGroup: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
 type BotTodoRecord = typeof BotTodoRecord.Type;
@@ -99,15 +99,17 @@ export interface BotTodo {
   readonly autoClosed: boolean;
   /** Trimmed reason recorded when `autoClosed` is true, or null. */
   readonly autoCloseReason: string | null;
-  /** True when this parent groups similar review to-dos behind a collapsed summary row. */
+  /** True for a group of related review to-dos. */
   readonly reviewGroup: boolean;
-  /** Parent title when detached into another section (such as a review sub-to-do under an open parent). */
-  readonly detachedParentTitle?: string | null;
+  /** A read-only ancestor shown to locate review items from another section. */
+  readonly contextOnly?: true;
   /** In the bot's order. */
   readonly children: ReadonlyArray<BotTodo>;
 }
 
 export interface BotTodoTree {
+  /** Unfinished trees before separating review items, used for pending changes. */
+  readonly activeRoots: ReadonlyArray<BotTodo>;
   /** Trees with open work left, in the bot's order. */
   readonly open: ReadonlyArray<BotTodo>;
   /** Trees finished by the bot and waiting for the user to check and close, in the bot's order. */
@@ -152,79 +154,63 @@ const allBotTodosClosed = (todo: BotTodo): boolean =>
 const hasOpenBotTodo = (todo: BotTodo): boolean =>
   isBotTodoOpen(todo.status) || todo.children.some(hasOpenBotTodo);
 
-const hasReviewBotTodo = (todo: BotTodo): boolean =>
-  isBotTodoReview(todo.status) || todo.children.some(hasReviewBotTodo);
-
-/** Detaches cancelled subtrees with no open or review work from a parent into `detachedClosed`. */
-function detachCancelledSubtrees(todo: BotTodo, detachedClosed: BotTodo[]): BotTodo {
-  const kept: BotTodo[] = [];
-  for (const child of todo.children) {
-    if (child.status === "cancelled" && allBotTodosClosed(child)) {
-      detachedClosed.push(child);
-    } else {
-      kept.push(detachCancelledSubtrees(child, detachedClosed));
-    }
-  }
-  return kept.length === todo.children.length ? todo : { ...todo, children: kept };
-}
-
-/**
- * Extracts review subtrees (with no open work) and all-closed cancelled subtrees from a parent so
- * review items surface in Waiting for review and deleted children leave Open to-dos.
- */
-function detachReviewAndCancelledSubtrees(
-  todo: BotTodo,
-  detachedReview: BotTodo[],
-  detachedClosed: BotTodo[],
-): BotTodo {
-  const kept: BotTodo[] = [];
-  for (const child of todo.children) {
-    if (child.status === "cancelled" && allBotTodosClosed(child)) {
-      detachedClosed.push(child);
-    } else if (!hasOpenBotTodo(child) && hasReviewBotTodo(child)) {
-      if (isBotTodoReview(child.status)) {
-        const cleaned = detachCancelledSubtrees(child, detachedClosed);
-        detachedReview.push({
-          ...cleaned,
-          detachedParentTitle: cleaned.detachedParentTitle ?? todo.title,
-        });
-      } else {
-        const stripped = detachReviewAndCancelledSubtrees(child, detachedReview, detachedClosed);
-        if (stripped.status === "cancelled" && allBotTodosClosed(stripped)) {
-          detachedClosed.push(stripped);
-        } else {
-          kept.push(stripped);
-        }
-      }
-    } else {
-      kept.push(detachReviewAndCancelledSubtrees(child, detachedReview, detachedClosed));
-    }
-  }
-  return kept.length === todo.children.length ? todo : { ...todo, children: kept };
-}
-
-function partitionBotTodoRoots(roots: ReadonlyArray<BotTodo>): {
-  readonly open: BotTodo[];
-  readonly review: BotTodo[];
-  readonly closed: BotTodo[];
-} {
+function partitionBotTodoRoots(
+  trees: ReadonlyArray<BotTodo>,
+  previousClosed: ReadonlyArray<BotTodo> = [],
+): BotTodoTree {
   const open: BotTodo[] = [];
   const review: BotTodo[] = [];
   const closed: BotTodo[] = [];
-  for (const root of roots) {
-    if (allBotTodosClosed(root)) {
-      closed.push(root);
-    } else if (!hasOpenBotTodo(root)) {
-      if (isBotTodoReview(root.status)) {
-        review.push(detachCancelledSubtrees(root, closed));
-      } else {
-        closed.push(detachReviewAndCancelledSubtrees(root, review, closed));
-      }
-    } else {
-      open.push(detachReviewAndCancelledSubtrees(root, review, closed));
+
+  const detachCancelled = (todo: BotTodo): BotTodo => {
+    if (allBotTodosClosed(todo)) return todo;
+    const children: BotTodo[] = [];
+    for (const child of todo.children) {
+      if (child.status === "cancelled" && allBotTodosClosed(child)) closed.push(child);
+      else children.push(detachCancelled(child));
+    }
+    return { ...todo, children };
+  };
+
+  const split = (todo: BotTodo, waiting: BotTodo[]): BotTodo | null => {
+    if (allBotTodosClosed(todo)) return todo;
+    if (isBotTodoReview(todo.status) && !hasOpenBotTodo(todo)) {
+      waiting.push(todo);
+      return null;
+    }
+    const kept: BotTodo[] = [];
+    const childReviews: BotTodo[] = [];
+    for (const child of todo.children) {
+      const remaining = split(child, childReviews);
+      if (remaining !== null) kept.push(remaining);
+    }
+    if (childReviews.length > 0) {
+      waiting.push({ ...todo, contextOnly: true, reviewGroup: false, children: childReviews });
+    }
+    return { ...todo, children: kept };
+  };
+
+  const activeRoots: BotTodo[] = [];
+  for (const tree of trees) {
+    if (allBotTodosClosed(tree)) {
+      closed.push(tree);
+      continue;
+    }
+    const root = detachCancelled(tree);
+    activeRoots.push(root);
+    const remaining = split(root, review);
+    if (remaining === null) continue;
+    if (allBotTodosClosed(remaining)) closed.push(remaining);
+    else open.push(remaining);
+  }
+  closed.reverse();
+  if (previousClosed.length > 0) {
+    const placed = new Set(closed.map((todo) => todo.id));
+    for (const todo of previousClosed) {
+      if (!placed.has(todo.id)) closed.push(todo);
     }
   }
-  return { open, review, closed };
+  return { activeRoots, open, review, closed };
 }
 
 /**
@@ -264,12 +250,7 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
     ];
   };
   const roots = [...records.filter(isRoot), ...records].flatMap(place);
-  const { open, review, closed } = partitionBotTodoRoots(roots);
-  return {
-    open,
-    review,
-    closed: closed.reverse(),
-  };
+  return partitionBotTodoRoots(roots);
 }
 
 export interface BotDeletedTodo {
@@ -281,12 +262,14 @@ export interface BotDeletedTodo {
 
 /** Whether this to-do, or any to-do under it, is still unclosed and can be deleted. */
 export function canDeleteBotTodo(todo: BotTodo): boolean {
-  return !isBotTodoClosed(todo.status) || todo.children.some(canDeleteBotTodo);
+  return (
+    !todo.contextOnly && (!isBotTodoClosed(todo.status) || todo.children.some(canDeleteBotTodo))
+  );
 }
 
 /** Whether this to-do is waiting for user review and can be closed as done. */
 export function canCloseBotTodo(todo: BotTodo): boolean {
-  return isBotTodoReview(todo.status);
+  return !todo.contextOnly && isBotTodoReview(todo.status);
 }
 
 /**
@@ -297,7 +280,7 @@ export function collectBotTodosToClose(todo: BotTodo): ReadonlyArray<string> {
   const ids: string[] = [];
   const seen = new Set<string>();
   const visit = (node: BotTodo) => {
-    if (isBotTodoReview(node.status)) {
+    if (canCloseBotTodo(node)) {
       if (!seen.has(node.id)) {
         seen.add(node.id);
         ids.push(node.id);
@@ -315,20 +298,7 @@ export function collectBotTodosToClose(todo: BotTodo): ReadonlyArray<string> {
  * deduplicated. Uses only the parent id for each `reviewGroup` parent.
  */
 export function collectReviewSectionBotTodoIds(tree: BotTodoTree): ReadonlyArray<string> {
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  const visit = (node: BotTodo) => {
-    if (isBotTodoReview(node.status)) {
-      if (!seen.has(node.id)) {
-        seen.add(node.id);
-        ids.push(node.id);
-      }
-      if (node.reviewGroup) return;
-    }
-    for (const child of node.children) visit(child);
-  };
-  for (const root of tree.review) visit(root);
-  return ids;
+  return [...new Set(tree.review.flatMap(collectBotTodosToClose))];
 }
 
 /** Unclosed to-dos closed when deleting `todo`, depth first (itself first, then unclosed descendants). */
@@ -364,8 +334,7 @@ export function openBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
     if (!isBotTodoClosed(todo.status)) ids.add(todo.id);
     for (const child of todo.children) visit(child);
   };
-  for (const root of tree.open) visit(root);
-  for (const root of tree.review) visit(root);
+  for (const root of tree.activeRoots) visit(root);
   return ids;
 }
 
@@ -376,8 +345,7 @@ export function reviewBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
     if (isBotTodoReview(todo.status)) ids.add(todo.id);
     for (const child of todo.children) visit(child);
   };
-  for (const root of tree.open) visit(root);
-  for (const root of tree.review) visit(root);
+  for (const root of tree.activeRoots) visit(root);
   return ids;
 }
 
@@ -414,17 +382,8 @@ export function applyPendingBotTodoDeletes(
       children: nextChildren,
     };
   };
-  const updatedOpen = tree.open.map(mark);
-  const updatedReview = tree.review.map(mark);
-  if (!changed) return tree;
-  const fromOpen = partitionBotTodoRoots(updatedOpen);
-  const fromReview = partitionBotTodoRoots(updatedReview);
-  const newlyClosed = [...fromOpen.closed, ...fromReview.closed];
-  return {
-    open: [...fromOpen.open, ...fromReview.open],
-    review: [...fromOpen.review, ...fromReview.review],
-    closed: [...newlyClosed.reverse(), ...tree.closed],
-  };
+  const roots = tree.activeRoots.map(mark);
+  return changed ? partitionBotTodoRoots(roots, tree.closed) : tree;
 }
 
 /**
@@ -466,17 +425,8 @@ export function applyPendingBotTodoCloses(
       children: nextChildren,
     };
   };
-  const updatedOpen = tree.open.map((root) => mark(root, false));
-  const updatedReview = tree.review.map((root) => mark(root, false));
-  if (!changed) return tree;
-  const fromOpen = partitionBotTodoRoots(updatedOpen);
-  const fromReview = partitionBotTodoRoots(updatedReview);
-  const newlyClosed = [...fromOpen.closed, ...fromReview.closed];
-  return {
-    open: [...fromOpen.open, ...fromReview.open],
-    review: [...fromOpen.review, ...fromReview.review],
-    closed: [...newlyClosed.reverse(), ...tree.closed],
-  };
+  const roots = tree.activeRoots.map((root) => mark(root, false));
+  return changed ? partitionBotTodoRoots(roots, tree.closed) : tree;
 }
 
 export type BotTodoCounts = Readonly<Record<KnownBotTodoStatus, number>> & {
@@ -517,8 +467,7 @@ export function countReviewBotTodosInTrees(trees: ReadonlyArray<BotTodo>): numbe
   const visit = (todo: BotTodo): number => {
     let childReviews = 0;
     for (const child of todo.children) childReviews += visit(child);
-    const selfReview =
-      isBotTodoReview(todo.status) && !(todo.reviewGroup && childReviews > 0) ? 1 : 0;
+    const selfReview = canCloseBotTodo(todo) && !(todo.reviewGroup && childReviews > 0) ? 1 : 0;
     count += selfReview;
     return selfReview + childReviews;
   };
@@ -540,7 +489,7 @@ export function countClosedBotTodosInTrees(trees: ReadonlyArray<BotTodo>): numbe
 /** Total review to-dos across the tree (both Waiting for review and any review parent with open children). */
 export function countReviewBotTodos(tree: BotTodoTree | null): number {
   if (tree === null) return 0;
-  return countReviewBotTodosInTrees(tree.open) + countReviewBotTodosInTrees(tree.review);
+  return countReviewBotTodosInTrees(tree.activeRoots);
 }
 
 /** How many non-synthetic to-dos of each status `trees` holds, excluding `reviewGroup` headers over children. */
@@ -555,7 +504,7 @@ export function countBotTodoSummary(trees: ReadonlyArray<BotTodo>): BotTodoCount
     unknown: 0,
   };
   const visit = (todo: BotTodo) => {
-    if (!(todo.reviewGroup && todo.children.length > 0)) {
+    if (!todo.contextOnly && !(todo.reviewGroup && todo.children.length > 0)) {
       if (isKnownBotTodoStatus(todo.status)) counts[todo.status] += 1;
       else counts.unknown += 1;
     }
@@ -590,9 +539,12 @@ export function isBotTodoCollapsedByDefault(
     todo.reviewGroup &&
     reviewGroupDepth <= BOT_TODO_MAX_REVIEW_GROUP_DEPTH &&
     todo.children.length > 0 &&
-    !hasOpenBotTodo(todo)
+    allBotTodosClosed(todo)
   );
 }
+
+export const botTodoRowKey = (todo: BotTodo) =>
+  todo.contextOnly ? `review-path:${todo.id}` : todo.id;
 
 /** Whether `todo`'s children are currently hidden. */
 export function isBotTodoCollapsed(
@@ -604,7 +556,7 @@ export function isBotTodoCollapsed(
   if (todo.children.length === 0) return false;
   return isBotTodoCollapsedByDefault(todo, reviewGroupDepth)
     ? !expandedGroups.has(todo.id)
-    : collapsed.has(todo.id);
+    : collapsed.has(botTodoRowKey(todo));
 }
 
 export interface BotTodoRowPresentation {
@@ -614,7 +566,7 @@ export interface BotTodoRowPresentation {
   readonly depthClamped: boolean;
   /** 1-based visual tier (`1 | 2 | 3`) when `todo` renders as a review-group row, else `null`. */
   readonly reviewGroupLevel: BotTodoReviewGroupLevel | null;
-  /** Parent title breadcrumb when detached or depth-clamped, else `null`. */
+  /** Parent title when the row is at the indent limit. */
   readonly parentLabel: string | null;
 }
 
@@ -640,9 +592,7 @@ export function resolveBotTodoRowPresentation(input: {
     reviewGroupLevel: isBotTodoReviewGroupRow(input.todo)
       ? clampReviewGroupLevel(Math.max(1, input.reviewGroupDepth))
       : null,
-    parentLabel: depthClamped
-      ? (input.parent?.title ?? null)
-      : (input.todo.detachedParentTitle ?? null),
+    parentLabel: depthClamped ? (input.parent?.title ?? null) : null,
   };
 }
 
@@ -779,7 +729,7 @@ export function toggleCollapsedBotTodo(
 ): ReadonlyArray<string> {
   const present = new Set<string>();
   const visit = (todo: BotTodo) => {
-    present.add(todo.id);
+    present.add(botTodoRowKey(todo));
     todo.children.forEach(visit);
   };
   tree.open.forEach(visit);

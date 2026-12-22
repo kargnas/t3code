@@ -15,6 +15,7 @@ import {
   BOT_TODO_SUMMARY_ORDER,
   botQuestionKey,
   botThreadAgent,
+  botTodoRowKey,
   botTodoRunsFile,
   canCloseBotTodo,
   canDeleteBotTodo,
@@ -539,7 +540,9 @@ function BotWorkBoard({
         if (isBotTodoCollapsedByDefault(targetTodo, reviewGroupDepth)) {
           toggleExpandedReviewGroup(targetTodo.id);
         } else if (todos !== null) {
-          setCollapsedTodoIds(toggleCollapsedBotTodo(collapsedTodos, targetTodo.id, todos));
+          setCollapsedTodoIds(
+            toggleCollapsedBotTodo(collapsedTodos, botTodoRowKey(targetTodo), todos),
+          );
         }
       }}
       onToggleClosed={toggleExpandedClosedTodos}
@@ -1773,7 +1776,14 @@ function TodoTree(props: {
       : undefined;
   return (
     <li className="list-none">
-      {presentation.reviewGroupLevel !== null ? (
+      {todo.contextOnly ? (
+        <TodoBranchRow
+          branch={todo.title}
+          expanded={expanded}
+          under={under}
+          onToggle={() => onToggle(todo, reviewGroupDepth)}
+        />
+      ) : presentation.reviewGroupLevel !== null ? (
         <ReviewGroupRow
           todo={todo}
           level={presentation.reviewGroupLevel}
@@ -1843,12 +1853,14 @@ function TodoTree(props: {
           ))}
           {closed.length > 0 ? (
             <>
-              <ClosedTodoGroupRow
-                count={closedCount}
-                expanded={closedExpanded}
-                under={closedGroupPresentation?.parentLabel ?? null}
-                onToggle={() => onToggleClosed(todo.id)}
-              />
+              <li className="list-none">
+                <TodoBranchRow
+                  branch={closedCount}
+                  expanded={closedExpanded}
+                  under={closedGroupPresentation?.parentLabel ?? null}
+                  onToggle={() => onToggleClosed(todo.id)}
+                />
+              </li>
               {closedExpanded
                 ? closed.map((child) => (
                     <TodoTree
@@ -2022,49 +2034,53 @@ function ReviewGroupRow(props: {
   );
 }
 
-function ClosedTodoGroupRow(props: {
-  readonly count: number;
+function TodoBranchRow(props: {
+  readonly branch: string | number;
   readonly expanded: boolean;
   readonly under: string | null;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
   return (
-    <li className="list-none">
-      <button
-        type="button"
-        aria-expanded={props.expanded}
-        className="flex w-full min-w-0 cursor-pointer items-center gap-1 rounded-md py-0.5 ps-0.5 pe-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-        onClick={props.onToggle}
-      >
-        <span className="flex size-5 shrink-0 items-center justify-center">
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "size-3 transition-transform motion-reduce:transition-none",
-              props.expanded && "rotate-90",
-            )}
-          />
-        </span>
-        <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
+    <button
+      type="button"
+      aria-expanded={props.expanded}
+      className="flex w-full min-w-0 cursor-pointer items-center gap-1 rounded-md py-0.5 ps-0.5 pe-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      onClick={props.onToggle}
+    >
+      <span className="flex size-5 shrink-0 items-center justify-center">
+        <ChevronRightIcon
+          aria-hidden
+          className={cn(
+            "size-3 transition-transform motion-reduce:transition-none",
+            props.expanded && "rotate-90",
+          )}
+        />
+      </span>
+      <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
+        {typeof props.branch === "string" ? (
+          <ListTreeIcon aria-hidden className="size-3.5" />
+        ) : (
           <CircleCheckIcon aria-hidden className={cn("size-3", TODO_TONES.done)} />
-        </span>
-        <span className="min-w-0 flex-1 truncate ps-1 leading-4 tabular-nums">
-          {gt({
-            context: "toggle label for folded completed sub-to-dos",
-          })`${{ count: props.count }} completed`}
-        </span>
-        {props.under === null ? null : (
-          <span
-            aria-hidden
-            className="flex min-w-0 max-w-28 shrink items-center gap-1 text-2xs font-normal text-muted-foreground"
-          >
-            <CornerDownRightIcon className="size-3 shrink-0" />
-            <span className="truncate">{props.under}</span>
-          </span>
         )}
-      </button>
-    </li>
+      </span>
+      <span className="min-w-0 flex-1 truncate ps-1 leading-4 tabular-nums">
+        {typeof props.branch === "string"
+          ? props.branch
+          : gt({
+              context: "toggle label for folded completed sub-to-dos",
+            })`${{ count: props.branch }} completed`}
+      </span>
+      {props.under === null ? null : (
+        <span
+          aria-hidden
+          className="flex min-w-0 max-w-28 shrink items-center gap-1 text-2xs font-normal text-muted-foreground"
+        >
+          <CornerDownRightIcon className="size-3 shrink-0" />
+          <span className="truncate">{props.under}</span>
+        </span>
+      )}
+    </button>
   );
 }
 

@@ -744,19 +744,17 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   await userEvent.click(screen.getByRole("tab", { name: /To-dos · 2/ }));
   await expect.element(screen.getByText("Verify Windows glass fallback")).toBeVisible();
   await expect.element(screen.getByText("PR #137 cleanup items")).toBeVisible();
-  await expect.element(screen.getByText("2 items")).toBeVisible();
+  await expect.element(screen.getByText("2 items").first()).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Close all" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Don't send" }).query()).toBeNull();
 
-  // Expanding levels 1 -> 2 -> 3 reveals nested groups, leaf items, and an auto-expanded level-4
-  // overflow group clamped at indent 3.
+  await userEvent.click(screen.getByRole("button", { name: /^PR #137 cleanup items/ }));
+  expect(screen.getByText("Client runtime refactors").query()).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: /^PR #137 cleanup items/ }));
   await expect.element(screen.getByText("Client runtime refactors")).toBeVisible();
   expect(document.querySelector('[data-review-group-level="2"]')).not.toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: /^Client runtime refactors/ }));
   await expect.element(screen.getByText("Bot state extraction")).toBeVisible();
   expect(document.querySelector('[data-review-group-level="3"]')).not.toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: /^Bot state extraction/ }));
   await expect.element(screen.getByText("Extract shared bot state helpers")).toBeVisible();
   await expect.element(screen.getByText("Unify bot token rollup helpers")).toBeVisible();
   const maxIndent = Math.max(

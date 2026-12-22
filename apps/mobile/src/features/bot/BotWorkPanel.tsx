@@ -22,6 +22,7 @@ import {
   botMessageSourceId,
   botQuestionKey,
   botThreadAgent,
+  botTodoRowKey,
   canCloseBotTodo,
   canDeleteBotTodo,
   collectReopenedRemoteTaskIds,
@@ -810,9 +811,9 @@ export function BotWorkContent(props: {
         add(
           todoRows,
           `todo-closed:${row.parent.id}`,
-          <ClosedTodoGroupRow
+          <TodoBranchRow
             indentLevel={closedPresentation.indentLevel}
-            count={row.count}
+            branch={row.count}
             expanded={row.expanded}
             under={closedPresentation.parentLabel}
             onToggle={() => toggleExpandedClosedTodos(row.parent.id)}
@@ -837,9 +838,23 @@ export function BotWorkContent(props: {
         if (isBotTodoCollapsedByDefault(todo, reviewGroupDepth)) {
           toggleExpandedReviewGroup(todo.id);
         } else {
-          toggleTodo(todo.id);
+          toggleTodo(botTodoRowKey(todo));
         }
       };
+      if (todo.contextOnly) {
+        add(
+          todoRows,
+          botTodoRowKey(todo),
+          <TodoBranchRow
+            indentLevel={presentation.indentLevel}
+            branch={todo.title}
+            expanded={!isCollapsed}
+            under={presentation.parentLabel}
+            onToggle={onToggleRow}
+          />,
+        );
+        continue;
+      }
       const closeable = canCloseBotTodo(todo);
       const onCloseRow = closeable ? () => handleCloseTodo(todo) : undefined;
       const onMentionRow = closeable ? () => handleMentionTodo(todo) : undefined;
@@ -1334,15 +1349,18 @@ const TODO_ICON: Readonly<Record<KnownBotTodoStatus, readonly [AppSymbolName, st
 const todoIconOf = (status: BotTodoStatus): readonly [AppSymbolName, string] =>
   isKnownBotTodoStatus(status) ? TODO_ICON[status] : ["circle.dashed", "accent-icon-subtle"];
 
-function ClosedTodoGroupRow(props: {
+function TodoBranchRow(props: {
   readonly indentLevel: number;
-  readonly count: number;
+  readonly branch: string | number;
   readonly expanded: boolean;
   readonly under: string | null;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
-  const [icon, tint] = TODO_ICON.done;
+  const [icon, tint] =
+    typeof props.branch === "string"
+      ? (["list.bullet.indent", "accent-icon-muted"] as const)
+      : TODO_ICON.done;
   const levels = props.indentLevel;
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [
@@ -1354,7 +1372,7 @@ function ClosedTodoGroupRow(props: {
     ],
   }));
   return (
-    <View className="min-h-9 flex-row py-1.5" style={{ paddingLeft: levels * TODO_INDENT }}>
+    <View className="flex-row py-1.5" style={{ paddingLeft: levels * TODO_INDENT }}>
       {Array.from({ length: levels }, (_, level) => (
         <View
           key={level}
@@ -1366,10 +1384,10 @@ function ClosedTodoGroupRow(props: {
       ))}
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={typeof props.branch === "string" ? props.branch : undefined}
         accessibilityState={{ expanded: props.expanded }}
-        hitSlop={{ top: 4, bottom: 4 }}
         onPress={props.onToggle}
-        className="-my-1.5 flex-1 flex-row items-center py-1.5 active:opacity-60"
+        className="-my-1.5 min-h-[46px] flex-1 flex-row items-center py-1.5 active:opacity-60"
       >
         <View className="h-5 flex-row items-center gap-2 pr-2.5">
           <View className="w-5 items-center">
@@ -1385,9 +1403,11 @@ function ClosedTodoGroupRow(props: {
           numberOfLines={1}
           className="min-w-0 flex-1 font-t3-medium text-xs tabular-nums text-foreground-muted"
         >
-          {gt({
-            context: "toggle label for folded completed sub-to-dos",
-          })`${{ count: props.count }} completed`}
+          {typeof props.branch === "string"
+            ? props.branch
+            : gt({
+                context: "toggle label for folded completed sub-to-dos",
+              })`${{ count: props.branch }} completed`}
         </Text>
         {props.under === null ? null : (
           <View className="ml-2 max-w-28 shrink flex-row items-center gap-1">
@@ -1770,7 +1790,7 @@ function TodoRow(props: {
       onPress={() => setTextOpen(!textOpen)}
       className={cn(
         "active:opacity-70",
-        closed ? "-my-1.5 justify-center gap-0.5 py-1.5" : "-my-2.5 gap-1 py-2.5",
+        closed ? "-my-1.5 justify-center gap-0.5 py-1.5" : "min-h-[46px] gap-1 py-2.5",
       )}
     >
       <View className={cn("flex-row gap-1.5", textOpen ? "items-start" : "items-center")}>
@@ -1874,7 +1894,7 @@ function TodoRow(props: {
           {marker}
         </Pressable>
       )}
-      <View className="min-w-0 flex-1">
+      <View className={cn("min-w-0 flex-1", !closed && "-my-2.5")}>
         {menuActions.length === 0 ? (
           content
         ) : (
@@ -1891,25 +1911,24 @@ function TodoRow(props: {
         )}
       </View>
       {onClose === undefined ? null : (
-        <View className="shrink-0 pl-2">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Close ${{ title: todo.title }}`}
-            accessibilityState={{ disabled: !canClose }}
-            disabled={!canClose}
-            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-            onPress={onClose}
-            className={cn(
-              "flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-1 active:opacity-70",
-              !canClose && "opacity-50",
-            )}
-          >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Close ${{ title: todo.title }}`}
+          accessibilityState={{ disabled: !canClose }}
+          disabled={!canClose}
+          onPress={onClose}
+          className={cn(
+            "-my-2.5 min-h-[46px] shrink-0 self-start justify-center pl-2 active:opacity-70",
+            !canClose && "opacity-50",
+          )}
+        >
+          <View className="flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-1">
             <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
             <Text className="font-t3-medium text-xs text-foreground">
               {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
             </Text>
-          </Pressable>
-        </View>
+          </View>
+        </Pressable>
       )}
     </View>
   );
