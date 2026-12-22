@@ -1,26 +1,26 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-agents";
 import {
   BOT_QUESTIONS_FILE,
-  botAnswersTurnInput,
   botMessageSourceId,
-  botQuestionAnswer,
   botQuestionAnswersSendingAtom,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionKey,
+  botQuestionRows,
   botQuestionsByMessage,
   botQuestionsWaiting,
   botTodoFileRevisionAtom,
   findBotQuestionMessage,
-  formatBotQuestionAnswers,
-  withBotAnswersSent,
+  isDeclinedBotQuestion,
+  pendingBotQuestionDrafts,
+  sendBotQuestionAnswers,
   withoutBotAnswersSent,
+  type BotAnswerBatch,
   type BotQuestion,
   type BotQuestionDraft,
-  type BotQuestionDrafts,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -43,7 +43,7 @@ import {
   MessageSquareTextIcon,
   SendIcon,
 } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useContext, useId, useState, type ReactNode } from "react";
 
 import { jumpToBotMessage } from "../../botMessageJump";
 import { cn, newMessageId } from "../../lib/utils";
@@ -165,44 +165,27 @@ export function useBotQuestionAnswers(input: {
   const m = useMessages();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const drafts = useAtomValue(botQuestionDraftsAtom(environmentId));
+  const registry = useContext(RegistryContext);
   const setDrafts = useAtomSet(botQuestionDraftsAtom(environmentId));
   const sending = useAtomValue(botQuestionAnswersSendingAtom(environmentId));
-  const setSending = useAtomSet(botQuestionAnswersSendingAtom(environmentId));
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [failure, setFailure] = useState<string | null>(null);
-  const isSent = (question: BotQuestion) =>
-    drafts.get(botQuestionKey(question))?.sent !== undefined;
-  const open = shown.filter((question) => !isSent(question));
-  const answers = open.flatMap((question) => {
-    const answer = botQuestionAnswer(question, drafts.get(botQuestionKey(question)));
-    return answer === null ? [] : [{ question, answer }];
-  });
+  const { visible, open, sent, answers } = botQuestionRows(shown, drafts);
 
-  // Drafts of the questions the bot has closed go with the next change.
-  const editDrafts = (edit: (current: BotQuestionDrafts) => BotQuestionDrafts) => {
-    const pendingKeys = new Set(pending.map(botQuestionKey));
-    setDrafts((current) => edit(new Map([...current].filter(([key]) => pendingKeys.has(key)))));
-  };
   const unlock = (keys: ReadonlyArray<string>) =>
     setDrafts((current) => withoutBotAnswersSent(current, keys));
-  const send = async () => {
-    if (botShell === null || answers.length === 0) return;
-    const batch = answers;
-    // Locked before the request, so no view, not even one opened meanwhile, sends it twice.
-    editDrafts((current) => withBotAnswersSent(current, batch));
-    setSending(true);
+  const send = async (batch: BotAnswerBatch) => {
+    if (!canOperate || botShell === null || sending) return;
     setFailure(null);
-    const result = await startTurn({
-      environmentId,
-      input: botAnswersTurnInput({
-        shell: botShell,
-        messageId: newMessageId(),
-        text: formatBotQuestionAnswers(batch),
-      }),
+    const result = await sendBotQuestionAnswers({
+      registry,
+      shell: botShell,
+      pending,
+      messageId: newMessageId(),
+      batch,
+      startTurn,
     });
-    setSending(false);
-    if (result._tag === "Success") return;
-    unlock(batch.map(({ question }) => botQuestionKey(question)));
+    if (result === null || result._tag === "Success") return;
     if (!isAtomCommandInterrupted(result)) {
       setFailure(
         thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Could not send the answers.`,
@@ -213,20 +196,25 @@ export function useBotQuestionAnswers(input: {
   return {
     drafts,
     open,
-    sent: shown.filter(isSent),
+    visible,
+    sent,
     count: answers.length,
     sending,
     failure,
     /** For every question's controls: a send in flight anywhere holds them all. */
-    disabled: !canOperate || sending,
+    disabled: !canOperate || botShell === null || sending,
     canSend: canOperate && botShell !== null && answers.length > 0 && !sending,
     editDraft: (question: BotQuestion, change: BotQuestionDraft) =>
-      editDrafts((current) => {
+      setDrafts((current) => {
         const key = botQuestionKey(question);
-        return new Map(current).set(key, { ...current.get(key), ...change });
+        return pendingBotQuestionDrafts(current, pending).set(key, {
+          ...current.get(key),
+          ...change,
+        });
       }),
     unlock,
-    send,
+    send: () => send(answers),
+    decline: (question: BotQuestion) => send([{ question, declined: true }]),
   };
 }
 
@@ -294,13 +282,14 @@ export function BotQuestionCard({
     botRef,
     botShell,
     pending: groups?.pending ?? NO_QUESTIONS,
-    shown: questions.filter((question) => question.status === "pending"),
+    shown: questions,
   });
+  if (answers.visible.length === 0) return null;
   const compact = surface === "floating";
   const content = (
     <>
       <ul className="m-0 flex list-none flex-col divide-y divide-border/60 p-0">
-        {questions.map((question) =>
+        {answers.visible.map((question) =>
           question.status === "pending" ? (
             <PendingQuestionRow
               key={botQuestionKey(question)}
@@ -549,8 +538,8 @@ export function PendingQuestionRow({
               aria-label={gt`Your own answer`}
               onChange={(event) => onChange({ custom: event.currentTarget.value })}
             />
-            <span className="flex items-center gap-1.5">
-              <span className="min-w-0 flex-1 text-2xs text-muted-foreground tabular-nums">
+            <span className="flex flex-wrap items-center justify-end gap-1.5">
+              <span className="me-auto text-2xs text-muted-foreground tabular-nums">
                 <RelativeTimeLabel timestamp={question.askedAt} />
               </span>
               <Button
@@ -560,6 +549,15 @@ export function PendingQuestionRow({
                 onClick={() => onChange({ skipped: true })}
               >
                 {gt`Answer later`}
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-describedby={textId}
+                disabled={disabled}
+                onClick={() => void answers.decline(question)}
+              >
+                {gt({ context: "decline a bot question" })`Decline`}
               </Button>
             </span>
           </>
@@ -602,13 +600,15 @@ export function ClosedQuestionRow({
         </span>
         <span className="flex min-w-0 items-start gap-1.5 text-2xs text-muted-foreground">
           <span className="min-w-0 flex-1 wrap-anywhere">
-            {cancelled
-              ? question.closeReason === null
-                ? gt`Cancelled`
-                : gt`Cancelled: ${{ reason: question.closeReason }}`
-              : question.answer === null
-                ? gt`Answered`
-                : gt`Answer: ${{ answer: question.answer }}`}
+            {isDeclinedBotQuestion(question)
+              ? gt({ context: "the user declined a bot question" })`Declined`
+              : cancelled
+                ? question.closeReason === null
+                  ? gt`Cancelled`
+                  : gt`Cancelled: ${{ reason: question.closeReason }}`
+                : question.answer === null
+                  ? gt`Answered`
+                  : gt`Answer: ${{ answer: question.answer }}`}
           </span>
           <span className="shrink-0 tabular-nums">
             <RelativeTimeLabel timestamp={question.resolvedAt ?? question.askedAt} />

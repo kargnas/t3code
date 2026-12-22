@@ -2703,7 +2703,7 @@ function BotQuestionsPage(props: {
       "note:questions",
       <Note>{gt`The question list has a format this version cannot read.`}</Note>,
     );
-  } else if (pending.length + closed.length === 0) {
+  } else if (answers.visible.length + closed.length === 0) {
     add("note:questions", <Note>{gt`The bot has no questions for you.`}</Note>);
   }
 

@@ -836,18 +836,20 @@ export interface BotQuestionDraft {
   readonly custom?: string;
   /** Left out of the next send. */
   readonly skipped?: boolean;
-  /** The answer already sent, kept until the bot's list closes the question. */
-  readonly sent?: string;
+  /** A sent answer, or null for a decline, until the bot records it. */
+  readonly sent?: string | null;
 }
 
-type BotAnswerBatch = ReadonlyArray<{ readonly question: BotQuestion; readonly answer: string }>;
+export type BotAnswerBatch = ReadonlyArray<
+  { readonly question: BotQuestion } & ({ readonly answer: string } | { readonly declined: true })
+>;
 
 /** Locks a batch as sent and keeps each question's picks, so a failed send can give them back. */
 export function withBotAnswersSent(drafts: BotQuestionDrafts, batch: BotAnswerBatch) {
   const next = new Map(drafts);
-  for (const { question, answer } of batch) {
-    const key = botQuestionKey(question);
-    next.set(key, { ...next.get(key), sent: answer });
+  for (const item of batch) {
+    const key = botQuestionKey(item.question);
+    next.set(key, { ...next.get(key), sent: "answer" in item ? item.answer : null });
   }
   return next;
 }
@@ -863,6 +865,14 @@ export function withoutBotAnswersSent(drafts: BotQuestionDrafts, keys: Iterable<
 }
 
 export type BotQuestionDrafts = ReadonlyMap<string, BotQuestionDraft>;
+
+export function pendingBotQuestionDrafts(
+  drafts: BotQuestionDrafts,
+  pending: ReadonlyArray<BotQuestion>,
+) {
+  const keys = new Set(pending.map(botQuestionKey));
+  return new Map([...drafts].filter(([key]) => keys.has(key)));
+}
 
 /** Kept for the session, so closing the bot's pane or drawer keeps the owner's picks. */
 export const botQuestionDraftsAtom = Atom.family((_environmentId: EnvironmentId) =>
@@ -888,6 +898,64 @@ export function botQuestionAnswer(
   if (custom.length > 0) return custom;
   const choice = draft?.choice ?? question.recommended;
   return choice !== null && question.options.includes(choice) ? choice : null;
+}
+
+const BOT_DECLINED = "거절함";
+
+export const isDeclinedBotQuestion = (question: BotQuestion) =>
+  question.status === "cancelled" && question.closeReason?.includes(BOT_DECLINED) === true;
+
+export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, drafts: BotQuestionDrafts) {
+  const draft = (question: BotQuestion) => drafts.get(botQuestionKey(question));
+  const visible = shown.filter((question) =>
+    question.status === "pending"
+      ? draft(question)?.sent !== null
+      : !isDeclinedBotQuestion(question),
+  );
+  const pending = visible.filter((question) => question.status === "pending");
+  const open = pending.filter((question) => draft(question)?.sent === undefined);
+  const sent = pending.filter((question) => draft(question)?.sent !== undefined);
+  const answers = open.flatMap((question) => {
+    const answer = botQuestionAnswer(question, draft(question));
+    return answer === null ? [] : [{ question, answer }];
+  });
+  return { visible, open, sent, answers };
+}
+
+export async function sendBotQuestionAnswers(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly shell: EnvironmentThreadShell;
+  readonly pending: ReadonlyArray<BotQuestion>;
+  readonly messageId: MessageId;
+  readonly batch: BotAnswerBatch;
+  readonly startTurn: (args: {
+    readonly environmentId: EnvironmentId;
+    readonly input: StartThreadTurnInput;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+}) {
+  const { registry, shell, batch, messageId } = input;
+  const { environmentId } = shell;
+  const sending = botQuestionAnswersSendingAtom(environmentId);
+  const drafts = botQuestionDraftsAtom(environmentId);
+  if (batch.length === 0 || registry.get(sending)) return null;
+  const current = pendingBotQuestionDrafts(registry.get(drafts), input.pending);
+  const keys = batch.map(({ question }) => botQuestionKey(question));
+  if (keys.some((key) => current.get(key)?.sent !== undefined)) return null;
+
+  registry.set(sending, true);
+  registry.set(drafts, withBotAnswersSent(current, batch));
+  let delivered = false;
+  try {
+    const result = await input.startTurn({
+      environmentId,
+      input: botAnswersTurnInput({ shell, messageId, text: formatBotQuestionAnswers(batch) }),
+    });
+    delivered = result._tag === "Success";
+    return result;
+  } finally {
+    if (!delivered) registry.set(drafts, withoutBotAnswersSent(registry.get(drafts), keys));
+    registry.set(sending, false);
+  }
 }
 
 // The bot's prompt hook finds this message by its marker line, not the prompt's first line, since
@@ -939,9 +1007,12 @@ export function appendBotTodoMention(
 export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
   return [
     BOT_ANSWERS_MARKER,
-    ...answers.map(({ question, answer }) => `- ${oneLine(question.text)} → ${oneLine(answer)}`),
+    ...answers.map(
+      (item) =>
+        `- ${oneLine(item.question.text)} → ${"answer" in item ? oneLine(item.answer) : BOT_DECLINED}`,
+    ),
     JSON.stringify({
-      answers: answers.map(({ question, answer }) => ({ id: question.id, answer })),
+      answers: answers.map(({ question, ...response }) => ({ id: question.id, ...response })),
     }),
   ].join("\n");
 }
@@ -1012,7 +1083,7 @@ export function parseBotDeletedTodosMessage(
  * as an attachment of that turn, which the bot's prompt hook never sees, so the answers wait for
  * the running turn to end and start the next one.
  */
-export function botAnswersTurnInput(input: {
+function botAnswersTurnInput(input: {
   readonly shell: EnvironmentThreadShell;
   readonly messageId: MessageId;
   readonly text: string;
