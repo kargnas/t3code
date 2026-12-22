@@ -16,7 +16,11 @@ import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation"
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  bareUrlText,
+  literalFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -866,14 +870,23 @@ const link = (href: string, label: string, properties: Element["properties"] = {
 function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
-  for (const { index, path } of absoluteFilePathMatches(value)) {
+  const matches = absoluteFilePathMatches(value);
+  // Words leaves [https://…] as plain text when it isn't a Markdown link or reference.
+  if (/\[https?:\/\//i.test(value)) {
+    for (const match of value.matchAll(/\[(https?:\/\/[^\s<>[\]"\\]+)\](?![[(])/gi)) {
+      matches.push({ index: match.index + 1, path: bareUrlText(match[1]!) });
+    }
+    matches.sort((a, b) => a.index - b.index);
+  }
+  for (const { index, path } of matches) {
+    if (index < offset) continue;
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
     parts.push(
       isWindowsDrivePath(path)
         ? link(driveFileUrl(path), path, { dataBareDrivePath: "" })
-        : link(path, path),
+        : link(/^https?:/i.test(path) ? normalizeUri(path) : path, path),
     );
     offset = index + path.length;
   }
@@ -988,6 +1001,26 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         children: [{ type: "text", value: "Footnotes" }],
       });
     } else if (tagName === "a" && typeof props.href === "string") {
+      const label = child.children[0];
+      if (
+        child.position &&
+        label?.type === "text" &&
+        /^(?:https?:\/\/|www\.)/i.test(label.value) &&
+        sourceOf(child, walk.source) === label.value
+      ) {
+        const url = bareUrlText(label.value);
+        if (url !== label.value) {
+          const tail = label.value.slice(url.length);
+          label.value = url;
+          props.href = /^www\./i.test(url) ? `http://${url}` : url;
+          child.position.end.offset = child.position.start.offset! + url.length;
+          child.position.end.column -= tail.length;
+          (expanded ??= expandChildren(children)).replace(index, [
+            child,
+            { type: "text", value: tail },
+          ]);
+        }
+      }
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
       props.href = path ? driveFileUrl(path) : normalizeUri(props.href);

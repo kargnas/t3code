@@ -1267,6 +1267,38 @@ export function scriptPunctuationAfterAscii(text: string): number {
   return index > 0 && SCRIPT_PUNCTUATION.test(text.charAt(index)) ? index : -1;
 }
 
+const KOREAN_URL_SUFFIX =
+  /^(?:은|는|이|가|을|를|의|에|에도|에는|에서|에서는|으로|로|와|과|도|만|부터|까지|입니다)[。！？]?$/;
+
+/** The URL part of an HTTP autolink, before unmatched delimiters or a Korean suffix. */
+export function bareUrlText(text: string): string {
+  let parentheses = 0;
+  let brackets = 0;
+  let end = text.length;
+  for (const match of text.matchAll(/[()[\]"”]|['’](?=[가-힣]|$)/gu)) {
+    const char = match[0];
+    if (char === "(") parentheses++;
+    if (char === "[") brackets++;
+    if (char === ")") parentheses--;
+    if (char === "]") brackets--;
+    if (parentheses < 0 || brackets < 0 || /["”'’]/.test(char)) {
+      end = match.index;
+      break;
+    }
+  }
+  const url = text.slice(0, end);
+  const suffix = url.search(/[^!-~]/u);
+  if (
+    suffix > 0 &&
+    /[a-zA-Z0-9/]/.test(url[suffix - 1]!) &&
+    KOREAN_URL_SUFFIX.test(url.slice(suffix)) &&
+    !/[?#]/.test(url)
+  ) {
+    return url.slice(0, suffix);
+  }
+  return url;
+}
+
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;

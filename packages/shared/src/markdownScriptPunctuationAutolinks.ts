@@ -1,6 +1,6 @@
 import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } from "mdast";
 import type { Processor, Transformer } from "unified";
-import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
+import { bareUrlText, SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
@@ -149,12 +149,14 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
       splitAtScriptPunctuation(child, source);
       continue;
     }
-    const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
     const label = child.children[0];
-    if (at < 0 || label?.type !== "text") continue;
+    if (label?.type !== "text" || !/^https?:\/\//i.test(child.url) || !isBareLink(child, source))
+      continue;
+    const at = scriptPunctuationIndex(child);
+    const text = bareUrlText(at < 0 ? label.value : label.value.slice(0, at));
+    if (text === label.value) continue;
     // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
     // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
-    const text = label.value.slice(0, at);
     let length = text.search(/[!"'),*.:;?_~]*$/);
     const opens = text.split("(").length - 1;
     let closes = text.slice(0, length).split(")").length - 1;
@@ -185,10 +187,11 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
   return (tree, file) => {
     // Positions skip a leading BOM, so the source they index must too.
     const source = String(file).replace(/^\uFEFF/, "");
-    if (!SCRIPT_PUNCTUATION.test(source)) return;
+    const scriptPunctuation = SCRIPT_PUNCTUATION.test(source);
+    if (!scriptPunctuation && !/(?:https?:\/\/|www\.)/i.test(source)) return;
     const visit = (node: RootContent) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
-        const offsets = scriptPunctuationOffsets(node, source);
+        const offsets = scriptPunctuation ? scriptPunctuationOffsets(node, source) : [];
         if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets);
         splitAtScriptPunctuation(node, source);
       } else if ("children" in node) {

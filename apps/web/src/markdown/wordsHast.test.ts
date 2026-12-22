@@ -120,6 +120,43 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
 ];
 
 describe("wordsHast", () => {
+  it.each([
+    ["AIGO 콘솔(", "https://aigo.sh/console/admin/egress-proxies", ')의 "정상" 초록…'],
+    ["(", "https://a.com/b", ")의"],
+    ["[", "https://a.com/b", "]에서"],
+    ["「", "https://a.com/b", "」는"],
+    ["（", "https://a.com/b", "）"],
+    ['"', "https://a.com/b", '"를'],
+    ["'", "https://a.com/b", "'를"],
+    ["", "https://a.com/b", ","],
+    ["", "https://a.com/b", "."],
+    ["", "https://a.com/b", "。"],
+    ["", "https://a.com/b", "를"],
+    ["", "https://a.com", "에서"],
+    ["", "https://a.com/b", "입니다"],
+    ["", "https://a.com/42", "는"],
+    ["", "https://a.com/", "을"],
+    ["(", "https://en.wikipedia.org/wiki/Foo_(bar)", ")의"],
+    ["", "https://ko.wikipedia.org/wiki/한국어", ""],
+    ["", "https://a.com/search?q=한국", ""],
+    ["", "https://a.com/b의견", ""],
+    ["", "https://a.com/search?q=abc를", ""],
+    ["", "https://a.com/O’Neil", ""],
+  ])("keeps surrounding prose outside the bare URL in %s%s%s", (before, url, after) => {
+    const html = wordsHtml(before + url + after);
+    expect(html).toContain(`<a href="${encodeURI(url)}">${url}</a>`);
+    expect(html.replace(/<[^>]+>/g, "")).toBe(before + url + after);
+  });
+
+  it("keeps explicit link destinations, labels and code literal", () => {
+    const url = "https://a.com/b를";
+    const html = wordsHtml(`[글자](${url}) <${url}> \`${url}\`\n\n~~~\n${url}\n~~~`);
+    expect(html.match(/<a [^>]+>[^<]*<\/a>/g)).toEqual([
+      `<a href="${encodeURI(url)}">글자</a>`,
+      `<a href="${encodeURI(url)}">${url}</a>`,
+    ]);
+  });
+
   it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
   });

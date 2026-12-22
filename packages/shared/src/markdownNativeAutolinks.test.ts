@@ -29,6 +29,7 @@ it("streams to the same output as rewriting each snapshot whole", () => {
   const reply = [
     "Intro https://a.dev/x_ and [PR](https://x.dev/partial\n\n",
     "## Heading https://h.dev\n\n",
+    "콘솔(https://a.dev/page)의 [https://a.dev/b]에서 https://a.dev/42를 확인합니다.\n\n",
     'Text with a < sign\n\nhttps://lt.dev and <img src="https://img.dev\n\n',
     'https://after.dev">\n\n<div>\n\nhttps://inhtml.dev\n\n</div>\n\n',
     "```sh\ncurl https://fenced.dev\n\nhttps://still.fenced\n```\n\n",

@@ -13,6 +13,15 @@ const render = (markdown: string) =>
 describe("bare URLs", () => {
   it.each([
     [
+      'AIGO 콘솔(https://aigo.sh/console/admin/egress-proxies)의 "정상" 초록…',
+      'AIGO 콘솔(<https://aigo.sh/console/admin/egress-proxies>)의 "정상" 초록…',
+    ],
+    ["[https://a.com/b]에서 https://a.com/b를", "[<https://a.com/b>]에서 <https://a.com/b>를"],
+    [
+      '"https://a.com/b"를 https://a.com에서 https://a.com/b입니다',
+      '"<https://a.com/b>"를 <https://a.com>에서 <https://a.com/b>입니다',
+    ],
+    [
       "参考链接：https://github.com/pingdotgg/t3code",
       "参考链接：<https://github.com/pingdotgg/t3code>",
     ],
@@ -49,6 +58,7 @@ describe("bare URLs", () => {
   });
 
   it.each([
+    "[글자](https://a.com/b를) <https://a.com/b를> `https://a.com/b를`\n\n~~~\nhttps://a.com/b를\n~~~",
     "参考：<https://example.com>",
     "[demo](https://demo--app.example.xyz) and `https://demo--app.example.xyz`",
     '<img src="https://example.xyz/a.png?a=',
