@@ -1966,7 +1966,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
   }
 });
 
-it("dims only the conversation history when the desktop floating bot loses focus, restores immediately on hover, and keeps concentric rounded corners", async () => {
+it("dims only the conversation history when the desktop floating bot loses focus, restores immediately on hover, moves from every empty spot of its box, and keeps concentric rounded corners", async () => {
   const idleRaw = makeRawBotShell({ status: "completed", activeRunId: null });
   const shellAtom = Atom.make<EnvironmentThreadShell | null>(
     presentThreadShell(ENVIRONMENT_ID, idleRaw),
@@ -1983,6 +1983,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
   const hideFloatingBot = vi.fn(() => Promise.resolve());
   const setFloatingBotFrame = vi.fn();
   const setFloatingBotMouseMode = vi.fn();
+  const setFloatingBotGesture = vi.fn();
 
   await using stack = new AsyncDisposableStack();
   stack.use(
@@ -1994,6 +1995,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
       hideFloatingBot,
       setFloatingBotFrame,
       setFloatingBotMouseMode,
+      setFloatingBotGesture,
     }),
   );
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
@@ -2160,9 +2162,43 @@ it("dims only the conversation history when the desktop floating bot loses focus
   expect(Number.parseFloat(childWindow.getComputedStyle(feedReveal!).opacity)).toBeCloseTo(1, 2);
   const hoveredFrame = lastGlassFrame();
   expect(hoveredFrame?.historyInactive).toBe(false);
-  expect(setFloatingBotMouseMode).toHaveBeenCalledWith("dock", "capture");
   expect(hoveredFrame?.feedRects[0]?.opacity).toBe(1);
   expect(hoveredFrame?.backdrop?.cornerRadius).toBe(26);
+
+  // While the backdrop shows, the space between and beside the bubbles moves the panel.
+  const bubbles = [
+    ...childWindow.document.querySelectorAll('[data-floating-glass-rect="bubble"]'),
+  ].map((bubble) => bubble.getBoundingClientRect());
+  const box = hoveredFrame!.interactiveRect!;
+  const [above, below] = bubbles.slice(-2);
+  const emptySpots = {
+    between: [below!.left + 4, (above!.bottom + below!.top) / 2],
+    beside: [(below!.right + box.x + box.width) / 2, (below!.top + below!.bottom) / 2],
+    aboveDock: [box.x + 40, (below!.bottom + composerRect.top) / 2],
+    edge: [box.x + 4, (above!.top + above!.bottom) / 2],
+  };
+  for (const [spot, [clientX, clientY]] of Object.entries(emptySpots)) {
+    const target = childWindow.document.elementFromPoint(clientX!, clientY!)!;
+    const press = { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX, clientY };
+    setFloatingBotGesture.mockClear();
+    target.dispatchEvent(new ChildPointerEvent("pointermove", { ...press, buttons: 0 }));
+    target.dispatchEvent(new ChildPointerEvent("pointerdown", { ...press, buttons: 1 }));
+    // The press takes the focus from the composer, whose window may report that later.
+    dockWindow.dispatchEvent(new ChildFocusEvent("blur"));
+    target.dispatchEvent(
+      new ChildPointerEvent("pointermove", { ...press, buttons: 1, clientX: clientX! + 10 }),
+    );
+    target.dispatchEvent(new ChildPointerEvent("pointerup", { ...press, buttons: 0 }));
+    expect(setFloatingBotGesture.mock.calls, spot).toEqual([["move"], [null]]);
+  }
+  expect(setFloatingBotMouseMode).not.toHaveBeenCalledWith("history", "margin");
+  dockWindow.document.documentElement.dispatchEvent(
+    new ChildPointerEvent("pointerenter", {
+      clientX: composerRect.left + 20,
+      clientY: composerRect.top + 10,
+      buttons: 0,
+    }),
+  );
 
   // Leaving while still blurred dims history again without touching the composer.
   dockWindow.document.documentElement.dispatchEvent(
