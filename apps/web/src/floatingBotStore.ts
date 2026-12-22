@@ -13,6 +13,7 @@ import {
   FLOATING_BOT_WIDE_CONTENT_WIDTH,
   floatingBotTargetContentSize,
 } from "./lib/floatingBotSpring";
+import { createWidthBreakpoints } from "./lib/widthBreakpoints";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
@@ -32,6 +33,12 @@ export interface FloatingBotLayer {
   readonly box: HTMLElement;
   readonly root: HTMLElement;
   readonly popups: HTMLElement;
+  /**
+   * The window widths the breakpoints go by. The first leaves out what the work sidebar added, so
+   * opening the sidebar changes neither the chat beside it nor the size of its controls. The second
+   * is the whole window's, for the sidebar.
+   */
+  readonly setBreakpointWidths: (width: number, wide: number) => void;
   readonly stopMirroringStyles: () => void;
 }
 
@@ -49,6 +56,12 @@ interface FloatingBotState {
   readonly workAutoWidened: boolean;
   /** True when opening the work panel heightened a compact window so closing restores height. */
   readonly workAutoHeightened: boolean;
+  /**
+   * The content width the window is on its way to after the work panel opened or closed, until the
+   * page measures it. The panel is laid out for it at once; laid out for the old width first, the
+   * whole conversation would wrap twice.
+   */
+  readonly resizingToWidth: number | null;
   readonly nativeGlassKind: FloatingBotNativeGlassKind;
   readonly surface: FloatingBotSurface | null;
   /** The screen edges a throw left the desktop panel against, showing as a button; null while whole. */
@@ -124,6 +137,7 @@ export const useFloatingBotStore = create<FloatingBotState>(() => ({
   workOpen: initialWorkOpen,
   workAutoWidened: initialWorkOpen && initialSize.width < FLOATING_BOT_WIDE_CONTENT_WIDTH,
   workAutoHeightened: initialWorkOpen && initialSize.height < FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT,
+  resizingToWidth: null,
   nativeGlassKind: "none",
   surface: null,
   stash: null,
@@ -174,7 +188,10 @@ window.desktopBridge?.onFloatingBotComposerOnly?.((composerOnly) => {
   setFloatingBotComposerOnly(composerOnly);
 });
 
-function mirrorFloatingBotStyles(child: Document): () => void {
+function mirrorFloatingBotStyles(
+  child: Document,
+): Pick<FloatingBotLayer, "setBreakpointWidths" | "stopMirroringStyles"> {
+  const breakpoints = createWidthBreakpoints(child);
   const copies = new Map<Node, Node>();
   const syncHead = () => {
     const sources = document.head.querySelectorAll('style, link[rel="stylesheet"]');
@@ -188,10 +205,12 @@ function mirrorFloatingBotStyles(child: Document): () => void {
       const previous = copies.get(source);
       if (previous?.textContent === source.textContent) continue;
       const copy = child.importNode(source, true);
+      if (copy.nodeName === "LINK") copy.addEventListener("load", breakpoints.refresh);
       if (previous) previous.parentNode?.replaceChild(copy, previous);
       else child.head.appendChild(copy);
       copies.set(source, copy);
     }
+    breakpoints.refresh();
   };
   const syncRoot = () => {
     const source = document.documentElement;
@@ -217,10 +236,13 @@ function mirrorFloatingBotStyles(child: Document): () => void {
   headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
   const rootObserver = new MutationObserver(syncRoot);
   rootObserver.observe(document.documentElement, { attributes: true });
-  return () => {
-    headObserver.disconnect();
-    rootObserver.disconnect();
-    stopThemeCss();
+  return {
+    setBreakpointWidths: breakpoints.setWidths,
+    stopMirroringStyles: () => {
+      headObserver.disconnect();
+      rootObserver.disconnect();
+      stopThemeCss();
+    },
   };
 }
 
@@ -261,7 +283,7 @@ async function openFloatingBotLayer(name: string): Promise<FloatingBotLayer | nu
   if (child === null) return null;
 
   makeNodesWithMainDocument(child.document);
-  const stopMirroringStyles = mirrorFloatingBotStyles(child.document);
+  const { setBreakpointWidths, stopMirroringStyles } = mirrorFloatingBotStyles(child.document);
   const closed = new Promise<"closed">((resolve) => {
     child.addEventListener("pagehide", () => resolve("closed"), { once: true });
   });
@@ -276,7 +298,7 @@ async function openFloatingBotLayer(name: string): Promise<FloatingBotLayer | nu
   box.className = "fixed inset-0 overflow-hidden [contain:layout]";
   const root = createContainer(box);
   const popups = createContainer(box);
-  return { name, window: child, box, root, popups, stopMirroringStyles };
+  return { name, window: child, box, root, popups, setBreakpointWidths, stopMirroringStyles };
 }
 
 function closeFloatingBotLayer(layer: FloatingBotLayer) {
@@ -443,19 +465,34 @@ export function setFloatingBotWorkOpen(workOpen: boolean): void {
     workAutoHeightened: nextAutoHeightened,
   });
 
+  const widthChanges = prevTarget.width !== nextTarget.width;
   useFloatingBotStore.setState({
     workOpen,
     workAutoWidened: nextAutoWidened,
     workAutoHeightened: nextAutoHeightened,
+    ...(widthChanges ? { resizingToWidth: nextTarget.width } : {}),
   });
   writeStoredWorkOpen(workOpen);
 
-  if (
-    isElectron &&
-    (prevTarget.width !== nextTarget.width || prevTarget.height !== nextTarget.height)
-  ) {
-    void window.desktopBridge?.resizeFloatingBot?.(nextTarget);
+  if (isElectron && (widthChanges || prevTarget.height !== nextTarget.height)) {
+    void resizeFloatingBotTo(nextTarget);
   }
+}
+
+async function resizeFloatingBotTo(size: FloatingBotContentSize): Promise<void> {
+  await window.desktopBridge?.resizeFloatingBot?.(size);
+  // A small display can leave the window narrower than asked for.
+  const landed = await readFloatingBotContentSize();
+  if (landed !== null && useFloatingBotStore.getState().resizingToWidth === size.width) {
+    useFloatingBotStore.setState({ resizingToWidth: landed.width });
+  }
+}
+
+/** The page has measured the panel at `width`, or gives up waiting for the window to get there. */
+export function settleFloatingBotWidth(width: number | null): void {
+  const { resizingToWidth } = useFloatingBotStore.getState();
+  if (resizingToWidth === null || (width !== null && width !== resizingToWidth)) return;
+  useFloatingBotStore.setState({ resizingToWidth: null });
 }
 
 export function toggleFloatingBotWork(): void {

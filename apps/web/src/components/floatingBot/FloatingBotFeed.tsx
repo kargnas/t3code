@@ -9,12 +9,13 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
 import { AlertCircleIcon, ArrowDownIcon, CheckIcon, CopyIcon, RotateCwIcon } from "lucide-react";
 import {
+  type ComponentProps,
   type CSSProperties,
-  Fragment,
   type ReactNode,
   type Ref,
   type RefObject,
   type WheelEvent as ReactWheelEvent,
+  memo,
   useEffect,
   useId,
   useImperativeHandle,
@@ -97,6 +98,10 @@ const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
 // A run's steps are hidden, so the newest history can hold nothing to show. A feed its messages
 // do not fill keeps loading older turns, one turn a load, up to this many loads per opening.
 const MAX_FILL_LOADS = 8;
+// The newest rows are always laid out: an arrival glides by the height they really have, and a
+// conversation of a few short messages gets its window's height from them. Older rows off screen are
+// skipped, so a sidebar that changes the feed's width does not wrap them all again.
+const ALWAYS_LAID_OUT_ROWS = 16;
 // An arrival glides in on the spring the window opens with, critically damped.
 const GLIDE_RESPONSE_SECONDS = 0.22;
 const GLIDE_RATE = (2 * Math.PI) / GLIDE_RESPONSE_SECONDS;
@@ -113,18 +118,28 @@ interface ScrollAnchorSnapshot {
 // closed panel unmounts its feed, so the place outlives it here, for as long as the page lives.
 const readingPlaces = new Map<string, ScrollAnchorSnapshot>();
 
-// A bubble's top below the top of the view, in layout pixels. Its rect is scaled while the open
-// spring runs and moved while an arrival glides in. The content box is its offset parent.
-function bubbleOffsetInView(scroller: HTMLDivElement, node: HTMLElement): number {
+// A row's top below the top of the view, in layout pixels. Its rect is scaled while the open
+// spring runs and moved while an arrival glides in. The content box is its offset parent. Reads
+// stay on the row, because one inside a skipped row would lay that row out.
+function rowOffsetInView(scroller: HTMLDivElement, node: HTMLElement): number {
   return node.offsetTop - scroller.scrollTop;
 }
 
+// The rows are the content box's own children. Searching the scroller for them would visit every
+// element of the conversation, in each frame of a resize.
+function feedRows(scroller: HTMLDivElement): ReadonlyArray<HTMLElement> {
+  const content = scroller.querySelector("[data-floating-bot-feed-content]");
+  return Array.from(content?.children ?? []).filter(
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement && child.hasAttribute("data-floating-bot-feed-row"),
+  );
+}
+
 function captureTopVisibleBubbleAnchor(scroller: HTMLDivElement): ScrollAnchorSnapshot | null {
-  const nodes = scroller.querySelectorAll<HTMLElement>("[data-floating-bubble-id]");
-  for (const node of nodes) {
-    const offsetTop = bubbleOffsetInView(scroller, node);
+  for (const node of feedRows(scroller)) {
+    const offsetTop = rowOffsetInView(scroller, node);
     if (offsetTop + node.offsetHeight > 1) {
-      const bubbleId = node.getAttribute("data-floating-bubble-id");
+      const bubbleId = node.getAttribute("data-floating-bot-feed-row");
       if (bubbleId) {
         return {
           bubbleId,
@@ -138,19 +153,49 @@ function captureTopVisibleBubbleAnchor(scroller: HTMLDivElement): ScrollAnchorSn
   return null;
 }
 
-function findBubbleElement(scroller: HTMLDivElement, bubbleId: string): HTMLElement | null {
-  const nodes = scroller.querySelectorAll<HTMLElement>("[data-floating-bubble-id]");
-  for (const node of nodes) {
-    if (node.getAttribute("data-floating-bubble-id") === bubbleId) return node;
+function findRowElement(scroller: HTMLDivElement, bubbleId: string): HTMLElement | null {
+  return (
+    feedRows(scroller).find(
+      (node) => node.getAttribute("data-floating-bot-feed-row") === bubbleId,
+    ) ?? null
+  );
+}
+
+/**
+ * Gives the rows a view placed at `row` can show their real heights. Until a row was drawn once it
+ * stands in with a height of its own, and drawing it would push the place away after the scroll.
+ */
+function layOutRowsAround(scroller: HTMLDivElement, row: HTMLElement): void {
+  const rows = feedRows(scroller);
+  const index = rows.indexOf(row);
+  const laidOut: HTMLElement[] = [];
+  const layOut = (next: HTMLElement) => {
+    next.style.contentVisibility = "visible";
+    laidOut.push(next);
+    return next.offsetHeight;
+  };
+  layOut(row);
+  for (const side of [rows.slice(index + 1), rows.slice(0, index).toReversed()]) {
+    let room = scroller.clientHeight;
+    for (const next of side) {
+      if (room <= 0) break;
+      room -= layOut(next);
+    }
   }
-  return null;
+  // A row remembers its height once a frame has drawn it.
+  const view = scroller.ownerDocument.defaultView ?? window;
+  view.requestAnimationFrame(() =>
+    view.requestAnimationFrame(() => {
+      for (const next of laidOut) next.style.contentVisibility = "";
+    }),
+  );
 }
 
 /** False when the anchor's bubble is no longer loaded. */
 function scrollToAnchor(scroller: HTMLDivElement, anchor: ScrollAnchorSnapshot): boolean {
-  const node = findBubbleElement(scroller, anchor.bubbleId);
+  const node = findRowElement(scroller, anchor.bubbleId);
   if (node === null) return false;
-  const delta = bubbleOffsetInView(scroller, node) - anchor.offsetTop;
+  const delta = rowOffsetInView(scroller, node) - anchor.offsetTop;
   if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
   return true;
 }
@@ -161,12 +206,35 @@ interface FeedTail {
   readonly reach: number;
 }
 
-function captureFeedTail(content: HTMLDivElement, dockInset: number): FeedTail | null {
-  const nodes = content.querySelectorAll<HTMLElement>("[data-floating-bubble-id]");
-  const last = nodes[nodes.length - 1];
-  const bubbleId = last?.getAttribute("data-floating-bubble-id");
+function captureFeedTail(
+  scroller: HTMLDivElement,
+  content: HTMLDivElement,
+  dockInset: number,
+): FeedTail | null {
+  const last = feedRows(scroller).at(-1);
+  const bubbleId = last?.getAttribute("data-floating-bot-feed-row");
   if (last === undefined || !bubbleId) return null;
   return { bubbleId, reach: content.offsetHeight - dockInset - last.offsetTop };
+}
+
+/**
+ * The feed's bubbles, derived in a hook of their own. Derived inside the feed they would be used on
+ * both sides of its other hooks, where React Compiler caches nothing, and each scroll flag would
+ * derive and render the whole conversation again.
+ */
+function useFloatingBotBubbles({
+  threadRef,
+  optimisticMessages,
+  pane,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly optimisticMessages: ReadonlyArray<FloatingBotOptimisticMessage>;
+  readonly pane: boolean;
+}): ReadonlyArray<FloatingBotBubble> {
+  const m = useMessages();
+  const visibleTurnItems = useTimelineVisibleTurnItems(threadRef);
+  const bubbles = deriveFloatingBotBubbles({ visibleTurnItems, optimisticMessages, resolve: m });
+  return pane ? bubbles.filter((bubble) => bubble.kind !== "automation") : bubbles;
 }
 
 export function FloatingBotFeed({
@@ -245,7 +313,6 @@ export function FloatingBotFeed({
   readonly onGeometryFrame: () => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const ownerWindow = useOwnerWindow();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const botBubbleThemeStyle = useBotBubbleThemeStyle();
@@ -298,14 +365,7 @@ export function FloatingBotFeed({
   const dockBlurId = `${blurId}-dock-blur`;
   const startBlurId = `${blurId}-start-blur`;
 
-  const derivedBubbles = deriveFloatingBotBubbles({
-    visibleTurnItems,
-    optimisticMessages,
-    resolve: m,
-  });
-  const bubbles = pane
-    ? derivedBubbles.filter((bubble) => bubble.kind !== "automation")
-    : derivedBubbles;
+  const bubbles = useFloatingBotBubbles({ threadRef, optimisticMessages, pane });
   const rawDeliveryStatus = useQuietThreadShellSelector(
     pane ? threadRef : null,
     selectDeliveryStatus,
@@ -315,7 +375,6 @@ export function FloatingBotFeed({
     pane && deliveryStatus !== null
       ? resolveFloatingBotDeliveryStatusBubbleId({ bubbles, visibleTurnItems, deliveryStatus })
       : null;
-  const questionsByMessage = useBotQuestionsByMessage(threadRef);
   const firstBubbleId = bubbles[0]?.id ?? null;
   const firstItemId = visibleTurnItems[0]?.item.id ?? null;
   const lastBubble = bubbles.at(-1);
@@ -470,9 +529,9 @@ export function FloatingBotFeed({
     const content = contentRef.current;
     if (scroller === null || content === null) return;
     const previous = tailRef.current;
-    tailRef.current = captureFeedTail(content, dockInset);
+    tailRef.current = captureFeedTail(scroller, content, dockInset);
     if (!arrival || previous === null) return;
-    const anchor = findBubbleElement(scroller, previous.bubbleId);
+    const anchor = findRowElement(scroller, previous.bubbleId);
     if (anchor === null) return;
     const rise = content.offsetHeight - dockInset - anchor.offsetTop - previous.reach;
     // Offsets are whole pixels of a layout that is not, so one pixel is rounding.
@@ -575,8 +634,10 @@ export function FloatingBotFeed({
   // A place waits for the conversation to load: the feed can mount before its bubbles arrive.
   const restorePendingPlace = useStableCallback((scroller: HTMLDivElement) => {
     const place = pendingPlaceRef.current;
-    if (place === null || scroller.querySelector("[data-floating-bubble-id]") === null) return;
+    if (place === null || feedRows(scroller).length === 0) return;
     pendingPlaceRef.current = null;
+    const row = findRowElement(scroller, place.bubbleId);
+    if (row !== null) layOutRowsAround(scroller, row);
     stickToBottomRef.current = !scrollToAnchor(scroller, place);
   });
 
@@ -671,19 +732,19 @@ export function FloatingBotFeed({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to the message a question asked for once its bubble is drawn, and leaves the end so the feed stays there
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
-    const node =
-      jump === null || scroller === null ? null : findBubbleElement(scroller, jump.itemId);
-    if (node === null || scroller === null) return;
+    const row = jump === null || scroller === null ? null : findRowElement(scroller, jump.itemId);
+    if (row === null || scroller === null) return;
     stickToBottomRef.current = false;
     jumpingToLatestRef.current = false;
     pendingPlaceRef.current = null;
     prependActiveRef.current = false;
     prependAnchorRef.current = null;
+    layOutRowsAround(scroller, row);
     // Instant: a smooth scroll still sits at the end when the scroll flags run, which stick the
     // feed to its end again and cancel the scroll.
-    const offset = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     scroller.scrollTop += offset - scroller.clientHeight / 4;
-    flashBotMessage(node);
+    flashBotMessage(row.querySelector<HTMLElement>("[data-floating-bubble-id]") ?? row);
     onJumped?.();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a jump that arrives before its bubble is drawn lands when the bubbles change
   }, [jump, feedLayoutKey, onJumped]);
@@ -755,7 +816,10 @@ export function FloatingBotFeed({
       updateScrollFlags(scroller);
       onGeometryChange();
     });
+    // A row far from the view is drawn only after the scroll that reached it was measured.
+    content.addEventListener("contentvisibilityautostatechange", onGeometryChange);
     return () => {
+      content.removeEventListener("contentvisibilityautostatechange", onGeometryChange);
       stopContent();
       stopScroller();
       endGlide();
@@ -952,49 +1016,17 @@ export function FloatingBotFeed({
                   </div>
                 </div>
               ) : (
-                bubbles.map((bubble) => {
-                  const questions =
-                    bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
-                  const bubbleDeliveryStatus =
-                    deliveryStatus !== null && bubble.id === deliveryStatusBubbleId
-                      ? deliveryStatus
-                      : null;
-                  const row = (
-                    <FloatingBotBubbleRow
-                      bubble={bubble}
-                      threadRef={threadRef}
-                      workspaceRoot={workspaceRoot}
-                      pane={pane}
-                      timestampFormat={timestampFormat}
-                      onExpandImage={onExpandImage}
-                      onOpenFile={onOpenFile}
-                    />
-                  );
-                  return (
-                    <Fragment key={bubble.id}>
-                      {bubbleDeliveryStatus === null ? (
-                        row
-                      ) : (
-                        <div className="flex w-full max-w-full flex-col items-start gap-1.5">
-                          {row}
-                          <div className="px-1">
-                            <MessageDeliveryStatusLabels
-                              threadRef={threadRef}
-                              status={bubbleDeliveryStatus}
-                            />
-                          </div>
-                        </div>
-                      )}
-                      {questions === undefined ? null : (
-                        <BotQuestionCard
-                          botRef={threadRef}
-                          questions={questions}
-                          surface={pane ? "pane" : "floating"}
-                        />
-                      )}
-                    </Fragment>
-                  );
-                })
+                <FloatingBotFeedRows
+                  bubbles={bubbles}
+                  deliveryStatus={deliveryStatus}
+                  deliveryStatusBubbleId={deliveryStatusBubbleId}
+                  threadRef={threadRef}
+                  workspaceRoot={workspaceRoot}
+                  pane={pane}
+                  timestampFormat={timestampFormat}
+                  onExpandImage={onExpandImage}
+                  onOpenFile={onOpenFile}
+                />
               )}
               {showWorking ? <FloatingBotWorkingBubble /> : null}
               {tail}
@@ -1045,6 +1077,77 @@ export function FloatingBotFeed({
     </div>
   );
 }
+
+/** Apart from the feed, whose scroll flags and dock change while the rows stay as they are. */
+const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
+  bubbles,
+  deliveryStatus,
+  deliveryStatusBubbleId,
+  threadRef,
+  workspaceRoot,
+  pane,
+  timestampFormat,
+  onExpandImage,
+  onOpenFile,
+}: {
+  readonly bubbles: ReadonlyArray<FloatingBotBubble>;
+  readonly deliveryStatus: ComponentProps<typeof MessageDeliveryStatusLabels>["status"] | null;
+  readonly deliveryStatusBubbleId: string | null;
+  readonly threadRef: ScopedThreadRef;
+  readonly workspaceRoot: string | null;
+  readonly pane: boolean;
+  readonly timestampFormat: TimestampFormat;
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onOpenFile: (file: ChatFileAttachment) => void;
+}) {
+  const questionsByMessage = useBotQuestionsByMessage(threadRef);
+  return bubbles.map((bubble, index) => {
+    const questions = bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
+    const bubbleDeliveryStatus = bubble.id === deliveryStatusBubbleId ? deliveryStatus : null;
+    const row = (
+      <FloatingBotBubbleRow
+        bubble={bubble}
+        threadRef={threadRef}
+        workspaceRoot={workspaceRoot}
+        pane={pane}
+        timestampFormat={timestampFormat}
+        onExpandImage={onExpandImage}
+        onOpenFile={onOpenFile}
+      />
+    );
+    return (
+      <div
+        key={bubble.id}
+        data-floating-bot-feed-row={bubble.id}
+        className={cn(
+          "flex shrink-0 flex-col empty:hidden [contain-intrinsic-block-size:auto_--spacing(20)]",
+          pane ? "gap-3" : "gap-1.5",
+          // The clip margin keeps the shadow and the dot that reach past the row.
+          index < bubbles.length - ALWAYS_LAID_OUT_ROWS &&
+            "[content-visibility:auto] [overflow-clip-margin:--spacing(8)]",
+        )}
+      >
+        {bubbleDeliveryStatus === null ? (
+          row
+        ) : (
+          <div className="flex w-full max-w-full flex-col items-start gap-1.5">
+            {row}
+            <div className="px-1">
+              <MessageDeliveryStatusLabels threadRef={threadRef} status={bubbleDeliveryStatus} />
+            </div>
+          </div>
+        )}
+        {questions === undefined ? null : (
+          <BotQuestionCard
+            botRef={threadRef}
+            questions={questions}
+            surface={pane ? "pane" : "floating"}
+          />
+        )}
+      </div>
+    );
+  });
+});
 
 /** Blurs what the feed draws from `top` to `bottom` of its box, or to its end. */
 function FeedBandBlurFilter({
@@ -1142,7 +1245,7 @@ function BotBubbleTimestamp({
   );
 }
 
-function FloatingBotBubbleRow({
+const FloatingBotBubbleRow = memo(function FloatingBotBubbleRow({
   bubble,
   threadRef,
   workspaceRoot,
@@ -1227,7 +1330,7 @@ function FloatingBotBubbleRow({
         />
       );
   }
-}
+});
 
 function BotAttachmentProgress({ id }: { readonly id: string }) {
   const upload = useAttachmentUploadStore((state) => state.uploadsByImageId[id]);

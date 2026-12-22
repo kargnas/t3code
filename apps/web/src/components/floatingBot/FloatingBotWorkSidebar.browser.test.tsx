@@ -717,6 +717,7 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
     <RegistryContext value={fixture.registry}>
       <div className="flex h-[560px] w-[340px] p-2">
         <FloatingBotWorkSidebar
+          open
           target={{ environmentId: ENVIRONMENT_ID, threadId: BOT_THREAD_ID }}
           layoutMode="wide"
           onCloseSidebar={onCloseSidebar}
@@ -933,6 +934,7 @@ it.each([
         <div className="flex h-[560px] w-[420px]">
           {floating ? (
             <FloatingBotWorkSidebar
+              open
               target={target}
               layoutMode="wide"
               onCloseSidebar={vi.fn()}
@@ -1004,7 +1006,14 @@ it("renders chat + work sidebar side by side when wide and as a toggled overlay 
   await expect.element(workToggle).toBeVisible();
   expect(document.querySelector('[data-slot="floating-bot-work-badge"]')?.textContent).toBe("3");
 
-  // Clicking opens the sidebar in wide side-by-side mode on a 960px viewport
+  // Clicking opens the sidebar in wide side-by-side mode on a 960px viewport. It is never laid out
+  // for the width the panel had before, and the chat keeps its width, so no message wraps again.
+  const chatColumn = document.querySelector<HTMLElement>('[data-slot="floating-bot-chat-column"]')!;
+  const chatWidth = chatColumn.offsetWidth;
+  const layouts: Array<string | undefined> = [];
+  const panel = chatColumn.parentElement!;
+  const recordLayouts = new MutationObserver(() => layouts.push(panel.dataset.workLayout));
+  recordLayouts.observe(panel, { attributeFilter: ["data-work-layout"] });
   await userEvent.click(workToggle);
   await expect
     .element(page.getByRole("complementary", { name: "Agents, questions, and to-dos" }))
@@ -1014,11 +1023,10 @@ it("renders chat + work sidebar side by side when wide and as a toggled overlay 
       .querySelector('[data-slot="floating-bot-work-sidebar"]')
       ?.getAttribute("data-layout-mode"),
   ).toBe("wide");
-  expect(
-    document
-      .querySelector('[data-slot="floating-bot-chat-column"]')
-      ?.hasAttribute("data-floating-glass-suppressed"),
-  ).toBe(false);
+  recordLayouts.disconnect();
+  expect(layouts).toEqual(["wide"]);
+  expect(chatColumn.offsetWidth).toBe(chatWidth);
+  expect(chatColumn.hasAttribute("data-floating-glass-suppressed")).toBe(false);
 
   // Shrinking the viewport below 640px switches live to narrow toggled overlay and suppresses hidden chat glass
   await page.viewport(420, 720);
@@ -1035,8 +1043,23 @@ it("renders chat + work sidebar side by side when wide and as a toggled overlay 
       ?.hasAttribute("data-floating-glass-suppressed"),
   ).toBe(true);
 
+  // Closed, the sidebar is kept as it was built, out of reach, and opens again as the same one.
+  const builtSidebar = document.querySelector('[data-slot="floating-bot-work-sidebar"]');
+  const sidebar = page.getByRole("complementary", { name: "Agents, questions, and to-dos" });
   setFloatingBotWorkOpen(false);
-  await expect
-    .poll(() => document.querySelector('[data-slot="floating-bot-work-sidebar"]'))
-    .toBeNull();
+  await expect.element(sidebar).not.toBeInTheDocument();
+  setFloatingBotWorkOpen(true);
+  await expect.element(sidebar).toBeVisible();
+  expect(sidebar.element()).toBe(builtSidebar);
+
+  // The page cannot widen the panel past itself, so the sidebar opens over the chat at once.
+  setFloatingBotWorkOpen(false);
+  await expect.element(sidebar).not.toBeInTheDocument();
+  layouts.length = 0;
+  recordLayouts.observe(panel, { attributeFilter: ["data-work-layout"] });
+  setFloatingBotWorkOpen(true);
+  await expect.element(sidebar).toBeVisible();
+  recordLayouts.disconnect();
+  expect(useFloatingBotStore.getState().resizingToWidth).toBeNull();
+  expect(panel.dataset.workLayout).toBe("narrow");
 });

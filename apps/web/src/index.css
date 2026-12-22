@@ -1421,15 +1421,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* Beside the sidebar the bot pane spreads from the bridge's joint and folds back into it. */
+/* Beside the sidebar the bot pane spreads from the bridge's joint and folds back into it. Each
+   sidebar toggle flips this rule, so a custom property here would restyle the whole conversation. */
 [data-bot-pane-bridge] {
-  --bot-bridge-joint: calc(var(--bot-tab-height) / 2);
-  clip-path: circle(150% at 0 var(--bot-bridge-joint));
+  clip-path: circle(150% at 0 calc(var(--bot-tab-height) / 2));
   transition: clip-path 300ms cubic-bezier(0.32, 0.72, 0, 1) 170ms;
 
   &[data-starting-style],
   &[data-ending-style] {
-    clip-path: circle(0 at 0 var(--bot-bridge-joint));
+    clip-path: circle(0 at 0 calc(var(--bot-tab-height) / 2));
   }
   &[data-ending-style] {
     transition: clip-path 160ms ease-in;

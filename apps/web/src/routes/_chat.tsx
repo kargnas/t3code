@@ -31,7 +31,10 @@ const THREAD_LIST_TABS = ["projects", "no-project"] as const satisfies readonly 
 // sheet covers it all. Wider, its top shows above the sheet, without titlebar controls that look
 // usable while the page is inert.
 const BEHIND_BOT_PANE_CLASS_NAME =
-  "max-md:invisible md:*:behind-bot-pane md:**:data-workspace-titlebar-controls:invisible";
+  "max-md:invisible md:*:behind-bot-pane md:**:data-workspace-titlebar-controls:invisible " +
+  // Once the pane has spread over it, the page's chat is skipped, so it is not laid out and painted
+  // again in every frame that moves the sidebar.
+  "md:**:data-chat-canvas:[content-visibility:hidden] md:**:data-chat-canvas:transition-[content-visibility] md:**:data-chat-canvas:transition-discrete md:**:data-chat-canvas:duration-500";
 
 function tabShowing(views: ThreadTabViews, target: ThreadRouteTarget): ThreadListTab | undefined {
   const key = threadRouteTargetKey(target);

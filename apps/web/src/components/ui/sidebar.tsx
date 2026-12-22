@@ -36,7 +36,16 @@ const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH = 16 * 16;
 const SIDEBAR_COLLAPSE_DRAG_RATIO = 0.75;
 
+// Unchanged by open and close. A changing value would make React search the whole app, with every
+// message of the open conversation, for the few components that read it.
 type SidebarContextProps = {
+  store: ReturnType<typeof createSidebarOpenStore>;
+  isMobile: boolean;
+  mobileSheetMounted: boolean;
+  setMobileSheetMounted: (mounted: boolean) => void;
+};
+
+type SidebarControls = {
   state: ResponsiveSidebarState;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -87,20 +96,37 @@ type SidebarInstanceContextProps = {
   side: "left" | "right";
 };
 
-type SidebarMobileContextProps = Pick<SidebarContextProps, "isMobile" | "setOpenMobile">;
+type SidebarMobileContextProps = Pick<SidebarControls, "isMobile" | "setOpenMobile">;
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
 // Unchanged by open and close, so the thread list does not re-render every row on each toggle.
 const SidebarMobileContext = React.createContext<SidebarMobileContextProps | null>(null);
 const SidebarInstanceContext = React.createContext<SidebarInstanceContextProps | null>(null);
 
-function useSidebar() {
+function useSidebar(): SidebarControls {
   const context = React.use(SidebarContext);
   if (!context) {
     throw new Error("useSidebar must be used within a SidebarProvider.");
   }
+  const { store, isMobile, mobileSheetMounted, setMobileSheetMounted } = context;
+  const { open, openMobile } = React.useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
 
-  return context;
+  return {
+    isMobile,
+    open,
+    openMobile,
+    mobileSheetMounted,
+    setMobileSheetMounted,
+    setOpen: store.setOpen,
+    setOpenMobile: store.setOpenMobile,
+    state: resolveSidebarState({ isMobile, open, openMobile }),
+    toggleSidebar: store.toggle,
+    onCollapse: store.onCollapse,
+  };
 }
 
 function useSidebarMobile() {
@@ -140,7 +166,7 @@ function readStoredSidebarOpen(storageKey: string | undefined): boolean | null {
   }
 }
 
-// An offcanvas sidebar turns inert once collapsed, which drops focus to the body.
+// The contents of a collapsed offcanvas sidebar are skipped, which drops focus to the body.
 function moveFocusOutOfCollapsingSidebar() {
   const sidebar = document.activeElement?.closest<HTMLElement>(
     '[data-slot="sidebar"][data-collapsible-mode="offcanvas"]',
@@ -235,16 +261,10 @@ function SidebarProvider({
   const state = resolveSidebarState({ isMobile, open, openMobile });
 
   const contextValue: SidebarContextProps = {
+    store,
     isMobile,
-    open,
-    openMobile,
     mobileSheetMounted,
     setMobileSheetMounted,
-    setOpen: store.setOpen,
-    setOpenMobile: store.setOpenMobile,
-    state,
-    toggleSidebar: store.toggle,
-    onCollapse: store.onCollapse,
   };
   const mobileContextValue = { isMobile, setOpenMobile: store.setOpenMobile };
 
@@ -391,13 +411,15 @@ function Sidebar({
     );
   }
 
+  // Selectors on the state that a toggle changes are plain descendant ones, `[[data-x]_&]`. A single
+  // `group-data-*` or `peer-data-*` rule makes Chromium restyle everything inside the sidebar, or
+  // the whole page beside it.
   return (
     <SidebarInstanceContext value={instanceContextValue}>
       <div
         className="group peer hidden text-sidebar-foreground md:block"
         data-collapsible={state === "collapsed" ? collapsible : ""}
         data-collapsible-mode={collapsible}
-        inert={offcanvasCollapsed}
         data-side={side}
         data-slot="sidebar"
         data-state={state}
@@ -407,11 +429,11 @@ function Sidebar({
           className={cn(
             "relative w-(--sidebar-width) bg-transparent",
             "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
-            "group-data-[collapsible=offcanvas]:w-0",
+            "[[data-collapsible=offcanvas]_&]:w-0",
             "group-data-[side=right]:rotate-180",
             variant === "floating" || variant === "inset"
-              ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
-              : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
+              ? "[[data-collapsible=icon]_&]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
+              : "[[data-collapsible=icon]_&]:w-(--sidebar-width-icon)",
           )}
           data-slot="sidebar-gap"
         />
@@ -420,18 +442,21 @@ function Sidebar({
             "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
             "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
-              : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
+              ? "left-0 [[data-collapsible=offcanvas]_&]:left-[calc(var(--sidebar-width)*-1)]"
+              : "right-0 [[data-collapsible=offcanvas]_&]:right-[calc(var(--sidebar-width)*-1)]",
             variant === "floating" || variant === "inset"
-              ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
-              : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
+              ? "p-2 [[data-collapsible=icon]_&]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
+              : "[[data-collapsible=icon]_&]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
             className,
           )}
           data-slot="sidebar-container"
           {...props}
+          aria-hidden={offcanvasCollapsed || undefined}
         >
+          {/* Skipped contents leave the tab order and the accessibility tree, as with `inert`, which
+              would restyle every row. The discrete transition keeps them drawn while they slide. */}
           <div
-            className="flex h-full w-full flex-col bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
+            className="flex h-full w-full flex-col bg-sidebar surface-grain [[data-collapsible=offcanvas]_&]:[content-visibility:hidden] [[data-panel-animations=true]_&]:transition-[content-visibility] [[data-panel-animations=true]_&]:transition-discrete [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
           >
@@ -439,8 +464,11 @@ function Sidebar({
           </div>
         </div>
       </div>
-      {offcanvasCollapsed && side === "left" && resolvedResizable?.collapseOnResize && (
-        <SidebarRestoreHandle options={resolvedResizable} />
+      {/* A node that comes or goes beside the `peer` sidebar restyles the whole app, so its slot stays. */}
+      {side === "left" && resolvedResizable?.collapseOnResize && (
+        <div className="contents">
+          {offcanvasCollapsed && <SidebarRestoreHandle options={resolvedResizable} />}
+        </div>
       )}
     </SidebarInstanceContext>
   );
@@ -506,9 +534,11 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
     const sidebar = wrapper?.querySelector<HTMLElement>('[data-slot="sidebar"][data-side="left"]');
     const container = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const gap = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
-    if (!wrapper || !container || !gap) return null;
+    const inner = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-inner"]');
+    if (!wrapper || !container || !gap || !inner) return null;
     let restorePending = false;
     wrapper.dataset.sidebarDragState = "collapsed";
+    inner.style.contentVisibility = "visible";
     return {
       width: 0,
       edge: "right",
@@ -537,6 +567,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       },
       cleanup() {
         delete wrapper.dataset.sidebarDragState;
+        inner.style.removeProperty("content-visibility");
         container.style.removeProperty("left");
         for (const element of [container, gap]) {
           element.style.removeProperty("width");
@@ -723,7 +754,7 @@ function SidebarRail({
         canResize
           ? "cursor-col-resize"
           : "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize [[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
-        "group-data-[collapsible=offcanvas]:translate-x-0 hover:group-data-[collapsible=offcanvas]:bg-sidebar group-data-[collapsible=offcanvas]:after:left-full",
+        "[[data-collapsible=offcanvas]_&]:translate-x-0 hover:[[data-collapsible=offcanvas]_&]:bg-sidebar [[data-collapsible=offcanvas]_&]:after:left-full",
         "[[data-side=left][data-collapsible=offcanvas]_&]:-right-2",
         "[[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
         className,
@@ -780,7 +811,6 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
     <main
       className={cn(
         "relative flex min-w-0 w-full flex-1 flex-col bg-background surface-grain",
-        "md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ms-2 md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5",
         className,
       )}
       data-slot="sidebar-inset"
@@ -836,7 +866,7 @@ function SidebarContent({
         {/* overflow-x-clip: touch hit areas (Button's 44px ::after) at the right edge must not give the list a sideways scroll. */}
         <div
           className={cn(
-            "flex w-full min-w-0 flex-col overflow-x-clip [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0",
+            "flex w-full min-w-0 flex-col overflow-x-clip [overflow-anchor:none] [[data-collapsible=icon]_&]:overflow-hidden [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0",
             fixedHeader && "[&>[data-sidebar=group]:first-child]:pt-0",
             className,
           )}
@@ -886,7 +916,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button flex w-full cursor-pointer items-center gap-[var(--sidebar-control-gap)] overflow-hidden text-left focus-visible:outline-hidden ring-ring transition-[width,height,padding] hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 data-[active=true]:bg-sidebar-row-selected data-[active=true]:font-medium data-[active=true]:text-sidebar-foreground data-[state=open]:hover:bg-sidebar-row-hover data-[state=open]:hover:text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-[var(--sidebar-content-inset)]! [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--sidebar-icon-color)] hover:[&>svg]:text-sidebar-foreground active:[&>svg]:text-sidebar-foreground data-[active=true]:[&>svg]:text-sidebar-foreground forced-colors:data-[active=true]:bg-[Highlight] forced-colors:data-[active=true]:text-[HighlightText] forced-colors:data-[active=true]:forced-color-adjust-none forced-colors:data-[active=true]:[&_*]:text-[HighlightText] forced-colors:data-[active=true]:[&>svg]:text-[HighlightText]",
+  "peer/menu-button flex w-full cursor-pointer items-center gap-[var(--sidebar-control-gap)] overflow-hidden text-left focus-visible:outline-hidden ring-ring transition-[width,height,padding] hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 data-[active=true]:bg-sidebar-row-selected data-[active=true]:font-medium data-[active=true]:text-sidebar-foreground data-[state=open]:hover:bg-sidebar-row-hover data-[state=open]:hover:text-sidebar-foreground [[data-collapsible=icon]_&]:size-8! [[data-collapsible=icon]_&]:p-[var(--sidebar-content-inset)]! [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--sidebar-icon-color)] hover:[&>svg]:text-sidebar-foreground active:[&>svg]:text-sidebar-foreground data-[active=true]:[&>svg]:text-sidebar-foreground forced-colors:data-[active=true]:bg-[Highlight] forced-colors:data-[active=true]:text-[HighlightText] forced-colors:data-[active=true]:forced-color-adjust-none forced-colors:data-[active=true]:[&_*]:text-[HighlightText] forced-colors:data-[active=true]:[&>svg]:text-[HighlightText]",
   {
     defaultVariants: {
       size: "default",
@@ -897,7 +927,7 @@ const sidebarMenuButtonVariants = cva(
         default:
           "h-8 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-sm",
         icon: "size-8 justify-center rounded-[var(--control-radius)] p-0",
-        lg: "h-12 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-sm group-data-[collapsible=icon]:p-0!",
+        lg: "h-12 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-sm [[data-collapsible=icon]_&]:p-0!",
         sm: "h-7 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-xs",
       },
       variant: {
@@ -968,7 +998,7 @@ function SidebarMenuSub({ className, ...props }: React.ComponentProps<"ul">) {
     <ul
       className={cn(
         "mx-3.5 flex min-w-0 translate-x-px flex-col gap-1 border-sidebar-border border-l px-2.5 py-0.5",
-        "group-data-[collapsible=icon]:hidden",
+        "[[data-collapsible=icon]_&]:hidden",
         className,
       )}
       data-sidebar="menu-sub"
@@ -1005,7 +1035,7 @@ function SidebarMenuSubButton({
       "data-[active=true]:bg-sidebar-row-selected data-[active=true]:text-sidebar-foreground",
       size === "sm" && "text-xs",
       size === "md" && "text-sm",
-      "group-data-[collapsible=icon]:hidden",
+      "[[data-collapsible=icon]_&]:hidden",
       className,
     ),
     "data-active": isActive,

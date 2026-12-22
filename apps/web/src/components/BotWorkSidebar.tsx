@@ -96,6 +96,7 @@ import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenu
 import { isElectron } from "../env";
 import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { usePrebuiltPanel } from "../hooks/usePrebuiltPanel";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
@@ -272,21 +273,38 @@ function WaitingCount({ count }: { readonly count: number }) {
 export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
   const gt = useGT();
   const { narrow, open, setOpen } = useBotWorkSidebarOpen();
-  if (!open) return null;
+  const { built, contentRef } = usePrebuiltPanel(open);
   return (
     <aside
       aria-label={gt`Agents, questions, and to-dos`}
+      aria-hidden={!open || undefined}
       className={cn(
-        "flex min-h-0 w-92 max-w-full shrink-0 flex-col border-l border-border bg-background",
-        narrow && "absolute inset-y-0 right-0 z-10 shadow-lg",
+        "flex min-h-0 w-92 max-w-full shrink-0 flex-col border-l",
+        // Closed, it keeps its size, so its contents keep their layout, and lies over the chat's
+        // edge with nothing to see or press.
+        open ? "border-border bg-background" : "border-transparent [clip-path:inset(50%)]",
+        (narrow || !open) && "absolute inset-y-0 right-0",
+        narrow && open && "z-10 shadow-lg",
       )}
     >
-      <BotWorkBoard
-        key={target.environmentId}
-        target={target}
-        narrow={narrow}
-        onClose={() => setOpen(false)}
-      />
+      <div
+        ref={contentRef}
+        // Contained, its rows need no work of their own while the pane's other edge moves.
+        className={cn(
+          "flex min-h-0 flex-1 flex-col [contain:layout_paint]",
+          !open && "[content-visibility:hidden]",
+        )}
+      >
+        {built ? (
+          <BotWorkBoard
+            key={target.environmentId}
+            target={target}
+            narrow={narrow}
+            open={open}
+            onClose={() => setOpen(false)}
+          />
+        ) : null}
+      </div>
     </aside>
   );
 }
@@ -334,10 +352,12 @@ function useBotAgents(target: BotTarget) {
 function BotWorkBoard({
   target,
   narrow,
+  open,
   onClose,
 }: {
   readonly target: BotTarget;
   readonly narrow: boolean;
+  readonly open: boolean;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -644,7 +664,8 @@ function BotWorkBoard({
           side="bottom"
         >
           <Toggle
-            ref={receiveToggleFocus}
+            // The board stays mounted while closed, so the ref attaches each time it opens.
+            ref={open ? receiveToggleFocus : undefined}
             variant="ghost"
             size="xs"
             pressed

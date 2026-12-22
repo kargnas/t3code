@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   replaceDescriptorCurrentValue,
@@ -80,6 +79,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { CLOSED_PANEL_CLASS_NAME } from "../../hooks/usePrebuiltPanel";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -234,6 +234,7 @@ export function FloatingBotWorkToggleButton({
  */
 export function FloatingBotWorkSidebar({
   target,
+  open,
   layoutMode,
   onCloseSidebar,
   onOpenMain,
@@ -243,6 +244,8 @@ export function FloatingBotWorkSidebar({
   onError,
 }: {
   readonly target: BotTarget;
+  /** Closed, the sidebar stays mounted, but neither follows the streamed answer nor polls. */
+  readonly open: boolean;
   readonly layoutMode: "wide" | "narrow";
   readonly onCloseSidebar: () => void;
   readonly onOpenMain: () => void;
@@ -252,7 +255,7 @@ export function FloatingBotWorkSidebar({
   readonly onError: (message: string) => void;
 }) {
   const gt = useGT();
-  const botRef = scopeThreadRef(target.environmentId, target.threadId);
+  const botRef: ScopedThreadRef = target;
   const botShell = useQuietThreadShell(botRef);
   const { agents, botGroupIds, peers } = useFloatingBotWorkAgents(botRef);
   const todoState = useBotTodos(botRef);
@@ -347,6 +350,7 @@ export function FloatingBotWorkSidebar({
       </div>
 
       <FloatingBotLiveStatusSection
+        open={open}
         botRef={botRef}
         botShell={botShell}
         onSelectCoding={() => selectTab("coding")}
@@ -354,15 +358,15 @@ export function FloatingBotWorkSidebar({
         onError={onError}
       />
 
-      {/* Keep all tabs mounted so scroll positions and expanded sections persist across switches. */}
+      {/* All tabs stay mounted, so scroll positions and expanded sections persist across switches.
+          The others are skipped, with their styles and layout kept. */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <div
           role="tabpanel"
           aria-hidden={tab !== "coding"}
-          inert={tab !== "coding" || undefined}
           className={cn(
             "floating-bot-work-scroll absolute inset-0 overflow-y-auto overscroll-contain px-3",
-            tab !== "coding" && "pointer-events-none invisible",
+            tab !== "coding" && CLOSED_PANEL_CLASS_NAME,
           )}
         >
           <FloatingBotWorkCodingTab
@@ -376,10 +380,9 @@ export function FloatingBotWorkSidebar({
         <div
           role="tabpanel"
           aria-hidden={tab !== "questions"}
-          inert={tab !== "questions" || undefined}
           className={cn(
             "absolute inset-0 flex flex-col",
-            tab !== "questions" && "pointer-events-none invisible",
+            tab !== "questions" && CLOSED_PANEL_CLASS_NAME,
           )}
         >
           <FloatingBotWorkQuestionsTab
@@ -393,10 +396,9 @@ export function FloatingBotWorkSidebar({
         <div
           role="tabpanel"
           aria-hidden={tab !== "todos"}
-          inert={tab !== "todos" || undefined}
           className={cn(
             "absolute inset-0 flex flex-col",
-            tab !== "todos" && "pointer-events-none invisible",
+            tab !== "todos" && CLOSED_PANEL_CLASS_NAME,
           )}
         >
           <FloatingBotWorkTodosTab
@@ -413,15 +415,14 @@ export function FloatingBotWorkSidebar({
           <div
             role="tabpanel"
             aria-hidden={tab !== "tokens"}
-            inert={tab !== "tokens" || undefined}
             className={cn(
               "floating-bot-work-scroll absolute inset-0 overflow-y-auto overscroll-contain px-3",
-              tab !== "tokens" && "pointer-events-none invisible",
+              tab !== "tokens" && CLOSED_PANEL_CLASS_NAME,
             )}
           >
             <FloatingBotWorkTokensTab
               target={target}
-              shown={tab === "tokens"}
+              shown={open && tab === "tokens"}
               launchedThreads={launchedThreads}
             />
           </div>
@@ -894,12 +895,14 @@ function FloatingBotContextWindowMeter({
  * background work, provider goal, snooze/settle lifecycle, or delivery labels are active.
  */
 function FloatingBotLiveStatusSection({
+  open,
   botRef,
   botShell,
   onSelectCoding,
   onOpenMain,
   onError,
 }: {
+  readonly open: boolean;
   readonly botRef: ScopedThreadRef;
   readonly botShell: EnvironmentThreadShell | null;
   readonly onSelectCoding: () => void;
@@ -1007,7 +1010,7 @@ function FloatingBotLiveStatusSection({
 
   return (
     <div className="mx-3 mb-1.5 flex shrink-0 flex-col gap-1 rounded-2xl bg-foreground/[0.045] px-2.5 py-2 dark:bg-white/[0.055]">
-      {working || runStop !== null ? (
+      {open && (working || runStop !== null) ? (
         <BotWorkingStatusRow
           botRef={botRef}
           listStatus={listStatus}
@@ -1126,7 +1129,7 @@ function FloatingBotLiveStatusSection({
   );
 }
 
-/** Mounted only while working so an idle sidebar never subscribes to streaming assistant text. */
+/** Mounted only while working and open, so no other sidebar subscribes to streaming assistant text. */
 function BotWorkingStatusRow({
   botRef,
   listStatus,

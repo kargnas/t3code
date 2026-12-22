@@ -1,8 +1,17 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+} from "react";
 import { useStore } from "zustand";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
 import {
+  createChatCanvasSource,
   resolveCardLaneAnchor,
   resolveChatCanvasModel,
   selectCanvasMeasurements,
@@ -13,45 +22,54 @@ import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
+// Runs on every resize, so it asks for the running animations and never searches the page's elements.
 function panelWidthTransitions(element: HTMLElement) {
-  const panels = element
-    .closest("[data-panel-animations]")
-    ?.querySelectorAll('[data-slot="sidebar-gap"], [data-preview-panel-mode="inline"]');
-  return Array.from(panels ?? []).flatMap((panel) =>
-    panel
-      .getAnimations()
-      .filter(
-        (animation): animation is CSSTransition =>
-          animation instanceof CSSTransition &&
-          animation.transitionProperty === "width" &&
-          animation.playState === "running",
-      ),
+  const animations =
+    element.closest("[data-panel-animations]")?.getAnimations({ subtree: true }) ?? [];
+  return animations.filter(
+    (animation): animation is CSSTransition =>
+      animation instanceof CSSTransition &&
+      animation.transitionProperty === "width" &&
+      animation.playState === "running" &&
+      animation.effect instanceof KeyframeEffect &&
+      animation.effect.pseudoElement === null &&
+      animation.effect.target?.matches(
+        '[data-slot="sidebar-gap"], [data-preview-panel-mode="inline"]',
+      ) === true,
   );
 }
 
-// Sample only the layout panels; seeking unrelated transitions can change their lifecycle.
+// Sample only the layout panels; seeking unrelated transitions can change their lifecycle. Every
+// width read after a seek lays the page out again, so a lone transition takes just its two ends.
 function measureTransitionWidths(element: HTMLElement, transitions: CSSTransition[]) {
   if (transitions.length === 0) return null;
   const times = transitions.map((animation) => animation.currentTime);
-  const endTimes = transitions.map((animation) =>
-    Number(animation.effect?.getComputedTiming().endTime ?? 0),
-  );
-  // Opposite panel transitions can reach their narrowest points at different times.
-  transitions.forEach((animation, index) => {
+  const seekToStart = (animation: CSSTransition) => {
     animation.currentTime = 0;
-    const startWidth = element.clientWidth;
-    animation.currentTime = endTimes[index] ?? 0;
-    if (startWidth < element.clientWidth) animation.currentTime = 0;
-  });
-  const narrowestWidth = element.clientWidth;
-  transitions.forEach((animation, index) => {
-    animation.currentTime = endTimes[index] ?? 0;
-  });
+  };
+  const seekToEnd = (animation: CSSTransition) => {
+    animation.currentTime = Number(animation.effect?.getComputedTiming().endTime ?? 0);
+  };
+  let narrowestWidth: number;
+  if (transitions.length === 1) {
+    transitions.forEach(seekToStart);
+    narrowestWidth = element.clientWidth;
+  } else {
+    // Opposite panel transitions can reach their narrowest points at different times.
+    for (const animation of transitions) {
+      seekToStart(animation);
+      const startWidth = element.clientWidth;
+      seekToEnd(animation);
+      if (startWidth < element.clientWidth) seekToStart(animation);
+    }
+    narrowestWidth = element.clientWidth;
+  }
+  transitions.forEach(seekToEnd);
   const endWidth = element.clientWidth;
   transitions.forEach((animation, index) => {
     animation.currentTime = times[index] ?? null;
   });
-  return { transitions, narrowestWidth, endWidth };
+  return { transitions, narrowestWidth: Math.min(narrowestWidth, endWidth), endWidth };
 }
 
 export function ChatCanvas({
@@ -81,6 +99,9 @@ export function ChatCanvas({
   const [timelineElement, registerTimeline] = useState<HTMLElement | null>(null);
   const measurements = useStore(store, (state) => selectCanvasMeasurements(state, rightPanelOpen));
   const detailsCardMeasurement = useStore(store, (state) => state.detailsCardMeasurement);
+  // The bot pane covers the page behind it, whose own card nobody sees move.
+  const hidden = useContext(HiddenThreadContext);
+  const showsDetailsCard = threadRef !== null && !hidden;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes canvas, find bar and timeline resizes and writes the measurements to the canvas store
   useLayoutEffect(() => {
     const element = elementRef.current;
@@ -98,7 +119,8 @@ export function ChatCanvas({
       | null = null;
     const measure = () => {
       const width = element.clientWidth;
-      const transitions = panelWidthTransitions(element);
+      // Where a transition ends matters to the details card alone.
+      const transitions = showsDetailsCard ? panelWidthTransitions(element) : [];
       if (
         transitions.length !== (transitionWidths?.transitions.length ?? 0) ||
         transitions.some((animation, index) => animation !== transitionWidths?.transitions[index])
@@ -180,7 +202,14 @@ export function ChatCanvas({
       stopObserving();
       stopObservingComposer?.();
     };
-  }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
+  }, [
+    store,
+    composerOverlayElement,
+    timelineElement,
+    detailsCardTopInset,
+    rightPanelOpen,
+    showsDetailsCard,
+  ]);
   const detailsCardInlineOpen = useRightPanelStore((state) =>
     threadRef === null
       ? false
@@ -193,17 +222,13 @@ export function ChatCanvas({
     preview,
     detailsCardInlineOpen,
   });
-  const context = {
-    container: model.container,
-    lane: model.lane,
-    layout: model.layout,
-    previewKey: preview?.key ?? null,
-    measureDetailsCard: store.getState().measureDetailsCard,
-    detailsCardTopInset: model.detailsCardTopInset,
-    preferredDetailsCard: model.preferredDetailsCard,
-    detailsCardPlacement: model.detailsCardPlacement,
-  };
-  const { layout } = context;
+  const source = createChatCanvasSource(store, {
+    threadRef,
+    preview,
+    detailsCardInlineOpen,
+    rightPanelOpen,
+  });
+  const { layout } = model;
   const frame = layout.overlapsChat ? layout.frame : null;
   const height = model.container.height;
   // A floating preview over the lower half of the chat covers the timeline's last rows.
@@ -218,7 +243,7 @@ export function ChatCanvas({
         }
       : null;
   return (
-    <ChatCanvasContext value={context}>
+    <ChatCanvasContext value={source}>
       <div
         {...props}
         ref={elementRef}

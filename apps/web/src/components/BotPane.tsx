@@ -125,6 +125,15 @@ function keepsChat(container: HTMLElement, popup: HTMLElement | null): boolean {
 }
 
 /**
+ * Drops a caret or selection left in the kept chat. With one inside hidden content, Chromium walks
+ * all of it for a visible position each time the page paints, for as long as the pane is closed.
+ */
+function clearSelectionWithin(container: HTMLElement) {
+  const selection = container.ownerDocument.getSelection();
+  if (selection !== null && container.contains(selection.anchorNode)) selection.removeAllRanges();
+}
+
+/**
  * The bot's conversation as a sheet over the main pane, below the title bar. The page waits
  * behind it as it was, its top showing above the sheet. The sidebar stays live beside it: its bot
  * button closes the pane, and choosing a thread or a page there leaves it. Mounted in the main
@@ -163,7 +172,9 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           modal={false}
           disablePointerDismissal
           onOpenChangeComplete={(nextOpen) => {
-            if (!nextOpen) setPresence(keepsChat(container, popupRef.current) ? "hidden" : "never");
+            if (nextOpen) return;
+            clearSelectionWithin(container);
+            setPresence(keepsChat(container, popupRef.current) ? "hidden" : "never");
           }}
           onOpenChange={(nextOpen, eventDetails) => {
             if (nextOpen) return;

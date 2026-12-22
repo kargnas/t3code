@@ -314,20 +314,19 @@ function Panel({
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
+  const canvas = {
+    container,
+    lane: { padding: 48, minChatWidth: 640 },
+    layout: resolveChatCanvasLayout({ container, preview: null }),
+    previewKey: null,
+    measureDetailsCard: noop,
+    detailsCardTopInset: 0,
+    preferredDetailsCard: placement,
+    detailsCardPlacement: placement,
+  };
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
-      <ChatCanvasContext
-        value={{
-          container,
-          lane: { padding: 48, minChatWidth: 640 },
-          layout: resolveChatCanvasLayout({ container, preview: null }),
-          previewKey: null,
-          measureDetailsCard: noop,
-          detailsCardTopInset: 0,
-          preferredDetailsCard: placement,
-          detailsCardPlacement: placement,
-        }}
-      >
+      <ChatCanvasContext value={{ subscribe: () => noop, getSnapshot: () => canvas }}>
         <ThreadDetailsPanel
           anchor={fixture.anchor}
           handle={fixture.handle}

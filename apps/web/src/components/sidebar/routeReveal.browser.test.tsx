@@ -147,7 +147,7 @@ describe("useActiveRowReveal", () => {
       // Mount a fresh list at scrollTop=0 so the distant row stays skipped by content-visibility:auto
       // when the kept-mounted narrow sheet opens without re-rendering rows.
       const sheetReveal = newReveal();
-      using getClientRects = vi.spyOn(Element.prototype, "getClientRects");
+      using checkVisibility = vi.spyOn(Element.prototype, "checkVisibility");
       await using sheetScreen = await render(
         <SkippedContentList
           reveal={sheetReveal}
@@ -157,13 +157,21 @@ describe("useActiveRowReveal", () => {
         />,
         { router: false },
       );
-      await vi.waitFor(() => expect(getClientRects).toHaveBeenCalled());
+      await vi.waitFor(() => expect(checkVisibility).toHaveBeenCalled());
       expect(sheetReveal.pendingKey).toBe("thread-190");
 
       const wrapper = sheetScreen.getByTestId("sheet-wrapper").element() as HTMLElement;
       wrapper.style.display = "";
       await expect.element(sheetScreen.getByText("thread-190", { exact: true })).toBeInViewport();
       expect(sheetReveal.pendingKey).toBeNull();
+
+      // A collapsed sidebar skips its rows instead of hiding them, and ignores a scroll until it opens.
+      wrapper.style.contentVisibility = "hidden";
+      await sheetScreen.rerender(
+        <SkippedContentList reveal={sheetReveal} rowKeys={keys} activeKey="thread-20" />,
+      );
+      wrapper.style.contentVisibility = "";
+      await expect.element(sheetScreen.getByText("thread-20", { exact: true })).toBeInViewport();
       expect(errors).toEqual([]);
     } finally {
       window.removeEventListener("error", onError);

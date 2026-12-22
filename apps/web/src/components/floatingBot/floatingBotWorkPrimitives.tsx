@@ -96,6 +96,13 @@ export interface FloatingBotSegmentedOption<T extends string> {
   readonly accessibilityLabel?: string;
 }
 
+/**
+ * For the element whose children are a tab's rows. Rows off screen are skipped, so opening the
+ * sidebar draws only the ones it shows.
+ */
+export const FLOATING_BOT_WORK_ROWS_CLASS =
+  "*:[contain-intrinsic-block-size:auto_--spacing(9)] *:[content-visibility:auto]";
+
 /** Translucent segmented control modeled on mobile's `SegmentedControl`. */
 export function FloatingBotSegmentedBar<T extends string>({
   role = "radiogroup",

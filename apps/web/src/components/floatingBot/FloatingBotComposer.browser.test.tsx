@@ -1062,21 +1062,38 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
     await expect.element(latestButton).toBeVisible();
 
     // Closing and reopening keeps the scrolled-up reading place instead of jumping to bottom.
-    await screen.rerender(
-      <RegistryContext value={registry}>
-        <FloatingBotScrollHarness threadRef={threadRef} mounted={false} />
-      </RegistryContext>,
-    );
-    await screen.rerender(
-      <RegistryContext value={registry}>
-        <FloatingBotScrollHarness threadRef={threadRef} mounted />
-      </RegistryContext>,
-    );
+    const reopen = async () => {
+      for (const mounted of [false, true]) {
+        await screen.rerender(
+          <RegistryContext value={registry}>
+            <FloatingBotScrollHarness threadRef={threadRef} mounted={mounted} />
+          </RegistryContext>,
+        );
+      }
+    };
+    await reopen();
     await vi.waitFor(() => {
       const reopened = getScroller();
       expect(Math.abs(reopened.scrollTop - 40)).toBeLessThanOrEqual(2);
     });
     await expect.element(latestButton).toBeVisible();
+
+    // So does a place inside a long old message, whose height is unknown until it is drawn again.
+    stack.defer(registry.mount(visibleItemsAtom));
+    const longText = Array.from({ length: 120 }, (_, line) => `Line ${line}`).join("\n\n");
+    registry.set(visibleItemsAtom, [
+      makeBotReplyRow(threadRef, "long-old-reply", 0, longText, true),
+      ...registry.get(visibleItemsAtom),
+    ]);
+    const line = page.getByText("Line 100", { exact: true });
+    await expect.element(line).toBeInTheDocument();
+    line.element().scrollIntoView();
+    getScroller().dispatchEvent(new Event("scroll"));
+    const lineTop = () =>
+      line.element().getBoundingClientRect().top - getScroller().getBoundingClientRect().top;
+    const readAt = lineTop();
+    await reopen();
+    await vi.waitFor(() => expect(Math.abs(lineTop() - readAt)).toBeLessThanOrEqual(2));
 
     // Clicking Latest returns to the bottom, after which new sends follow automatically.
     await latestButton.click();
@@ -1320,6 +1337,7 @@ function floatingBotLayer(stack: AsyncDisposableStack, name: string) {
     box,
     root,
     popups,
+    setBreakpointWidths: () => {},
     stopMirroringStyles: () => {},
   };
 }
@@ -2199,6 +2217,13 @@ it("dims only the conversation history when the desktop floating bot loses focus
       buttons: 0,
     }),
   );
+
+  // Measured again under a pointer on the dock, the empty space behind the dock does not count. The
+  // mark restyles the whole panel, so a press on a dock button must not set and clear it.
+  setFloatingBotFrame.mockClear();
+  airStack!.append(childWindow.document.createElement("span"));
+  await vi.waitFor(() => expect(setFloatingBotFrame).toHaveBeenCalled());
+  expect(airStack!.closest("[data-press-moves]")).toBeNull();
 
   // Leaving while still blurred dims history again without touching the composer.
   dockWindow.document.documentElement.dispatchEvent(
