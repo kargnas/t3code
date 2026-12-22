@@ -52,21 +52,20 @@ function Card({
   /** Rows of 100px that expanded linked issues add, which density ignores. */
   issueListRows?: number;
 }) {
+  const canvas = {
+    container,
+    lane: { padding: 48, minChatWidth: 640 },
+    layout: resolveChatCanvasLayout({ container, preview: null }),
+    previewKey: null,
+    measureDetailsCard: () => {},
+    detailsCardTopInset: 0,
+    preferredDetailsCard: placement,
+    detailsCardPlacement: inline ? placement : null,
+  };
   return (
     // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
     <StrictMode>
-      <ChatCanvasContext
-        value={{
-          container,
-          lane: { padding: 48, minChatWidth: 640 },
-          layout: resolveChatCanvasLayout({ container, preview: null }),
-          previewKey: null,
-          measureDetailsCard: () => {},
-          detailsCardTopInset: 0,
-          preferredDetailsCard: placement,
-          detailsCardPlacement: inline ? placement : null,
-        }}
-      >
+      <ChatCanvasContext value={{ subscribe: () => () => {}, getSnapshot: () => canvas }}>
         <ThreadDetailsCard
           threadRef={threadRef}
           anchor={fixture.anchor}

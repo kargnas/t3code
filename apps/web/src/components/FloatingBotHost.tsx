@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import {
@@ -45,6 +45,7 @@ import {
   readFloatingBotContentSize,
   setFloatingBotExpanded,
   setFloatingBotWorkOpen,
+  settleFloatingBotWidth,
   stashFloatingBot,
   subscribeFloatingBotHeadroom,
   toggleFloatingBot,
@@ -55,6 +56,7 @@ import {
   type FloatingBotSurface,
 } from "../floatingBotStore";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
+import { CLOSED_PANEL_CLASS_NAME, usePrebuiltPanel } from "../hooks/usePrebuiltPanel";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import {
@@ -63,6 +65,8 @@ import {
   computeFloatingBotOpenVisuals,
   computeFloatingBotStashVisuals,
   emptyFloatingBotGlassFrame,
+  FLOATING_BOT_SIDEBAR_GAP,
+  FLOATING_BOT_WIDE_CONTENT_WIDTH,
   floatingBotFitWaitMs,
   floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
@@ -83,6 +87,7 @@ import {
 import { observeResize } from "../lib/observeResize";
 import { isElementOfAnyWindow, OwnerWindowContext } from "../lib/ownerWindow";
 import { cn } from "../lib/utils";
+import { WIDE_BREAKPOINTS_ATTRIBUTE } from "../lib/widthBreakpoints";
 import { startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -128,6 +133,8 @@ const DRAG_BAR_HEIGHT_PX = 28;
 const COMPOSER_ONLY_GAP_PX = 6;
 const UNFOLD_HEADROOM_FALLBACK_MS = 100;
 const CLICK_THROUGH_APPROACH_PAD_PX = 16;
+// Longer than the window ever takes to reach the width it was asked for.
+const RESIZE_SETTLE_FALLBACK_MS = 400;
 
 const FLOATING_OPEN_POPUP_SELECTOR = [
   '[role="dialog"][aria-modal="true"]',
@@ -523,6 +530,9 @@ function FloatingBotAirFloatShell({
   const expanded = useFloatingBotStore((state) => state.expanded);
   const composerOnly = useFloatingBotStore((state) => state.composerOnly);
   const workOpen = useFloatingBotStore((state) => state.workOpen);
+  const workAutoWidened = useFloatingBotStore((state) => state.workAutoWidened);
+  const resizingToWidth = useFloatingBotStore((state) => state.resizingToWidth);
+  const userWidth = useFloatingBotStore((state) => state.size.width);
   const isComposerOnly = desktopPanel && composerOnly;
   const nativeGlassKind = useFloatingBotStore((state) => state.nativeGlassKind);
   const stash = useFloatingBotStore((state) => state.stash);
@@ -530,7 +540,8 @@ function FloatingBotAirFloatShell({
   const [stashView, setStashView] = useState<FloatingBotStash | null>(null);
   const buttonStash = stash ?? stashView;
   const panelMounted = stash === null || stashView === null;
-  const threadRef = scopeThreadRef(target.environmentId, target.threadId);
+  // The target itself: a ref made here would be another one in each render, for every message row.
+  const threadRef: ScopedThreadRef = target;
   const threadKey = scopedThreadKey(threadRef);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const shell = useQuietThreadShell(threadRef);
@@ -619,7 +630,50 @@ function FloatingBotAirFloatShell({
   });
   const registry = useContext(RegistryContext);
   const optimisticMessages = useAtomValue(floatingBotOutbox.messagesAtom(threadKey));
-  const workLayout = resolveFloatingBotWorkLayout(panelWidth, workOpen && !isComposerOnly);
+  const layoutWidth = resizingToWidth ?? panelWidth;
+  const autoWidenedWidth = floatingBotTargetContentSize({ width: userWidth, height: 0 }, false, {
+    workAutoWidened: true,
+  }).width;
+  const workLayout = resolveFloatingBotWorkLayout(
+    layoutWidth,
+    workOpen && !isComposerOnly,
+    // A dragged edge ends the width the sidebar was given, so both share the new one.
+    workAutoWidened && layoutWidth === autoWidenedWidth ? userWidth : null,
+  );
+  const sidebarBesideChat = workLayout.sidebarVisible && workLayout.mode === "wide";
+  // The width the sidebar opens with, or has while it is open.
+  const openWidth =
+    workLayout.sidebarVisible || layoutWidth >= FLOATING_BOT_WIDE_CONTENT_WIDTH
+      ? layoutWidth
+      : autoWidenedWidth;
+  const chatWidth =
+    sidebarBesideChat && workAutoWidened
+      ? layoutWidth - workLayout.sidebarWidth - FLOATING_BOT_SIDEBAR_GAP
+      : layoutWidth;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat's breakpoints in both native windows follow the width without the work sidebar, and the sidebar's and the open menus' the whole window
+  useLayoutEffect(() => {
+    const surface = useFloatingBotStore.getState().surface;
+    if (!desktopPanel || surface === null) return;
+    const margins = FLOATING_BOT_CONTENT_INSETS.left + FLOATING_BOT_CONTENT_INSETS.right;
+    for (const layer of [surface, surface.dock]) {
+      layer.setBreakpointWidths(chatWidth + margins, openWidth + margins);
+      layer.popups.toggleAttribute(WIDE_BREAKPOINTS_ATTRIBUTE, sidebarBesideChat);
+    }
+  }, [chatWidth, openWidth, sidebarBesideChat, desktopPanel]);
+  // Until the window is wide enough the sidebar lies outside it. It shows in the frame that draws the
+  // wider window.
+  const sidebarOutsideWindow = resizingToWidth !== null && panelWidth < resizingToWidth;
+  // Closed, the sidebar already has the width it will open with.
+  const sidebarWidth = workLayout.sidebarVisible
+    ? workLayout.sidebarWidth
+    : resolveFloatingBotWorkLayout(
+        openWidth,
+        true,
+        openWidth === autoWidenedWidth && userWidth < openWidth ? userWidth : null,
+      ).sidebarWidth;
+  const { built: sidebarBuilt, contentRef: sidebarRef } = usePrebuiltPanel(
+    workLayout.sidebarVisible,
+  );
   const narrowWorkOverlayRef = useRef(workLayout.narrowOverlay);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps narrow-overlay state readable inside imperative rAF glass sync and Escape handler
@@ -872,7 +926,12 @@ function FloatingBotAirFloatShell({
       ) {
         needsHistoryFade = syncHistorySpringState() === "animate";
       }
-      const target = ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
+      // As for a pointermove, the dock comes before what lies behind it in the other window.
+      const target =
+        dockWindow?.document
+          .elementFromPoint(pointer.x, pointer.y)
+          ?.closest(FLOATING_BOT_DOCK_SELECTOR) ??
+        ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
       stack.toggleAttribute(
         "data-press-moves",
         target !== null && pressMovesPanelAt(target, pointer.x, pointer.y),
@@ -919,6 +978,8 @@ function FloatingBotAirFloatShell({
     if (dockNode && !narrowWorkOverlayRef.current) nodes.push(dockNode);
     for (const node of nodes) {
       if (node.closest("[data-floating-glass-suppressed]") !== null) continue;
+      // Measuring inside a feed row that is skipped off screen would lay that row out.
+      if (!node.checkVisibility({ contentVisibilityAuto: true })) continue;
       const role = node.getAttribute("data-floating-glass-rect");
       if (!isGlassRole(role)) continue;
       const rect = node.getBoundingClientRect();
@@ -1283,7 +1344,7 @@ function FloatingBotAirFloatShell({
     });
   };
 
-  const geometryTrigger = `${expanded ? "1" : "0"}:${isComposerOnly ? "1" : "0"}:${workLayout.sidebarVisible ? workLayout.mode : "closed"}:${nativeGlassKind}:${active ? "1" : "0"}:${holdsWholeBox ? "1" : "0"}:${fitWaitsDone}`;
+  const geometryTrigger = `${resizingToWidth ?? ""}:${expanded ? "1" : "0"}:${isComposerOnly ? "1" : "0"}:${workLayout.sidebarVisible ? workLayout.mode : "closed"}:${nativeGlassKind}:${active ? "1" : "0"}:${holdsWholeBox ? "1" : "0"}:${fitWaitsDone}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures multi-bubble glass rects when window height toggles or native glass attaches, and refits the native window when a run, a draft or a preview stops holding its height or a wait to follow the conversation ran out
   useEffect(() => {
     if (geometryTrigger.length > 0 && openSpringRef.current.x > 0) {
@@ -1291,18 +1352,36 @@ function FloatingBotAirFloatShell({
     }
   }, [geometryTrigger, scheduleGeometrySync]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks rendered content width so edge drags switch live between side-by-side and narrow overlay work panel
+  const syncWidth = useStableCallback((stack: HTMLElement) => {
+    const padding = desktopPanel
+      ? FLOATING_BOT_CONTENT_INSETS.left + FLOATING_BOT_CONTENT_INSETS.right
+      : IN_PAGE_PADDING.x * 2;
+    const next = Math.round(stack.clientWidth - padding);
+    if (next <= 0) return;
+    setPanelWidth((current) => (current === next ? current : next));
+    settleFloatingBotWidth(desktopPanel ? next : null);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the window's content width so edge drags switch live between side-by-side and narrow overlay work panel
   useEffect(() => {
-    if (!panelMounted) return;
-    const panel = panelRef.current;
-    if (panel === null) return;
-    const syncWidth = () => {
-      const next = Math.round(panel.clientWidth);
-      if (next > 0) setPanelWidth((current) => (current === next ? current : next));
-    };
-    syncWidth();
-    return observeResize(panel, syncWidth);
-  }, [panelMounted]);
+    const stack = stackRef.current;
+    if (stack === null) return;
+    syncWidth(stack);
+    return observeResize(stack, () => syncWidth(stack));
+  }, [syncWidth]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- in the page the panel has its new width at once, and on a small screen that is less than it asked for
+  useLayoutEffect(() => {
+    if (!desktopPanel && resizingToWidth !== null && stackRef.current) syncWidth(stackRef.current);
+  }, [desktopPanel, resizingToWidth, syncWidth]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window that never reaches the width it was asked for goes back to the width the page measures
+  useEffect(() => {
+    if (resizingToWidth === null) return;
+    const timer = ownerWindow.setTimeout(
+      () => settleFloatingBotWidth(null),
+      RESIZE_SETTLE_FALLBACK_MS,
+    );
+    return () => ownerWindow.clearTimeout(timer);
+  }, [ownerWindow, resizingToWidth]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active rAF loops, timers, drag tracking, and hides the native panel cleanly on abrupt unmount
   useEffect(() => {
@@ -1855,6 +1934,7 @@ function FloatingBotAirFloatShell({
     if (narrowWorkOverlayRef.current) setFloatingBotWorkOpen(false);
   });
   const handleJumped = useStableCallback(() => setJump(null));
+  const besideDockWidth = sidebarBesideChat ? sidebarWidth + FLOATING_BOT_SIDEBAR_GAP : 0;
   const sidebarTopOffset = desktopPanel ? DRAG_BAR_HEIGHT_PX + 6 : 0;
 
   const previews = (
@@ -1968,28 +2048,25 @@ function FloatingBotAirFloatShell({
             ref={panelRef}
             inert={stash !== null || undefined}
             data-work-layout={workLayout.sidebarVisible ? workLayout.mode : "closed"}
-            className={cn(
-              "relative flex min-h-0 flex-1",
-              workLayout.sidebarVisible && workLayout.mode === "wide"
-                ? "flex-row gap-2.5"
-                : "flex-col gap-1.5",
-            )}
-            style={
-              buttonStash === null
-                ? undefined
-                : {
+            className="relative flex min-h-0 flex-1 flex-row"
+            style={{
+              columnGap: FLOATING_BOT_SIDEBAR_GAP,
+              // Laid out for the width the window is on its way to; the window clips the rest.
+              ...(resizingToWidth !== null ? { width: resizingToWidth } : {}),
+              ...(buttonStash !== null
+                ? {
                     transformOrigin: `${stashButtonCenter(buttonStash).x} ${stashButtonCenter(buttonStash).y}`,
                   }
-            }
+                : {}),
+            }}
           >
             <div
               data-slot="floating-bot-chat-column"
               data-floating-glass-suppressed={workLayout.narrowOverlay ? "" : undefined}
-              inert={workLayout.narrowOverlay || undefined}
               aria-hidden={workLayout.narrowOverlay || undefined}
               className={cn(
                 "flex min-h-0 min-w-0 flex-1 flex-col gap-1.5",
-                workLayout.narrowOverlay && "pointer-events-none invisible absolute inset-0",
+                workLayout.narrowOverlay && cn("absolute inset-0", CLOSED_PANEL_CLASS_NAME),
               )}
             >
               {poppedOut ? (
@@ -2060,20 +2137,28 @@ function FloatingBotAirFloatShell({
                 />
               )}
             </div>
-            {workLayout.sidebarVisible ? (
-              <div
-                data-slot="floating-bot-work-column"
-                className={cn(
-                  "flex min-h-0 flex-col",
-                  workLayout.mode === "wide" ? "shrink-0" : "min-w-0 flex-1",
-                )}
-                style={{
-                  ...(workLayout.mode === "wide" ? { width: workLayout.sidebarWidth } : {}),
-                  ...(sidebarTopOffset > 0 ? { paddingTop: sidebarTopOffset } : {}),
-                }}
-              >
+            <div
+              ref={sidebarRef}
+              data-slot="floating-bot-work-column"
+              {...{ [WIDE_BREAKPOINTS_ATTRIBUTE]: "" }}
+              aria-hidden={!workLayout.sidebarVisible || undefined}
+              className={cn(
+                "flex min-h-0 flex-col",
+                workLayout.narrowOverlay
+                  ? "min-w-0 flex-1"
+                  : sidebarBesideChat
+                    ? cn("shrink-0", sidebarOutsideWindow && CLOSED_PANEL_CLASS_NAME)
+                    : cn("absolute inset-y-0 left-0", CLOSED_PANEL_CLASS_NAME),
+              )}
+              style={{
+                ...(workLayout.narrowOverlay ? {} : { width: sidebarWidth }),
+                ...(sidebarTopOffset > 0 ? { paddingTop: sidebarTopOffset } : {}),
+              }}
+            >
+              {sidebarBuilt ? (
                 <FloatingBotWorkSidebar
                   target={target}
+                  open={workLayout.sidebarVisible}
                   layoutMode={workLayout.mode}
                   onCloseSidebar={() => setFloatingBotWorkOpen(false)}
                   onOpenMain={openInMainApp}
@@ -2082,8 +2167,8 @@ function FloatingBotAirFloatShell({
                   onFocusComposer={focusComposerAtEnd}
                   onError={showHudError}
                 />
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>
@@ -2116,10 +2201,9 @@ function FloatingBotAirFloatShell({
                           )}
                           style={{
                             maxHeight: `calc(100% - ${DRAG_BAR_HEIGHT_PX}px)`,
-                            right:
-                              workLayout.sidebarVisible && workLayout.mode === "wide"
-                                ? `calc(${workLayout.sidebarWidth}px + var(--spacing) * 2.5)`
-                                : 0,
+                            ...(resizingToWidth !== null
+                              ? { width: resizingToWidth - besideDockWidth }
+                              : { right: besideDockWidth }),
                           }}
                         >
                           {poppedOut || !shellReady ? dockBar : composer}

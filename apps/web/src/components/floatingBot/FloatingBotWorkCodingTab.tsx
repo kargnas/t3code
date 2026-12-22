@@ -53,6 +53,7 @@ import { toSubagentElapsedInput } from "../chat/threadSubagentsPanel.logic";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import {
   FLOATING_BOT_WORK_CLOSED_LIMIT,
+  FLOATING_BOT_WORK_ROWS_CLASS,
   FloatingBotElapsedDuration,
   FloatingBotWorkCollapsibleHeader,
   FloatingBotWorkNote,
@@ -304,7 +305,7 @@ export function FloatingBotWorkCodingTab({
   };
 
   return (
-    <div className="flex flex-col pb-3">
+    <div className={cn("flex flex-col pb-3", FLOATING_BOT_WORK_ROWS_CLASS)}>
       {renderRepoSection("needsYou", gt`Waiting on you`, needsYou)}
       {renderRepoSection(
         "running",

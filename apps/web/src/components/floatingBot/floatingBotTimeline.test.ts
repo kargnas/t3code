@@ -164,8 +164,9 @@ describe("floatingBotTimeline", () => {
       assistantMessage(baseFields("a2", 8), "보고를 확인했습니다."),
     ] satisfies OrchestrationV2TurnItem[];
 
+    const visibleTurnItems = rows.map((item, index) => makeProjectedRow(item, index + 1));
     const bubbles = deriveFloatingBotBubbles({
-      visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
+      visibleTurnItems,
       optimisticMessages: [
         { id: "m-u1", text: "mbp4 배포됐어?", attachments: [], createdAt: "2026-12-18T12:00:00Z" },
         {
@@ -188,6 +189,9 @@ describe("floatingBotTimeline", () => {
       },
       { kind: "user", messageId: "m-pending", pending: true },
     ]);
+    // The feed's rows re-render when their bubble does, and an answer updates the items many times.
+    const updated = deriveFloatingBotBubbles({ visibleTurnItems, optimisticMessages: [] });
+    updated.forEach((bubble, index) => expect(bubble).toBe(bubbles[index]));
   });
 
   it("hides plain assistant text even after completed runs and shows only send_message replies", () => {

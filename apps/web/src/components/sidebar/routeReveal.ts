@@ -89,15 +89,15 @@ export function useActiveRowReveal(
         mountRevealOwed.current = false;
         return;
       }
-      // The closed narrow sheet keeps rows mounted but hidden, and opening it does not
-      // re-render them, so wait for the row's outer box (outside content-visibility:auto
-      // skipped descendants) to appear before spending the reveal.
-      if (row.getClientRects().length === 0) {
+      // The closed narrow sheet and the collapsed sidebar keep rows mounted but hidden, and
+      // opening them does not re-render the rows, so wait for the row's outer box (outside
+      // content-visibility:auto skipped descendants) to appear before spending the reveal.
+      if (!row.checkVisibility()) {
         const observedBox = row.closest<HTMLElement>("[data-thread-item], li") ?? row;
         const observedTargets = observedBox === row ? row : [observedBox, row];
         stopWaiting = observeResize(observedTargets, (entries) => {
           if (!entries.some((e) => e.contentRect.width > 0 || e.contentRect.height > 0)) return;
-          if (row.getClientRects().length === 0) return;
+          if (!row.checkVisibility()) return;
           stopWaiting?.();
           stopWaiting = null;
           frameId = requestAnimationFrame(attemptReveal);

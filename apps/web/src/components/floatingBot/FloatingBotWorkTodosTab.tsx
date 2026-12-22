@@ -57,6 +57,7 @@ import { Spinner } from "../ui/spinner";
 import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
 import {
   FLOATING_BOT_WORK_CLOSED_LIMIT,
+  FLOATING_BOT_WORK_ROWS_CLASS,
   FloatingBotWorkCollapsibleHeader,
   FloatingBotWorkNote,
   FloatingBotWorkSectionHeader,
@@ -337,7 +338,10 @@ export function FloatingBotWorkTodosTab({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
-        className="floating-bot-work-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3"
+        className={cn(
+          "floating-bot-work-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3",
+          FLOATING_BOT_WORK_ROWS_CLASS,
+        )}
         onWheel={onTodosWheel}
       >
         {todos !== null && todos.open.length > 0 ? (

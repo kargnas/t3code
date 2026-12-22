@@ -280,6 +280,21 @@ export function compactDynamicToolOutput(
   return Object.keys(output).length === 0 ? undefined : output;
 }
 
+const compactOutputs = new WeakMap<object, { readonly output: CompactToolOutput | undefined }>();
+
+/**
+ * A stored result never changes, and clients read all of a conversation's results again on every
+ * update of it, so each is compacted once.
+ */
+function compactStoredOutput(value: unknown): Readonly<CompactToolOutput> | undefined {
+  if (!Predicate.isObject(value)) return compactDynamicToolOutput(value);
+  const known = compactOutputs.get(value);
+  if (known !== undefined) return known.output;
+  const output = compactDynamicToolOutput(value);
+  compactOutputs.set(value, { output });
+  return output;
+}
+
 // OpenCode 2 Code Mode reports a script's nested T3 tool calls as one item with the script's result.
 const OPENCODE_CODE_MODE_TOOL_NAME = "execute";
 
@@ -293,7 +308,7 @@ export function htmlRenderFromToolItem(item: {
   ) {
     return undefined;
   }
-  const output = compactDynamicToolOutput(item.output);
+  const output = compactStoredOutput(item.output);
   return output?.isError ? undefined : output?.htmlRender;
 }
 
@@ -313,7 +328,7 @@ export function sentMessageFromToolItem(item: {
   ) {
     return undefined;
   }
-  const output = compactDynamicToolOutput(item.output);
+  const output = compactStoredOutput(item.output);
   return output?.isError ? undefined : output?.sentMessage;
 }
 
@@ -348,7 +363,7 @@ export function botMessageFromToolItem(item: {
   readonly output?: unknown;
 }): BotSentMessage | undefined {
   if (resolveT3McpToolId(item.toolName) !== SEND_MESSAGE_TOOL_NAME) return undefined;
-  const output = compactDynamicToolOutput(item.output);
+  const output = compactStoredOutput(item.output);
   if (output?.isError || output?.sentMessage === undefined) return undefined;
   return { text: output.sentMessage, emotion: output.emotion, final: output.final === true };
 }
@@ -530,6 +545,6 @@ export function homeWidgetIdFromToolItem(item: {
   ) {
     return undefined;
   }
-  const output = compactDynamicToolOutput(item.output);
+  const output = compactStoredOutput(item.output);
   return output?.isError ? undefined : output?.homeWidgetId;
 }

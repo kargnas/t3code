@@ -178,5 +178,7 @@ describe("BotPaneView", () => {
     focusEditor(false);
     await userEvent.keyboard("{Escape}");
     await expect.element(pane).not.toBeInTheDocument();
+    // A caret left in the kept, hidden chat makes every later paint walk all of that chat.
+    expect(document.getSelection()?.rangeCount).toBe(0);
   });
 });

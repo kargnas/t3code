@@ -18,6 +18,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   botMessageFromToolItem,
+  sameBotSentMessageMeta,
   sentMessageFromToolItem,
   type BotSentMessageMeta,
 } from "@t3tools/shared/toolOutput";
@@ -106,6 +107,19 @@ function lastBubbleIndexPast(
   return index;
 }
 
+type MessageBubble = Extract<FloatingBotBubble, { readonly kind: "user" | "assistant" }>;
+
+const messageBubbles = new WeakMap<OrchestrationV2TurnItem, MessageBubble>();
+
+/** One item keeps one bubble, so an update of the conversation re-renders only the rows it changed. */
+function messageBubble(item: OrchestrationV2TurnItem, make: () => MessageBubble): MessageBubble {
+  const known = messageBubbles.get(item);
+  if (known !== undefined) return known;
+  const bubble = make();
+  messageBubbles.set(item, bubble);
+  return bubble;
+}
+
 /**
  * What the floating bot shows of a conversation: what the user wrote, what the bot sent them, and
  * a light row for each scheduled prompt. The bot's other text and its tool calls stay out; the
@@ -163,32 +177,40 @@ export function deriveFloatingBotBubbles(input: {
         continue;
       }
       if (!isWrittenByUser(item)) continue;
-      bubbles.push({
-        kind: "user",
-        // The message's own id, as while it was pending: the bubble stays the same one once sent.
-        id: item.messageId,
-        messageId: item.messageId,
-        // A message of attachments alone is stored with a placeholder prompt for the model.
-        text: presentation.text,
-        attachments: item.attachments ?? [],
-        ...(item.context !== undefined ? { context: item.context } : {}),
-        pending: false,
-        createdAt,
-      });
+      bubbles.push(
+        messageBubble(item, () => ({
+          kind: "user",
+          // The message's own id, as while it was pending: the bubble stays the same one once sent.
+          id: item.messageId,
+          messageId: item.messageId,
+          // A message of attachments alone is stored with a placeholder prompt for the model.
+          text: presentation.text,
+          attachments: item.attachments ?? [],
+          ...(item.context !== undefined ? { context: item.context } : {}),
+          pending: false,
+          createdAt,
+        })),
+      );
     } else if (item.type === "assistant_message") {
       const meta = sentReplyMeta.get(item.id);
       if (meta === undefined) continue;
-      bubbles.push({
-        kind: "assistant",
-        id: item.id,
-        messageId: item.messageId,
-        runId: item.runId,
-        text: item.text,
-        streaming: false,
-        botMessage: meta,
-        ...(item.mediaSizes !== undefined ? { mediaSizes: item.mediaSizes } : {}),
-        createdAt: DateTime.formatIso(item.updatedAt),
-      });
+      const known = messageBubbles.get(item);
+      if (known?.kind === "assistant" && !sameBotSentMessageMeta(known.botMessage, meta)) {
+        messageBubbles.delete(item);
+      }
+      bubbles.push(
+        messageBubble(item, () => ({
+          kind: "assistant",
+          id: item.id,
+          messageId: item.messageId,
+          runId: item.runId,
+          text: item.text,
+          streaming: false,
+          botMessage: meta,
+          ...(item.mediaSizes !== undefined ? { mediaSizes: item.mediaSizes } : {}),
+          createdAt: DateTime.formatIso(item.updatedAt),
+        })),
+      );
     } else if (item.type === "proposed_plan") {
       bubbles.push({
         kind: "assistant",
@@ -201,18 +223,22 @@ export function deriveFloatingBotBubbles(input: {
     } else if (item.type === "dynamic_tool" && item.status === "completed") {
       const sentMessage = sentMessageFromToolItem(item);
       if (sentMessage === undefined) continue;
-      const botSent = botMessageFromToolItem(item);
-      bubbles.push({
-        kind: "assistant",
-        id: item.id,
-        runId: item.runId,
-        text: sentMessage,
-        streaming: false,
-        ...(botSent !== undefined
-          ? { botMessage: { emotion: botSent.emotion?.label, final: botSent.final } }
-          : {}),
-        createdAt,
-      });
+      bubbles.push(
+        messageBubble(item, () => {
+          const botSent = botMessageFromToolItem(item);
+          return {
+            kind: "assistant",
+            id: item.id,
+            runId: item.runId,
+            text: sentMessage,
+            streaming: false,
+            ...(botSent !== undefined
+              ? { botMessage: { emotion: botSent.emotion?.label, final: botSent.final } }
+              : {}),
+            createdAt,
+          };
+        }),
+      );
     } else if (item.type === "error") {
       const message = item.failure.message || m(msg("Turn failed"));
       const tone = item.failure.class === "usage_limit" ? "limit" : "failure";

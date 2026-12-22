@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { createStore } from "zustand";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
-import type { DetailsCardMeasurement } from "./ChatCanvasContext";
+import type { ChatCanvasSource, DetailsCardMeasurement } from "./ChatCanvasContext";
 import {
   DETAILS_CARD_CLEARANCE,
   resolveChatCanvasLayout,
@@ -249,6 +249,47 @@ export function resolveChatCanvasModel({
     preferredDetailsCard,
     detailsCardPlacement,
     detailsCardMode,
+  };
+}
+
+export function createChatCanvasSource(
+  store: ChatCanvasStore,
+  {
+    rightPanelOpen,
+    ...inputs
+  }: Omit<
+    Parameters<typeof resolveChatCanvasModel>[0],
+    "measurements" | "detailsCardMeasurement"
+  > & { rightPanelOpen: boolean },
+): ChatCanvasSource {
+  const read = (state: ChatCanvasStoreState) => {
+    const model = resolveChatCanvasModel({
+      ...inputs,
+      measurements: selectCanvasMeasurements(state, rightPanelOpen),
+      detailsCardMeasurement: state.detailsCardMeasurement,
+    });
+    return {
+      state,
+      model: {
+        container: model.container,
+        lane: model.lane,
+        layout: model.layout,
+        previewKey: inputs.preview?.key ?? null,
+        measureDetailsCard: state.measureDetailsCard,
+        detailsCardTopInset: model.detailsCardTopInset,
+        preferredDetailsCard: model.preferredDetailsCard,
+        detailsCardPlacement: model.detailsCardPlacement,
+      },
+    };
+  };
+  let last: ReturnType<typeof read> | null = null;
+  return {
+    subscribe: store.subscribe,
+    getSnapshot: () => {
+      const state = store.getState();
+      if (last?.state !== state) last = read(state);
+      return last.model;
+    },
   };
 }
 

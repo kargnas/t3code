@@ -18,12 +18,14 @@ const FLOATING_BOT_EXPANDED_EXTRA_HEIGHT = 236;
 
 /** Minimum content width at which chat and the work sidebar sit side by side. */
 export const FLOATING_BOT_WIDE_CONTENT_WIDTH = 640;
-const FLOATING_BOT_SIDEBAR_EXTRA_WIDTH = 340;
-export const FLOATING_BOT_SIDEBAR_MIN_OPEN_WIDTH = 720;
+const FLOATING_BOT_SIDEBAR_EXTRA_WIDTH = 341;
+export const FLOATING_BOT_SIDEBAR_MIN_OPEN_WIDTH = 721;
 export const FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT = 480;
 const FLOATING_BOT_SIDEBAR_MIN_WIDTH = 280;
 const FLOATING_BOT_SIDEBAR_MAX_WIDTH = 340;
 const FLOATING_BOT_SIDEBAR_WIDTH_RATIO = 0.46;
+/** Between the chat and the work sidebar beside it. */
+export const FLOATING_BOT_SIDEBAR_GAP = 10;
 
 export interface FloatingBotWorkSizingOptions {
   readonly workAutoWidened?: boolean;
@@ -59,10 +61,15 @@ export interface FloatingBotWorkLayout {
   readonly sidebarWidth: number;
 }
 
-/** Resolves whether the floating bot renders chat + work sidebar side by side or as a toggled panel. */
+/**
+ * Resolves whether the floating bot renders chat + work sidebar side by side or as a toggled panel.
+ * `chatWidth` is the chat's width before the sidebar widened the window for itself. The sidebar
+ * then takes just the added width, so the chat keeps its own and none of its text wraps again.
+ */
 export function resolveFloatingBotWorkLayout(
   contentWidth: number,
   workOpen: boolean,
+  chatWidth: number | null = null,
 ): FloatingBotWorkLayout {
   const wide = contentWidth >= FLOATING_BOT_WIDE_CONTENT_WIDTH;
   const sidebarWidth = wide
@@ -70,7 +77,9 @@ export function resolveFloatingBotWorkLayout(
         FLOATING_BOT_SIDEBAR_MAX_WIDTH,
         Math.max(
           FLOATING_BOT_SIDEBAR_MIN_WIDTH,
-          Math.round(contentWidth * FLOATING_BOT_SIDEBAR_WIDTH_RATIO),
+          chatWidth === null
+            ? Math.round(contentWidth * FLOATING_BOT_SIDEBAR_WIDTH_RATIO)
+            : contentWidth - chatWidth - FLOATING_BOT_SIDEBAR_GAP,
         ),
       )
     : Math.max(0, Math.round(contentWidth));

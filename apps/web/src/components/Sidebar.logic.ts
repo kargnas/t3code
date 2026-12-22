@@ -112,10 +112,18 @@ export function useSidebarRowSubscriptionLease(isActive: boolean): {
       if (row === null || isActive || !canObserve) return undefined;
       // The overscan has to apply to the sidebar's own scroller; a viewport-rooted
       // margin is still clipped by it.
-      return observeIntersection(row, (entry) => setIsNearViewport(entry.isIntersecting), {
-        root: row.closest('[data-slot="scroll-area-viewport"]'),
-        rootMargin: `${SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX}px 0px`,
-      });
+      return observeIntersection(
+        row,
+        (entry) => {
+          // A collapsed sidebar skips its rows, which come back as they were when it opens.
+          if (!entry.isIntersecting && row.closest("[data-collapsible='offcanvas']")) return;
+          setIsNearViewport(entry.isIntersecting);
+        },
+        {
+          root: row.closest('[data-slot="scroll-area-viewport"]'),
+          rootMargin: `${SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX}px 0px`,
+        },
+      );
     },
   };
 }
