@@ -1416,6 +1416,53 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
   expect(useFloatingBotStore.getState().expanded).toBe(true);
 });
 
+it("uses the narrow bot column for a long reply with a thread link in a wide window", async () => {
+  const reply =
+    "The updated text fits the smaller screen. See the results in [the sample thread](https://app.t3.codes/threads/sample/demo).";
+  const rows = [
+    ...makeBotConversationItems(BOT_THREAD_REF, 1),
+    makeBotReplyRow(BOT_THREAD_REF, "linked", 3, reply, false),
+    makeBotReplyRow(BOT_THREAD_REF, "short", 4, "OK", true),
+  ];
+  using _items = vi
+    .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
+    .mockReturnValue(Atom.make(rows));
+  using _shell = vi
+    .spyOn(environmentThreadShells, "quietThreadShellAtom")
+    .mockReturnValue(Atom.make(makeBotShell({ title: "[Bot] Sample thread" })));
+  const noop = () => {};
+  await page.viewport(990, 858);
+  await using screen = await render(
+    <div className="flex h-160 w-[350px] flex-col">
+      <FloatingBotFeed
+        threadRef={BOT_THREAD_REF}
+        open
+        pane
+        desktopPanel={false}
+        optimisticMessages={[]}
+        working={false}
+        onPruneOptimisticMessages={noop}
+        onExpandImage={noop}
+        onOpenFile={noop}
+        fadeRef={{ current: NO_FLOATING_BOT_FEED_FADE }}
+        onGeometryChange={noop}
+        onGeometryFrame={noop}
+      />
+    </div>,
+  );
+
+  const link = screen.getByRole("link", { name: /Sample thread/ });
+  await expect.element(link).toBeVisible();
+  const bubble = link.element().closest<HTMLElement>("[data-floating-bubble-id]")!;
+  const feed = screen.container.querySelector<HTMLElement>(".floating-bot-feed")!;
+  const user = feed.querySelector<HTMLElement>('[data-slot="floating-bot-user-bubble"]')!;
+  const short = feed.querySelector<HTMLElement>('[data-floating-bubble-id="short"]')!;
+  expect(bubble.offsetWidth).toBeGreaterThanOrEqual(user.offsetWidth);
+  expect(bubble.offsetWidth).toBeGreaterThan(feed.clientWidth * 0.75);
+  expect(short.offsetWidth).toBeLessThan(feed.clientWidth / 2);
+  expect(feed.scrollWidth).toBe(feed.clientWidth);
+});
+
 it("keeps emotion dot buttons out of bot bubble body width while preserving inspector toggle across pane and floating surfaces", async () => {
   const envId = EnvironmentId.make("env-bot-emotion-bubble-layout");
   const threadId = botThreadId(envId);

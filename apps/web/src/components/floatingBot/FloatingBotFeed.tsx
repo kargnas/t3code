@@ -865,7 +865,7 @@ export function FloatingBotFeed({
   return (
     <div
       data-floating-bot-feed-viewport=""
-      className="pointer-events-none relative flex min-h-0 flex-1 flex-col"
+      className="@container/bot-chat pointer-events-none relative flex min-h-0 flex-1 flex-col"
       style={botBubbleThemeStyle}
     >
       {feedVisible ? (
@@ -1107,6 +1107,7 @@ function BotBubbleTimestamp({
       className={cn(
         "pointer-events-none relative min-w-0 flex-1 self-end opacity-0 transition-opacity duration-150 motion-reduce:transition-none peer-hover:opacity-100 peer-focus-within:opacity-100",
         sideGapClass,
+        afterCopyButton && "@container/bot-time",
       )}
     >
       <time
@@ -1118,6 +1119,10 @@ function BotBubbleTimestamp({
             ? "bottom-2 text-2xs"
             : "bottom-1 rounded-md border border-border/60 bg-popover/88 px-1 py-0.5 text-3xs shadow-xs backdrop-blur-md",
           side === "left" ? "right-0 text-right" : "left-0 text-left",
+          afterCopyButton && [
+            "@max-[3.25rem]/bot-time:bottom-7 @max-[3.25rem]/bot-time:-left-6 @max-[3.25rem]/bot-time:max-w-[calc(100%+1.5rem)]",
+            "@max-[3.25rem]/bot-time:wrap-anywhere @max-[3.25rem]/bot-time:[&_span]:whitespace-normal",
+          ],
         )}
       >
         {parts.date !== null ? (
@@ -1438,10 +1443,10 @@ function FloatingBotAssistantBubble({
           data-floating-glass-rect="bubble"
           data-floating-glass-radius="16"
           className={cn(
-            "floating-bot-glass-island floating-bot-bubble-assistant peer group relative min-w-0 rounded-2xl text-foreground",
+            "floating-bot-glass-island floating-bot-bubble-assistant peer group relative min-w-0 rounded-2xl text-foreground @max-[40rem]/bot-chat:max-w-[86%]",
             pane
-              ? "max-w-[min(86%,calc(100%-5.5rem))] px-3.5 py-2 text-sm leading-relaxed"
-              : "max-w-[min(78%,calc(100%-5.25rem))] px-2.5 py-1.5 text-xs leading-snug",
+              ? "max-w-[clamp(84%,calc(100%-5.5rem),86%)] px-3.5 py-2 text-sm leading-relaxed"
+              : "max-w-[78%] px-2.5 py-1.5 text-xs leading-snug",
           )}
         >
           <div className={cn("min-w-0", bubble.botMessage?.final === false && "opacity-80")}>
