@@ -22,6 +22,7 @@ vi.mock("electron", async (importOriginal) => ({
       setUserAgent: vi.fn(),
     })),
   },
+  ipcMain: { on: vi.fn(), removeListener: vi.fn() },
   screen: {
     getAllDisplays: vi.fn(() => [
       {
@@ -46,7 +47,11 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import {
+  QUIT_SHORTCUT_CHANNEL,
+  SET_FLOATING_BOT_FRAME_CHANNEL,
+  SNAP_SHOT_EVENT_CHANNEL,
+} from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
@@ -121,6 +126,7 @@ function makeFakeBrowserWindow() {
     focus: vi.fn(),
     getBackgroundColor: vi.fn(() => "#000000"),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    getContentSize: vi.fn(() => [1100, 780]),
     getNativeWindowHandle: vi.fn(() => Buffer.alloc(0)),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     hide: vi.fn(),
@@ -622,6 +628,57 @@ describe("DesktopWindow", () => {
       assert.equal(vi.mocked(layer.hide).mock.calls.length, 1);
     }
   });
+
+  it.effect(
+    "gives the floating bot dock's window the mouse only while the pointer is on the dock",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          const history = makeFakeBrowserWindow();
+          const dock = makeFakeBrowserWindow();
+          const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window")!;
+          didCreateWindow(history.window, { frameName: "t3-floating-bot:1" });
+          didCreateWindow(dock.window, { frameName: "t3-floating-bot:1:dock" });
+          const sendFrame = vi
+            .mocked(Electron.ipcMain.on)
+            .mock.calls.findLast(([channel]) => channel === SET_FLOATING_BOT_FRAME_CHANNEL)![1];
+          const box = { x: 32, y: 24, width: 380, height: 336 };
+          sendFrame({ sender: fakeWindow.window.webContents } as Electron.IpcMainEvent, {
+            historyInactive: false,
+            dockRect: { x: 32, y: 280, width: 380, height: 80, cornerRadius: 20, opacity: 1 },
+            rects: [],
+            feedRects: [],
+            feedMask: null,
+            interactiveRect: box,
+            backdrop: null,
+            fitHeight: null,
+            composerOnlyHeight: null,
+            composerOnly: false,
+            openOpacity: 1,
+            isDark: false,
+          });
+
+          // Only the pointer moves; the page, busy with a running turn, says nothing.
+          const ignoresMouseAt = (x: number, y: number) => {
+            dock.webContentsListeners.get("before-mouse-event")!({}, { type: "mouseMove", x, y });
+            return vi.mocked(dock.window.setIgnoreMouseEvents).mock.lastCall?.[0];
+          };
+          assert.isFalse(ignoresMouseAt(200, 320));
+          assert.isTrue(ignoresMouseAt(200, 200), "the box above the dock");
+          assert.isFalse(ignoresMouseAt(200, 320));
+          assert.isTrue(ignoresMouseAt(34, 282), "outside the dock's rounded corner");
+        }).pipe(Effect.provide(layer));
+      }),
+  );
 
   it.effect.each([
     { platform: "darwin" as const, meta: true, control: false },

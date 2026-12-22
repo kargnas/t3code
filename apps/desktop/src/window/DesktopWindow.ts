@@ -92,6 +92,7 @@ import {
   isCursorOnScreenEdge,
   isFloatingBotCloseShortcutInput,
   isPointInsideFloatingBotFrame,
+  isPointOnFloatingBotDock,
   isPointOverFloatingBotMargin,
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
@@ -592,7 +593,9 @@ export const make = Effect.gen(function* () {
   const floatingBotCollapsedXByDisplay = new Map<number, number>();
   const floatingBotCollapsedYByDisplay = new Map<number, number>();
   let floatingBotTargetSize: FloatingBotContentSize = FLOATING_BOT_DEFAULT_CONTENT_SIZE;
-  let floatingBotMouseMode: "capture" | "forward" | "margin" = "capture";
+  let floatingBotMouseMode: "capture" | "margin" = "capture";
+  let floatingBotDockMouseMode: "capture" | "margin" = "margin";
+  let floatingBotDockTakesMouse = false;
   let floatingBotVisibilityGeneration = 0;
   let floatingBotGestureFiber: Fiber.Fiber<void, never> | null = null;
   let floatingBotHoverWatchFiber: Fiber.Fiber<void, never> | null = null;
@@ -711,6 +714,22 @@ export const make = Effect.gen(function* () {
     );
     selfFiber = fiber;
     if (floatingBotMouseMode === "margin") floatingBotHoverWatchFiber = fiber;
+  };
+  // The dock's window lies over the whole panel, so where it takes the mouse is decided here, on
+  // each mouse event of either window: a busy page hears late that the pointer left the dock, and
+  // a press on the box behind it would fall into the dock's empty window.
+  const syncFloatingBotDockMouse = (pointer: FloatingBotPoint) => {
+    const dock = floatingBotDock;
+    if (!dock || dock.isDestroyed() || floatingBotGlass?.isPrimaryMouseButtonDown() === true) {
+      return;
+    }
+    const dockRect = floatingBotPlacement.getLastFrame()?.dockRect ?? null;
+    const takesMouse =
+      floatingBotDockMouseMode === "capture" ||
+      (dockRect !== null && isPointOnFloatingBotDock(pointer, dockRect));
+    if (takesMouse === floatingBotDockTakesMouse) return;
+    floatingBotDockTakesMouse = takesMouse;
+    dock.setIgnoreMouseEvents(!takesMouse, { forward: true });
   };
   const rememberFloatingBotOffset = (display: Electron.Display, bounds: FloatingBotRect) => {
     const area = floatingBotPlacementArea(display.workArea);
@@ -1489,6 +1508,8 @@ export const make = Effect.gen(function* () {
             return;
           }
           floatingBotDock = popout;
+          floatingBotDockMouseMode = "margin";
+          floatingBotDockTakesMouse = false;
           popout.setIgnoreMouseEvents(true, { forward: true });
           floatingBotPanel = wrapElectronFloatingBotWindow(history, popout, environment.platform);
           floatingBotGlassReady = attachFloatingBotNativeGlass(
@@ -1531,6 +1552,10 @@ export const make = Effect.gen(function* () {
           if (!popout.isDestroyed()) popout.webContents.setZoomLevel(0);
         });
         if (isDock) popout.setAlwaysOnTop(true, "floating");
+        popout.webContents.on("before-mouse-event", (_event, mouse) => {
+          // One window reports a leave as the other takes the mouse over.
+          if (mouse.type !== "mouseLeave") syncFloatingBotDockMouse(mouse);
+        });
         popout.on("blur", () => {
           if (
             floatingBotGesture !== null &&
@@ -1670,9 +1695,9 @@ export const make = Effect.gen(function* () {
       mode: unknown,
     ) => {
       if (event.sender.id !== window.webContents.id) return;
-      if (mode !== "capture" && mode !== "forward" && mode !== "margin") return;
+      if (mode !== "capture" && mode !== "margin") return;
       if (layer === "dock") {
-        floatingBotDock?.setIgnoreMouseEvents(mode === "forward", { forward: true });
+        floatingBotDockMouseMode = mode;
         return;
       }
       const panel = floatingBotWindow;

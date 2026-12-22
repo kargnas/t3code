@@ -209,14 +209,6 @@ function createFloatingBotRouter(router: AppRouter): AppRouter {
   return Object.create(router, { navigate: { value: navigate } });
 }
 
-function isFeedGap(target: Element | null): boolean {
-  return (
-    target !== null &&
-    target.closest("[data-floating-bot-feed-content]") !== null &&
-    !target.closest(`[data-floating-glass-rect], ${PRESS_CONTROL_SELECTOR}`)
-  );
-}
-
 function pressTargetAt(
   target: Element,
   stack: HTMLElement | null,
@@ -236,7 +228,7 @@ function pressTargetAt(
     return "other";
   }
   const island = target.closest("[data-floating-glass-rect]");
-  if (island === null) return isFeedGap(target) ? "other" : "air";
+  if (island === null) return "air";
   if (
     island.matches(FLOATING_BOT_DOCK_SELECTOR) ||
     island.getAttribute("data-floating-glass-rect") === "panel"
@@ -593,8 +585,8 @@ function FloatingBotAirFloatShell({
   const geometryRafIdRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number | null>(null);
   const lastGlassFrameRef = useRef<FloatingBotGlassFrame | null>(null);
-  const mouseModeRef = useRef<"capture" | "forward" | "margin" | null>(null);
-  const setHistoryMouse = useStableCallback((mode: "capture" | "forward" | "margin") => {
+  const mouseModeRef = useRef<"capture" | "margin" | null>(null);
+  const setHistoryMouse = useStableCallback((mode: "capture" | "margin") => {
     if (mouseModeRef.current === mode && mode !== "margin") return;
     mouseModeRef.current = mode;
     window.desktopBridge?.setFloatingBotMouseMode?.("history", mode);
@@ -881,13 +873,6 @@ function FloatingBotAirFloatShell({
         needsHistoryFade = syncHistorySpringState() === "animate";
       }
       const target = ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
-      if (
-        boxElement?.hasAttribute("data-pointer-inside") &&
-        !popupOpen() &&
-        !isLayoutSpringActive()
-      ) {
-        setHistoryMouse(isFeedGap(target) ? "forward" : "capture");
-      }
       stack.toggleAttribute(
         "data-press-moves",
         target !== null && pressMovesPanelAt(target, pointer.x, pointer.y),
@@ -1481,11 +1466,12 @@ function FloatingBotAirFloatShell({
         : { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
     };
 
-    let dockAcceptsMouse = false;
-    const setDockMouse = (accepts: boolean) => {
-      if (!dock || dockAcceptsMouse === accepts) return;
-      dockAcceptsMouse = accepts;
-      window.desktopBridge?.setFloatingBotMouseMode?.("dock", accepts ? "capture" : "forward");
+    let pointerOnDock = false;
+    let dockMouseMode: "capture" | "margin" = "margin";
+    const setDockMouse = (mode: "capture" | "margin") => {
+      if (!dock || dockMouseMode === mode) return;
+      dockMouseMode = mode;
+      window.desktopBridge?.setFloatingBotMouseMode?.("dock", mode);
     };
     const dockPopupOpen = () =>
       dock !== undefined && dock.popups.childElementCount > 0 && hasOpenPopup(dock.window.document);
@@ -1496,10 +1482,10 @@ function FloatingBotAirFloatShell({
           event.view === dockWindow || event.target === dockWindow.document.documentElement;
         if (event.buttons === 0) {
           const target = dockWindow.document.elementFromPoint(event.clientX, event.clientY);
-          setDockMouse(target?.closest(FLOATING_BOT_DOCK_SELECTOR) != null || dockPopupOpen());
+          pointerOnDock = target?.closest(FLOATING_BOT_DOCK_SELECTOR) != null || dockPopupOpen();
         }
         // Electron forwards moves across the transparent dock even over a different app.
-        if (fromDock && !dockAcceptsMouse) return;
+        if (fromDock && !pointerOnDock) return;
       }
       pointerRef.current = { x: event.clientX, y: event.clientY, buttons: event.buttons };
       if (event.buttons === 0) clearStaleGesture();
@@ -1525,8 +1511,7 @@ function FloatingBotAirFloatShell({
         return;
       }
       if (lastGlassFrameRef.current === null) return;
-      const gap = isElementOfAnyWindow(event.target) && isFeedGap(event.target);
-      setHistoryMouse(!inside ? "margin" : gap ? "forward" : "capture");
+      setHistoryMouse(inside ? "capture" : "margin");
     };
 
     const onWindowPointerDown = () => {
@@ -1541,10 +1526,9 @@ function FloatingBotAirFloatShell({
     };
     const onPointerLeave = (event: PointerEvent) => {
       if (event.target === dockWindow?.document.documentElement) {
-        if (!dockAcceptsMouse) return;
-        if (event.buttons === 0 && !dockPopupOpen()) setDockMouse(false);
-      } else if (dockAcceptsMouse) return;
-      if (mouseModeRef.current === "forward") setHistoryMouse("capture");
+        if (!pointerOnDock) return;
+        if (event.buttons === 0 && !dockPopupOpen()) pointerOnDock = false;
+      } else if (pointerOnDock) return;
       mouseModeRef.current = null;
       pointerRef.current = null;
       if (
@@ -1576,20 +1560,20 @@ function FloatingBotAirFloatShell({
     };
     const onWindowBlur = () => {
       windowFocusedRef.current = false;
-      if (gestureRef.current === null) {
-        pointerSessionRef.current = null;
-        pointerPressedRef.current = false;
-      }
+      // A press on the box blurs the dock's window, so a held press outlives the blur. Its pointer
+      // capture ends it.
+      if (gestureRef.current === null) pointerPressedRef.current = false;
       reconcileHistoryOpacity();
     };
 
     const popupObserver = desktopPanel
       ? new MutationObserver(() => {
           if (!useFloatingBotStore.getState().open) return;
-          setDockMouse(
-            dockPopupOpen() ||
-              dockWindow?.document.querySelector(`${FLOATING_BOT_DOCK_SELECTOR}:hover`) != null,
-          );
+          const dockPopup = dockPopupOpen();
+          setDockMouse(dockPopup ? "capture" : "margin");
+          pointerOnDock =
+            dockPopup ||
+            dockWindow?.document.querySelector(`${FLOATING_BOT_DOCK_SELECTOR}:hover`) != null;
           scheduleGeometrySync();
           reconcileHistoryOpacity();
           if (popupOpen()) {
@@ -1618,7 +1602,7 @@ function FloatingBotAirFloatShell({
     }
     return () => {
       popupObserver?.disconnect();
-      setDockMouse(false);
+      setDockMouse("margin");
       for (const view of windows) {
         view.removeEventListener("keydown", onCaptureKeyDown, true);
         view.removeEventListener("keydown", onBubbleKeyDown);

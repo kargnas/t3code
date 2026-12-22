@@ -1180,6 +1180,19 @@ export function isPointInsideFloatingBotFrame(
   return false;
 }
 
+/** Whether a point in the window lies on the dock, not in the empty corners outside its rounding. */
+export function isPointOnFloatingBotDock(
+  point: FloatingBotPoint,
+  dock: FloatingBotGlassRect,
+): boolean {
+  const halfWidth = dock.width / 2;
+  const halfHeight = dock.height / 2;
+  const radius = Math.min(dock.cornerRadius, halfWidth, halfHeight);
+  const beyondX = Math.max(0, Math.abs(point.x - dock.x - halfWidth) - (halfWidth - radius));
+  const beyondY = Math.max(0, Math.abs(point.y - dock.y - halfHeight) - (halfHeight - radius));
+  return dock.opacity > 0.01 && Math.hypot(beyondX, beyondY) <= radius;
+}
+
 export function toAppKitViewRect(
   frame: Pick<FloatingBotGlassRect, "x" | "y" | "width" | "height">,
   contentHeight: number,
