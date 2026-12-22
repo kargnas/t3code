@@ -16252,7 +16252,6 @@
   "8edb8cf13dad54c5": "Zamknij agentów, pytania i zadania",
   "10de1d4b8c7547ac": "Otwarte zadania",
   "8ad448a6ea27f266": "Oczekuje na sprawdzenie",
-  "3dc4afcb62030dad": "Zamknij wszystko",
   "26ea1bc60a71e117": "Czeka na Twoją odpowiedź",
   "dedfe7bf8e5fe003": "W toku",
   "eda926d112e4fc91": "Typy tokenów",
@@ -16363,6 +16362,22 @@
   "5ea671b718c8311f": ["Rozwiń ", ["name"]],
   "9af1bc483925f286": ["Zwiń ", ["name"]],
   "9198f59bd6ac1462": "Usuń",
+  "fcc640f038e0abf2": "Wszystkie zamknięte",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " część oczekuje na sprawdzenie"],
+        "few": [["count"], " części oczekują na sprawdzenie"],
+        "many": [["count"], " części oczekuje na sprawdzenie"],
+        "other": [["count"], " części oczekuje na sprawdzenie"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Grupa: ", ["count"]],
+  "83e07064c59cb463": "Oczekuje",
+  "ddea588663ecebea": "W toku",
   "b952fbb801c799b7": "Zamknij",
   "2e04ef22aa501cb7": "Zamknięto automatycznie",
   "d46359963e99038c": "Inne zadania",
@@ -16396,18 +16411,13 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Zamknij grupę „", ["title"], "” (", ["count"], " element)"],
-        "few": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementy)"],
-        "many": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementów)"],
-        "other": ["Zamknij grupę „", ["title"], "” (", ["count"], " elementu)"]
-      }
-    ]
-  ],
+  "a3e0bf4ae784e313": ["Bez grupy: ", ["count"]],
+  "c42b5dcf034898a1": "Wiersz można też zamknąć, przesuwając go w lewo. Przytrzymaj go, aby zobaczyć więcej.",
+  "6c2449de6ae80893": ["Zamknij wszystkie (", ["count"], ")"],
+  "e2269c2534b34912": ["Zamknij wszystkie (", ["count"], ") w „", ["title"], "”"],
+  "7c893c56a9e6d148": ["Możesz to cofnąć przez ", ["seconds"], " sekund."],
+  "c7d483d4d03c33dd": ["Zamknięto: ", ["count"]],
+  "eef69eb18004a4c9": "Cofnij",
   "df83b545ed2ec867": "Wspomnij o tym",
   "3d4f552f2b9dab67": [
     "Otwarte poniżej: ",

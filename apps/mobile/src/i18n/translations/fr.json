@@ -15173,7 +15173,6 @@
   "8edb8cf13dad54c5": "Fermer les agents, les questions et les tâches",
   "10de1d4b8c7547ac": "Tâches ouvertes",
   "8ad448a6ea27f266": "En attente de vérification",
-  "3dc4afcb62030dad": "Tout fermer",
   "26ea1bc60a71e117": "En attente de votre réponse",
   "dedfe7bf8e5fe003": "En cours",
   "eda926d112e4fc91": "Types de tokens",
@@ -15268,6 +15267,20 @@
   "5ea671b718c8311f": ["Développer ", ["name"]],
   "9af1bc483925f286": ["Réduire ", ["name"]],
   "9198f59bd6ac1462": "Supprimer",
+  "fcc640f038e0abf2": "Toutes fermées",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " partie en attente de vérification"],
+        "other": [["count"], " parties en attente de vérification"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Groupe de ", ["count"]],
+  "83e07064c59cb463": "En attente",
+  "ddea588663ecebea": "En cours",
   "b952fbb801c799b7": "Fermer",
   "2e04ef22aa501cb7": "Fermé automatiquement",
   "d46359963e99038c": "Autres tâches",
@@ -15297,16 +15310,13 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Fermer le groupe « ", ["title"], " » (", ["count"], " élément)"],
-        "other": ["Fermer le groupe « ", ["title"], " » (", ["count"], " éléments)"]
-      }
-    ]
-  ],
+  "a3e0bf4ae784e313": ["Sans groupe : ", ["count"]],
+  "c42b5dcf034898a1": "Balayer une ligne vers la gauche la ferme aussi. Maintenez-la appuyée pour plus d’options.",
+  "6c2449de6ae80893": ["Tout fermer (", ["count"], ")"],
+  "e2269c2534b34912": ["Tout fermer (", ["count"], ") dans « ", ["title"], " »"],
+  "7c893c56a9e6d148": ["Vous pouvez annuler pendant ", ["seconds"], " secondes."],
+  "c7d483d4d03c33dd": ["Fermées : ", ["count"]],
+  "eef69eb18004a4c9": "Annuler",
   "df83b545ed2ec867": "Mentionner ceci",
   "3d4f552f2b9dab67": [
     "Ouvertes dessous : ",

@@ -1,6 +1,5 @@
-import { botTodoSwipeCloseErrorText } from "@t3tools/client-runtime/state/bot-work";
-import { useGT, useMessages } from "gt-react";
-import { CheckIcon, CircleAlertIcon } from "lucide-react";
+import { useGT } from "gt-react";
+import { CheckIcon } from "lucide-react";
 import { useRef, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 
 import { isMacPlatform } from "../../lib/utils";
@@ -47,6 +46,12 @@ async function slide(row: HTMLElement, to: string) {
   await new Promise((resolve) => setTimeout(resolve, reducedMotion ? 0 : SLIDE_MS));
 }
 
+/** The row a swipe on `target` closes. A row that cannot be closed does not pass it on to its group. */
+function swipeRowAt(target: Element): HTMLElement | null {
+  const row = target.closest<HTMLElement>("[data-todo-swipe], [data-todo-swipe-off]");
+  return row?.dataset.todoSwipe === undefined ? null : row;
+}
+
 /**
  * The wheel handler of a list of `BotTodoSwipeRow`s: a two-finger left swipe on a row slides it out
  * and calls `onClose` with its to-do. One handler takes the whole list, because the momentum of a
@@ -73,9 +78,7 @@ export function useBotTodoTrackpadSwipe(onClose: (todoId: string) => Promise<voi
     const isNew =
       last === null ||
       (last.swipe.kind !== "tracking" && nativeEvent.timeStamp - last.at > NEW_SWIPE_GAP_MS);
-    const row = isNew
-      ? (event.target as Element).closest<HTMLElement>("[data-todo-swipe]")
-      : last.row;
+    const row = isNew ? swipeRowAt(event.target as Element) : last.row;
     const step = stepTrackpadSwipe(isNew ? NEW_TRACKPAD_SWIPE : last.swipe, nativeEvent);
     active.current = { row, swipe: step.swipe, at: nativeEvent.timeStamp };
     clearTimeout(abandoned.current);
@@ -97,12 +100,17 @@ export function BotTodoSwipeRow({
   todoId,
   children,
 }: {
-  readonly todoId: string;
+  /** Null while there is nothing to close. */
+  readonly todoId: string | null;
   readonly children: ReactNode;
 }) {
   const gt = useGT();
   return (
-    <div data-todo-swipe={todoId} className="group/swipe overflow-x-clip">
+    <div
+      data-todo-swipe={todoId ?? undefined}
+      data-todo-swipe-off={todoId === null ? "" : undefined}
+      className="group/swipe overflow-x-clip"
+    >
       <div className="relative">
         {children}
         <div
@@ -116,19 +124,5 @@ export function BotTodoSwipeRow({
         </div>
       </div>
     </div>
-  );
-}
-
-/** Why the last swipe on a to-do did not close it, under its row. */
-export function BotTodoSwipeError({ error }: { readonly error: unknown }) {
-  const m = useMessages();
-  return (
-    <p
-      role="alert"
-      className="flex items-start gap-1.5 px-2 pb-1.5 text-xs text-destructive-foreground"
-    >
-      <CircleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />
-      <span className="min-w-0 wrap-anywhere">{botTodoSwipeCloseErrorText(error, m)}</span>
-    </p>
   );
 }

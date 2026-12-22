@@ -276,24 +276,15 @@ export function canCloseBotTodo(todo: BotTodo): boolean {
 }
 
 /**
- * Review to-do ids passed when closing `todo`. For a `reviewGroup` parent, only the parent id is
- * passed because closing a group cascades to its children.
+ * The ids of the review to-dos that closing `todo` closes, itself first. A group gives the ids
+ * under it instead of its own: the server closes a group once it is empty, and closing it by its
+ * own id would also close a to-do the bot adds to it before the close is sent. A group with
+ * unfinished work gives its own too, because the server only closes that work along with it.
  */
 export function collectBotTodosToClose(todo: BotTodo): ReadonlyArray<string> {
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  const visit = (node: BotTodo) => {
-    if (canCloseBotTodo(node)) {
-      if (!seen.has(node.id)) {
-        seen.add(node.id);
-        ids.push(node.id);
-      }
-      if (node.reviewGroup) return;
-    }
-    for (const child of node.children) visit(child);
-  };
-  visit(todo);
-  return ids;
+  const under = todo.children.flatMap(collectBotTodosToClose);
+  const closesOnceEmpty = todo.reviewGroup && under.length > 0 && !hasOpenBotTodo(todo);
+  return canCloseBotTodo(todo) && !closesOnceEmpty ? [todo.id, ...under] : under;
 }
 
 /** The to-do with `id` while it waits for review, at any depth. */
@@ -306,14 +297,6 @@ export function findReviewBotTodo(tree: BotTodoTree, id: string): BotTodo | null
     return null;
   };
   return find(tree.activeRoots);
-}
-
-/**
- * Every review to-do id to pass when closing the Waiting for review section, depth first,
- * deduplicated. Uses only the parent id for each `reviewGroup` parent.
- */
-export function collectReviewSectionBotTodoIds(tree: BotTodoTree): ReadonlyArray<string> {
-  return [...new Set(tree.review.flatMap(collectBotTodosToClose))];
 }
 
 /** Unclosed to-dos closed when deleting `todo`, depth first (itself first, then unclosed descendants). */
@@ -354,7 +337,7 @@ export function openBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
 }
 
 /** Every review to-do id present anywhere in `tree`, at any depth. */
-export function reviewBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
+function reviewBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
   const ids = new Set<string>();
   const visit = (todo: BotTodo) => {
     if (isBotTodoReview(todo.status)) ids.add(todo.id);
@@ -402,46 +385,31 @@ export function applyPendingBotTodoDeletes(
 }
 
 /**
- * Marks pending-closed review to-dos as done so they move to Closed to-dos before refresh.
- * Closing a `reviewGroup` parent cascades optimistically to its review descendants, and closing
- * the last unclosed child of a `reviewGroup` bubbles up to close empty ancestor groups too.
+ * Marks review to-dos whose close is not in the file yet as done, so they move to Closed to-dos
+ * before the refresh. A `reviewGroup` closes with the last unclosed to-do under it.
  */
 export function applyPendingBotTodoCloses(
   tree: BotTodoTree,
   closedIds: ReadonlySet<string>,
 ): BotTodoTree {
   if (closedIds.size === 0) return tree;
-  let changed = false;
-  const mark = (todo: BotTodo, cascadeReviewGroup: boolean): BotTodo => {
-    const closeSelf =
-      isBotTodoReview(todo.status) && (cascadeReviewGroup || closedIds.has(todo.id));
-    const cascade = cascadeReviewGroup || (closeSelf && todo.reviewGroup);
-    const nextChildren = todo.children.map((child) => mark(child, cascade));
-    const childChanged = nextChildren.some((child, index) => child !== todo.children[index]);
-    const autoCloseGroup =
-      !closeSelf &&
+  const mark = (todo: BotTodo): BotTodo => {
+    const children = todo.children.map(mark);
+    const childChanged = children.some((child, index) => child !== todo.children[index]);
+    const closeSelf = isBotTodoReview(todo.status) && closedIds.has(todo.id);
+    const closeEmptied =
       childChanged &&
       todo.reviewGroup &&
       isBotTodoReview(todo.status) &&
-      nextChildren.length > 0 &&
-      nextChildren.every(allBotTodosClosed);
-    if (!closeSelf && !autoCloseGroup && !childChanged) return todo;
-    changed = true;
-    const nextStatus: BotTodoStatus = closeSelf
-      ? "done"
-      : autoCloseGroup
-        ? nextChildren.every((child) => child.status === "cancelled")
-          ? "cancelled"
-          : "done"
-        : todo.status;
-    return {
-      ...todo,
-      status: nextStatus,
-      children: nextChildren,
-    };
+      children.every(allBotTodosClosed);
+    if (!closeSelf && !closeEmptied) return childChanged ? { ...todo, children } : todo;
+    const allCancelled = !closeSelf && children.every((child) => child.status === "cancelled");
+    return { ...todo, status: allCancelled ? "cancelled" : "done", children };
   };
-  const roots = tree.activeRoots.map((root) => mark(root, false));
-  return changed ? partitionBotTodoRoots(roots, tree.closed) : tree;
+  const roots = tree.activeRoots.map(mark);
+  return roots.some((root, index) => root !== tree.activeRoots[index])
+    ? partitionBotTodoRoots(roots, tree.closed)
+    : tree;
 }
 
 export type BotTodoCounts = Readonly<Record<KnownBotTodoStatus, number>> & {
@@ -477,18 +445,8 @@ export const totalBotTodoCount = (counts: BotTodoCounts) =>
   openBotTodoCount(counts) + counts.review + counts.done + counts.cancelled;
 
 /** Number of review to-dos in `trees`, excluding synthetic `reviewGroup` headers over review children. */
-export function countReviewBotTodosInTrees(trees: ReadonlyArray<BotTodo>): number {
-  let count = 0;
-  const visit = (todo: BotTodo): number => {
-    let childReviews = 0;
-    for (const child of todo.children) childReviews += visit(child);
-    const selfReview = canCloseBotTodo(todo) && !(todo.reviewGroup && childReviews > 0) ? 1 : 0;
-    count += selfReview;
-    return selfReview + childReviews;
-  };
-  for (const tree of trees) visit(tree);
-  return count;
-}
+export const countReviewBotTodosInTrees = (trees: ReadonlyArray<BotTodo>): number =>
+  trees.flatMap(collectBotTodosToClose).length;
 
 /** Number of closed to-dos in `trees`, excluding synthetic `reviewGroup` headers with children. */
 export function countClosedBotTodosInTrees(trees: ReadonlyArray<BotTodo>): number {
@@ -532,19 +490,6 @@ export function countBotTodoSummary(trees: ReadonlyArray<BotTodo>): BotTodoCount
 /** Maximum visual nesting depth for `reviewGroup` headers in Waiting for review. */
 export const BOT_TODO_MAX_REVIEW_GROUP_DEPTH = 3;
 
-export type BotTodoReviewGroupLevel = 1 | 2 | 3;
-
-/** Whether `todo` renders as an active grouped-review summary row. */
-function isBotTodoReviewGroupRow(todo: BotTodo): boolean {
-  return todo.reviewGroup && !isBotTodoClosed(todo.status) && todo.children.length > 0;
-}
-
-/** Count shown on a `reviewGroup` parent row: review descendants when present, else non-synthetic descendants. */
-export function reviewGroupItemCount(todo: BotTodo): number {
-  const review = countReviewBotTodosInTrees(todo.children);
-  return review > 0 ? review : countClosedBotTodosInTrees(todo.children);
-}
-
 /** Whether `todo`'s children start collapsed until the user expands them. Groups beyond level 3 start expanded. */
 export function isBotTodoCollapsedByDefault(
   todo: BotTodo,
@@ -577,37 +522,23 @@ export function isBotTodoCollapsed(
 export interface BotTodoRowPresentation {
   /** 0-based indent level, capped at `BOT_TODO_MAX_REVIEW_GROUP_DEPTH` inside review-group trees. */
   readonly indentLevel: number;
-  /** True when `depth` exceeded the effective indent cap and sits level with its parent. */
-  readonly depthClamped: boolean;
-  /** 1-based visual tier (`1 | 2 | 3`) when `todo` renders as a review-group row, else `null`. */
-  readonly reviewGroupLevel: BotTodoReviewGroupLevel | null;
   /** Parent title when the row is at the indent limit. */
   readonly parentLabel: string | null;
 }
 
-const clampReviewGroupLevel = (depth: number): BotTodoReviewGroupLevel =>
-  depth <= 1 ? 1 : depth === 2 ? 2 : 3;
-
-/** Computes visual indent, group tier, and parent breadcrumb for one to-do row across all clients. */
+/** Computes visual indent and parent breadcrumb for one to-do row across all clients. */
 export function resolveBotTodoRowPresentation(input: {
-  readonly todo: BotTodo;
   readonly depth: number;
   readonly parent: BotTodo | null;
-  readonly reviewGroupDepth: number;
   readonly insideReviewGroup: boolean;
   readonly maxIndentLevels: number;
 }): BotTodoRowPresentation {
   const effectiveMaxIndent = input.insideReviewGroup
     ? Math.min(input.maxIndentLevels, BOT_TODO_MAX_REVIEW_GROUP_DEPTH)
     : input.maxIndentLevels;
-  const depthClamped = input.depth > effectiveMaxIndent;
   return {
     indentLevel: Math.min(input.depth, effectiveMaxIndent),
-    depthClamped,
-    reviewGroupLevel: isBotTodoReviewGroupRow(input.todo)
-      ? clampReviewGroupLevel(Math.max(1, input.reviewGroupDepth))
-      : null,
-    parentLabel: depthClamped ? (input.parent?.title ?? null) : null,
+    parentLabel: input.depth > effectiveMaxIndent ? (input.parent?.title ?? null) : null,
   };
 }
 
@@ -734,6 +665,163 @@ export function visibleBotTodoRows(
   };
   for (const tree of trees) visit(tree, 0, null, 0);
   return rows;
+}
+
+/** A close the user can still take back. It is sent once `sendsAt` passes. */
+export interface BotTodoHeldClose {
+  readonly id: string;
+  /** The row that was closed (`botTodoRowKey`), or null for the whole section. */
+  readonly rowKey: string | null;
+  readonly title: string | null;
+  readonly todoIds: ReadonlyArray<string>;
+  /** Epoch milliseconds. */
+  readonly sendsAt: number;
+}
+
+/**
+ * The to-do list with this device's deletes and closes that its file does not have yet. In
+ * `todosWithHeld`, to-dos whose close can be taken back still wait. `todos` shows them as closed.
+ */
+export function applyPendingBotTodoChanges(
+  tree: BotTodoTree | null,
+  pending: {
+    readonly deletedIds: ReadonlySet<string>;
+    readonly closedIds: ReadonlySet<string>;
+    readonly held: ReadonlyArray<BotTodoHeldClose>;
+  },
+): { readonly todos: BotTodoTree | null; readonly todosWithHeld: BotTodoTree | null } {
+  if (tree === null) return { todos: null, todosWithHeld: null };
+  const todosWithHeld = applyPendingBotTodoCloses(
+    applyPendingBotTodoDeletes(tree, pending.deletedIds),
+    pending.closedIds,
+  );
+  const heldIds = new Set(pending.held.flatMap((close) => close.todoIds));
+  return { todos: applyPendingBotTodoCloses(todosWithHeld, heldIds), todosWithHeld };
+}
+
+export type BotReviewNode =
+  | { readonly kind: "held"; readonly key: string; readonly held: BotTodoHeldClose }
+  | {
+      readonly kind: "completed";
+      readonly key: string;
+      readonly parent: BotTodo;
+      /** The closed trees under `parent`, folded until expanded. */
+      readonly closed: ReadonlyArray<BotTodo>;
+      readonly count: number;
+      readonly expanded: boolean;
+    }
+  | {
+      readonly kind: "todo";
+      readonly key: string;
+      readonly todo: BotTodo;
+      /** Whether it is drawn as a box that holds other rows. */
+      readonly branch: boolean;
+      /** What closing it sends, without what is held already. */
+      readonly closeIds: ReadonlyArray<string>;
+      /** The parent's title on a row deeper than the indent goes, which sits level with it. */
+      readonly under: string | null;
+      readonly expanded: boolean;
+      /** Empty while it is collapsed. */
+      readonly children: ReadonlyArray<BotReviewNode>;
+    };
+
+export interface BotReviewSection {
+  /** Every to-do that waits for review and is not held, in the bot's order. */
+  readonly closeIds: ReadonlyArray<string>;
+  /** Held closes without a row to stand in for: of the whole section, or of a row that has left it. */
+  readonly heldAbove: ReadonlyArray<BotTodoHeldClose>;
+  /** Groups, and parents of another section with what waits under them. */
+  readonly branches: ReadonlyArray<BotReviewNode>;
+  /** To-dos in no group. */
+  readonly singles: ReadonlyArray<BotReviewNode>;
+}
+
+export const hasBotReviewRows = ({ heldAbove, branches, singles }: BotReviewSection): boolean =>
+  heldAbove.length > 0 || branches.length > 0 || singles.length > 0;
+
+const isBotReviewBranch = (todo: BotTodo): boolean =>
+  todo.contextOnly === true ||
+  (todo.children.length > 0 && (todo.reviewGroup || countReviewBotTodosInTrees(todo.children) > 0));
+
+/**
+ * The rows of Waiting for review: groups first, then the to-dos in no group. A held close keeps its
+ * place, as the row that takes it back.
+ */
+export function deriveBotReviewSection(input: {
+  /** `BotTodoTree.review` with the held to-dos still in it. */
+  readonly review: ReadonlyArray<BotTodo>;
+  readonly held: ReadonlyArray<BotTodoHeldClose>;
+  readonly collapsed: ReadonlySet<string>;
+  readonly expandedClosed: ReadonlySet<string>;
+}): BotReviewSection {
+  const heldByRow = new Map(input.held.map((held) => [held.rowKey, held]));
+  const heldIds = new Set(input.held.flatMap((held) => held.todoIds));
+  const closeIdsOf = (todo: BotTodo) =>
+    collectBotTodosToClose(todo).filter((id) => !heldIds.has(id));
+  const holdsHeldRow = (todo: BotTodo): boolean =>
+    todo.children.some((child) => heldByRow.has(botTodoRowKey(child)) || holdsHeldRow(child));
+  const waitingIds = new Set(input.review.flatMap(collectBotTodosToClose));
+  const rowKeys = new Set<string>();
+  const addRowKeys = (todo: BotTodo) => {
+    rowKeys.add(botTodoRowKey(todo));
+    todo.children.forEach(addRowKeys);
+  };
+  input.review.forEach(addRowKeys);
+
+  const visit = (
+    todo: BotTodo,
+    depth: number,
+    under: string | null,
+  ): ReadonlyArray<BotReviewNode> => {
+    const key = botTodoRowKey(todo);
+    const held = heldByRow.get(key);
+    if (held !== undefined) return [{ kind: "held", key, held }];
+    const closeIds = closeIdsOf(todo);
+    if (closeIds.length === 0 && !holdsHeldRow(todo)) return [];
+    const nests = depth < BOT_TODO_MAX_REVIEW_GROUP_DEPTH;
+    const branch = isBotReviewBranch(todo);
+    // Only a box can be collapsed. A row that was collapsed as an open to-do could not be opened again.
+    const expanded = todo.children.length > 0 && !(branch && input.collapsed.has(key));
+    const children: BotReviewNode[] = [];
+    if (expanded) {
+      const { active, closed, closedCount } = partitionBotTodoChildren(todo);
+      for (const child of active) {
+        children.push(...visit(child, nests ? depth + 1 : depth, nests ? null : todo.title));
+      }
+      if (closed.length > 0) {
+        children.push({
+          kind: "completed",
+          key: `completed:${todo.id}`,
+          parent: todo,
+          closed,
+          count: closedCount,
+          expanded: input.expandedClosed.has(todo.id),
+        });
+      }
+    }
+    const row: BotReviewNode = {
+      kind: "todo",
+      key,
+      todo,
+      branch,
+      closeIds,
+      under,
+      expanded,
+      children: nests ? children : [],
+    };
+    return nests ? [row] : [row, ...children];
+  };
+
+  const rowsOf = (todos: ReadonlyArray<BotTodo>) => todos.flatMap((todo) => visit(todo, 0, null));
+  return {
+    closeIds: input.review.flatMap(closeIdsOf),
+    heldAbove: input.held.filter(
+      ({ rowKey, todoIds }) =>
+        (rowKey === null || !rowKeys.has(rowKey)) && todoIds.some((id) => waitingIds.has(id)),
+    ),
+    branches: rowsOf(input.review.filter(isBotReviewBranch)),
+    singles: rowsOf(input.review.filter((todo) => !isBotReviewBranch(todo))),
+  };
 }
 
 /** The collapsed set after toggling one to-do, without the ids that left the list. */
@@ -1146,9 +1234,20 @@ export const botTodoFileRevisionAtom = Atom.family((_environmentId: EnvironmentI
   Atom.make(0).pipe(Atom.keepAlive),
 );
 
-/** Why the last swipe that closes a to-do failed, by the to-do's id, until it is swiped again. */
-export const botTodoSwipeCloseErrorsAtom = Atom.family((_environmentId: EnvironmentId) =>
-  Atom.make<ReadonlyMap<string, unknown>>(new Map()).pipe(Atom.keepAlive),
+/** Closes on this device that can still be taken back, oldest first. */
+export const botTodoHeldClosesAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<ReadonlyArray<BotTodoHeldClose>>([]).pipe(Atom.keepAlive),
+);
+
+export interface BotTodoCloseFailure {
+  readonly error: unknown;
+  /** What the close was for. */
+  readonly todoIds: ReadonlyArray<string>;
+}
+
+/** Why the last close of a row failed, by the row (`BotTodoRowClose.rowKey`), until it is closed again. */
+export const botTodoCloseErrorsAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<ReadonlyMap<string | null, BotTodoCloseFailure>>(new Map()).pipe(Atom.keepAlive),
 );
 
 const isBotCloseTodosError = Schema.is(BotCloseTodosError);
@@ -1159,12 +1258,14 @@ const CLOSE_FAILURE_REASONS: Readonly<Record<BotCloseTodosError["reason"], Marke
   write_failed: msg("Could not save the to-do list."),
 };
 
-/** What a row says when the swipe that should have closed it failed. */
-export function botTodoSwipeCloseErrorText(error: unknown, resolve: M): string {
+/** What a row says when the close that should have taken it away failed. */
+export function botTodoCloseErrorText({ error, todoIds }: BotTodoCloseFailure, resolve: M): string {
   const reason = isBotCloseTodosError(error)
     ? resolve(CLOSE_FAILURE_REASONS[error.reason])
     : errorDisplayMessage(error, resolve);
-  return `${resolve(msg("Could not close the to-do."))} ${reason ?? resolve(msg("Try again."))}`;
+  const failed =
+    todoIds.length > 1 ? msg("Could not close the to-dos.") : msg("Could not close the to-do.");
+  return `${resolve(failed)} ${reason ?? resolve(msg("Try again."))}`;
 }
 
 export interface BotTodoCloserDeps {
@@ -1175,165 +1276,192 @@ export interface BotTodoCloserDeps {
   }) => Promise<AtomCommandResult<unknown, unknown>>;
 }
 
-export interface CloseBotTodosInput {
+export interface BotTodoRowClose {
   readonly environmentId: EnvironmentId;
+  /** The row that is closed (`botTodoRowKey`), or null for the whole section. */
+  readonly rowKey: string | null;
   readonly todoIds: ReadonlyArray<string>;
-  /** Review ids in the latest list file, used to drop already-closed ids from pending state. */
-  readonly reviewIdsInFile?: ReadonlySet<string> | undefined;
 }
 
-export type BotTodoCloseResult =
-  | { readonly _tag: "noop" }
-  | { readonly _tag: "success"; readonly closedIds: ReadonlyArray<string> }
-  | { readonly _tag: "interrupted"; readonly closedIds: ReadonlyArray<string> }
-  | {
-      readonly _tag: "failure";
-      readonly closedIds: ReadonlyArray<string>;
-      readonly error: unknown;
-    };
+/** How long a held close can be taken back. */
+export const BOT_TODO_UNDO_SECONDS = 10;
+
+/** The seconds left to take `held` back. The UI clocks round down, so the first reading can be early. */
+export const botTodoUndoSecondsLeft = (held: BotTodoHeldClose, nowMs: number): number =>
+  Math.min(BOT_TODO_UNDO_SECONDS, Math.max(0, Math.ceil((held.sendsAt - nowMs) / 1000)));
 
 /**
- * Closes review to-dos optimistically and persists them directly via `bot.closeTodos` without
- * sending any chat message. Rolls back only the failed batch if persistence fails.
+ * Closes review to-dos optimistically and persists them via `bot.closeTodos`, without a chat
+ * message. A failed close brings its to-dos back and leaves the reason for its row.
  */
 export function createBotTodoCloser(deps: BotTodoCloserDeps) {
-  const queues = new Map<EnvironmentId, Promise<void>>();
-  const inFlightByEnv = new Map<EnvironmentId, Set<string>>();
+  const { registry } = deps;
+  /** Each list as its file last had it. */
+  const lists = new Map<EnvironmentId, BotTodoTree>();
+  const inFlight = new Map<EnvironmentId, Set<string>>();
+  const holds = new Map<
+    string,
+    { readonly environmentId: EnvironmentId; readonly timer: ReturnType<typeof setTimeout> }
+  >();
+  let lastHold = 0;
 
-  const inFlightSet = (environmentId: EnvironmentId) => {
-    let set = inFlightByEnv.get(environmentId);
-    if (set === undefined) {
-      set = new Set<string>();
-      inFlightByEnv.set(environmentId, set);
-    }
-    return set;
-  };
-
-  const updatePending = (
+  const dropErrors = (
     environmentId: EnvironmentId,
-    edit: (current: ReadonlySet<string>) => ReadonlySet<string>,
+    isOver: (rowKey: string | null, failure: BotTodoCloseFailure) => boolean,
   ) => {
-    const atom = botTodoPendingClosesAtom(environmentId);
-    deps.registry.set(atom, edit(deps.registry.get(atom)));
+    const atom = botTodoCloseErrorsAtom(environmentId);
+    const errors = registry.get(atom);
+    const kept = [...errors].filter(([rowKey, failure]) => !isOver(rowKey, failure));
+    if (kept.length < errors.size) registry.set(atom, new Map(kept));
+  };
+  /** A new close ends what the last one of its row, or of the whole section, said. */
+  const dropErrorsOf = (environmentId: EnvironmentId, rowKey: string | null) =>
+    dropErrors(environmentId, (failed) => failed === null || failed === rowKey);
+
+  /** Resolves to whether it closed. */
+  const send = async ({ environmentId, rowKey, todoIds }: BotTodoRowClose): Promise<boolean> => {
+    const pendingAtom = botTodoPendingClosesAtom(environmentId);
+    const batch = todoIds.filter((id) => !registry.get(pendingAtom).has(id));
+    if (batch.length === 0) return false;
+    dropErrorsOf(environmentId, rowKey);
+    const sending = inFlight.get(environmentId) ?? new Set<string>();
+    inFlight.set(environmentId, sending);
+    for (const id of batch) sending.add(id);
+    registry.set(pendingAtom, new Set([...registry.get(pendingAtom), ...batch]));
+
+    const result = await deps.closeTodos({ environmentId, input: { todoIds: batch } });
+    for (const id of batch) sending.delete(id);
+    if (result._tag === "Success") {
+      registry.update(botTodoFileRevisionAtom(environmentId), (revision) => revision + 1);
+      return true;
+    }
+    const failed = new Set(batch);
+    registry.update(
+      pendingAtom,
+      (pending) => new Set([...pending].filter((id) => !failed.has(id))),
+    );
+    const error = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
+    registry.update(botTodoCloseErrorsAtom(environmentId), (errors) =>
+      new Map(errors).set(rowKey, { error, todoIds: batch }),
+    );
+    return false;
   };
 
-  const rollback = (environmentId: EnvironmentId, batch: ReadonlyArray<string>) => {
-    const revert = new Set(batch);
-    updatePending(environmentId, (current) => {
-      const next = new Set<string>();
-      for (const id of current) {
-        if (!revert.has(id)) next.add(id);
-      }
-      return next;
+  /**
+   * What of a held close can still be sent. The server closes everything open under a to-do along
+   * with it, so one with an undone or a new to-do under it has to stay.
+   */
+  const stillClosable = (
+    environmentId: EnvironmentId,
+    todoIds: ReadonlyArray<string>,
+  ): ReadonlyArray<string> => {
+    const list = lists.get(environmentId);
+    if (list === undefined) return todoIds;
+    const going = new Set([...registry.get(botTodoPendingClosesAtom(environmentId)), ...todoIds]);
+    const closable = new Set<string>();
+    const goesWithParent = (todo: BotTodo): boolean => {
+      const restGoes = todo.children.map(goesWithParent).every(Boolean);
+      if (isBotTodoClosed(todo.status)) return true;
+      const emptied =
+        todo.reviewGroup && todo.children.some((child) => !isBotTodoClosed(child.status));
+      const goes = restGoes && isBotTodoReview(todo.status) && (emptied || going.has(todo.id));
+      if (goes) closable.add(todo.id);
+      return goes;
+    };
+    list.activeRoots.forEach(goesWithParent);
+    return todoIds.filter((id) => closable.has(id));
+  };
+
+  /** Ends the time `ended` can be taken back in. */
+  const release = (environmentId: EnvironmentId, ended: ReadonlyArray<BotTodoHeldClose>) => {
+    if (ended.length === 0) return;
+    for (const held of ended) {
+      clearTimeout(holds.get(held.id)?.timer);
+      holds.delete(held.id);
+    }
+    registry.update(botTodoHeldClosesAtom(environmentId), (all) =>
+      all.filter((held) => !ended.includes(held)),
+    );
+  };
+
+  const settle = (environmentId: EnvironmentId, ended: ReadonlyArray<BotTodoHeldClose>) => {
+    // The to-dos turn from held to pending in one step, so their rows never come back between.
+    void send({
+      environmentId,
+      rowKey: ended.length === 1 ? ended[0]!.rowKey : null,
+      todoIds: stillClosable(
+        environmentId,
+        ended.flatMap((held) => held.todoIds),
+      ),
     });
+    release(environmentId, ended);
   };
 
   return {
-    close(input: CloseBotTodosInput): Promise<BotTodoCloseResult> {
-      const { environmentId } = input;
-      const pendingAtom = botTodoPendingClosesAtom(environmentId);
-      const currentPending = deps.registry.get(pendingAtom);
-      const batch: string[] = [];
-      const seen = new Set<string>();
-      for (const id of input.todoIds) {
-        if (seen.has(id) || currentPending.has(id)) continue;
-        seen.add(id);
-        batch.push(id);
-      }
-      if (batch.length === 0) return Promise.resolve({ _tag: "noop" });
-
-      const inFlight = inFlightSet(environmentId);
-      for (const id of batch) inFlight.add(id);
-
-      updatePending(environmentId, (current) => {
-        const next = new Set<string>();
-        for (const id of current) {
-          if (
-            input.reviewIdsInFile === undefined ||
-            input.reviewIdsInFile.has(id) ||
-            inFlight.has(id)
-          ) {
-            next.add(id);
-          }
-        }
-        for (const id of batch) next.add(id);
-        return next;
-      });
-
-      const previous = queues.get(environmentId) ?? Promise.resolve();
-      const delivery = previous.then(async (): Promise<BotTodoCloseResult> => {
-        try {
-          const result = await deps.closeTodos({
-            environmentId,
-            input: { todoIds: batch },
-          });
-          if (result._tag === "Success") {
-            const revAtom = botTodoFileRevisionAtom(environmentId);
-            deps.registry.set(revAtom, deps.registry.get(revAtom) + 1);
-            return { _tag: "success", closedIds: batch };
-          }
-          rollback(environmentId, batch);
-          if (isAtomCommandInterrupted(result)) {
-            return { _tag: "interrupted", closedIds: batch };
-          }
-          return {
-            _tag: "failure",
-            closedIds: batch,
-            error: squashAtomCommandFailure(result),
-          };
-        } finally {
-          for (const id of batch) inFlight.delete(id);
-        }
-      });
-
-      queues.set(
-        environmentId,
-        delivery.then(
-          () => undefined,
-          () => undefined,
-        ),
+    /** Closes now, with no way back. A held close of the same to-dos goes along. */
+    close(input: BotTodoRowClose): Promise<boolean> {
+      const closing = new Set(input.todoIds);
+      const closed = send(input);
+      const held = registry.get(botTodoHeldClosesAtom(input.environmentId));
+      release(
+        input.environmentId,
+        held.filter(({ todoIds }) => todoIds.every((id) => closing.has(id))),
       );
-      return delivery;
+      return closed;
     },
-    /**
-     * Closes a swiped `todo` as `close` does, and keeps why it failed for the row that comes back.
-     * Resolves to whether it closed.
-     */
-    async closeSwiped(input: {
-      readonly environmentId: EnvironmentId;
-      readonly todo: BotTodo;
-      readonly reviewIdsInFile?: ReadonlySet<string> | undefined;
-    }): Promise<boolean> {
-      const { environmentId, todo, reviewIdsInFile } = input;
-      const errorsAtom = botTodoSwipeCloseErrorsAtom(environmentId);
-      const otherErrors = new Map(deps.registry.get(errorsAtom));
-      if (otherErrors.delete(todo.id)) deps.registry.set(errorsAtom, otherErrors);
-      const result = await this.close({
+    /** Takes a row away now and closes it once the time to take it back is over. */
+    hold({
+      environmentId,
+      rowKey,
+      title,
+      todoIds,
+    }: BotTodoRowClose & { readonly title: string | null }): void {
+      const heldAtom = botTodoHeldClosesAtom(environmentId);
+      const taken = new Set([
+        ...registry.get(botTodoPendingClosesAtom(environmentId)),
+        ...registry.get(heldAtom).flatMap((held) => held.todoIds),
+      ]);
+      const free = todoIds.filter((id) => !taken.has(id));
+      if (free.length === 0) return;
+      dropErrorsOf(environmentId, rowKey);
+      lastHold += 1;
+      const undoMs = BOT_TODO_UNDO_SECONDS * 1000;
+      const held: BotTodoHeldClose = {
+        id: `hold-${lastHold}`,
+        rowKey,
+        title,
+        todoIds: free,
+        // oxlint-disable-next-line effecttsgo/global-date -- Read against the UI clocks, outside an Effect runtime.
+        sendsAt: Date.now() + undoMs,
+      };
+      // oxlint-disable-next-line effecttsgo/global-timers -- Holds a UI close outside an Effect runtime.
+      const timer = setTimeout(() => settle(environmentId, [held]), undoMs);
+      holds.set(held.id, { environmentId, timer });
+      registry.set(heldAtom, [...registry.get(heldAtom), held]);
+    },
+    undo(environmentId: EnvironmentId, heldId: string): void {
+      release(
         environmentId,
-        todoIds: collectBotTodosToClose(todo),
-        reviewIdsInFile,
-      });
-      if (result._tag === "failure" || result._tag === "interrupted") {
-        const error = result._tag === "failure" ? result.error : null;
-        deps.registry.update(errorsAtom, (errors) => new Map(errors).set(todo.id, error));
-      }
-      return result._tag === "success";
+        registry.get(botTodoHeldClosesAtom(environmentId)).filter((held) => held.id === heldId),
+      );
     },
-    prune(environmentId: EnvironmentId, reviewIdsInFile: ReadonlySet<string>): void {
-      const atom = botTodoPendingClosesAtom(environmentId);
-      const current = deps.registry.get(atom);
-      if (current.size === 0) return;
-      const inFlight = inFlightByEnv.get(environmentId);
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of current) {
-        if (reviewIdsInFile.has(id) || inFlight?.has(id) === true) {
-          next.add(id);
-        } else {
-          changed = true;
-        }
+    /** Sends every held close now, for a client that may stop before its time is over. */
+    flush(): void {
+      for (const environmentId of new Set([...holds.values()].map((hold) => hold.environmentId))) {
+        settle(environmentId, registry.get(botTodoHeldClosesAtom(environmentId)));
       }
-      if (changed) deps.registry.set(atom, next);
+    },
+    /** Takes in a list as its file has it now, which ends the closes and the failures it is past. */
+    read(environmentId: EnvironmentId, list: BotTodoTree): void {
+      lists.set(environmentId, list);
+      const waiting = reviewBotTodoIds(list);
+      const atom = botTodoPendingClosesAtom(environmentId);
+      const pending = registry.get(atom);
+      const kept = [...pending].filter(
+        (id) => waiting.has(id) || inFlight.get(environmentId)?.has(id) === true,
+      );
+      if (kept.length < pending.size) registry.set(atom, new Set(kept));
+      dropErrors(environmentId, (_rowKey, { todoIds }) => !todoIds.some((id) => waiting.has(id)));
     },
   };
 }

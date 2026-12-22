@@ -14881,7 +14881,6 @@
   "8edb8cf13dad54c5": "Close agents, questions, and to-dos",
   "10de1d4b8c7547ac": "Open to-dos",
   "8ad448a6ea27f266": "Waiting for review",
-  "3dc4afcb62030dad": "Close all",
   "26ea1bc60a71e117": "Waiting on you",
   "dedfe7bf8e5fe003": "Running",
   "eda926d112e4fc91": "Token types",
@@ -14970,6 +14969,20 @@
   "5ea671b718c8311f": ["Expand ", ["name"]],
   "9af1bc483925f286": ["Collapse ", ["name"]],
   "9198f59bd6ac1462": "Delete",
+  "fcc640f038e0abf2": "All closed",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " part waits for review"],
+        "other": [["count"], " parts wait for review"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Group of ", ["count"]],
+  "83e07064c59cb463": "Waiting",
+  "ddea588663ecebea": "In progress",
   "b952fbb801c799b7": "Close",
   "2e04ef22aa501cb7": "Auto-closed",
   "d46359963e99038c": "Other tasks",
@@ -14999,16 +15012,13 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Close group “", ["title"], "” (", ["count"], " item)"],
-        "other": ["Close group “", ["title"], "” (", ["count"], " items)"]
-      }
-    ]
-  ],
+  "a3e0bf4ae784e313": ["In no group: ", ["count"]],
+  "c42b5dcf034898a1": "Swiping a row left closes it too. Hold a row for more.",
+  "6c2449de6ae80893": ["Close all ", ["count"]],
+  "e2269c2534b34912": ["Close all ", ["count"], " in “", ["title"], "”"],
+  "7c893c56a9e6d148": ["You can undo it for ", ["seconds"], " seconds."],
+  "c7d483d4d03c33dd": ["Closed ", ["count"]],
+  "eef69eb18004a4c9": "Undo",
   "df83b545ed2ec867": "Mention this",
   "3d4f552f2b9dab67": [
     "Open below: ",

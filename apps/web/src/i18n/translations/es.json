@@ -24145,17 +24145,46 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
+  "8f21a9888915ee23": [
     [
       "count",
       "plural",
       {
-        "one": ["Cerrar el grupo «", ["title"], "» (", ["count"], " elemento)"],
-        "other": ["Cerrar el grupo «", ["title"], "» (", ["count"], " elementos)"]
+        "one": [
+          "Cierra ",
+          ["count"],
+          " tarea. Puedes deshacerlo durante ",
+          ["seconds"],
+          " segundos."
+        ],
+        "other": [
+          "Cierra ",
+          ["count"],
+          " tareas a la vez. Puedes deshacerlo durante ",
+          ["seconds"],
+          " segundos."
+        ]
       }
     ]
   ],
-  "734762a89fba3f61": "Cerrar todo el grupo",
+  "e2269c2534b34912": ["Cerrar las ", ["count"], " de «", ["title"], "»"],
+  "6c2449de6ae80893": ["Cerrar las ", ["count"]],
+  "c7d483d4d03c33dd": ["Cerradas: ", ["count"]],
+  "eef69eb18004a4c9": "Deshacer",
+  "fcc640f038e0abf2": "Todas cerradas",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " parte pendiente de revisión"],
+        "other": [["count"], " partes pendientes de revisión"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Grupo de ", ["count"]],
+  "83e07064c59cb463": "En espera",
+  "ddea588663ecebea": "En curso",
   "78026a1190107d3a": "Por origen",
   "84f7d6459f5b2209": "By machine",
   "afa080e52a3fa77e": "Por elemento",
@@ -24460,7 +24489,9 @@
   "47ef84545231e361": "Agentes terminados",
   "10de1d4b8c7547ac": "Tareas abiertas",
   "8ad448a6ea27f266": "Pendiente de revisión",
-  "3dc4afcb62030dad": "Cerrar todo",
+  "a3e0bf4ae784e313": ["Sin grupo: ", ["count"]],
+  "646ba97a79b732f9": "También puedes cerrar una fila deslizándola a la izquierda con dos dedos. Haz clic derecho para ver más.",
+  "afe6c6af7fd2f195": "Haz clic derecho en una fila para ver más.",
   "87ddfc273b3d53f4": "Tareas cerradas",
   "114fc31f51e825c1": "Agentes, preguntas, tareas y uso de tokens",
   "d7b3ff765acb3b58": "Delivery status",

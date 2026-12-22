@@ -24253,17 +24253,46 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
+  "8f21a9888915ee23": [
     [
       "count",
       "plural",
       {
-        "one": ["Fermer le groupe « ", ["title"], " » (", ["count"], " élément)"],
-        "other": ["Fermer le groupe « ", ["title"], " » (", ["count"], " éléments)"]
+        "one": [
+          "Ferme ",
+          ["count"],
+          " tâche. Vous pouvez annuler pendant ",
+          ["seconds"],
+          " secondes."
+        ],
+        "other": [
+          "Ferme ",
+          ["count"],
+          " tâches d’un coup. Vous pouvez annuler pendant ",
+          ["seconds"],
+          " secondes."
+        ]
       }
     ]
   ],
-  "734762a89fba3f61": "Fermer tout le groupe",
+  "e2269c2534b34912": ["Tout fermer (", ["count"], ") dans « ", ["title"], " »"],
+  "6c2449de6ae80893": ["Tout fermer (", ["count"], ")"],
+  "c7d483d4d03c33dd": ["Fermées : ", ["count"]],
+  "eef69eb18004a4c9": "Annuler",
+  "fcc640f038e0abf2": "Toutes fermées",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " partie en attente de vérification"],
+        "other": [["count"], " parties en attente de vérification"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Groupe de ", ["count"]],
+  "83e07064c59cb463": "En attente",
+  "ddea588663ecebea": "En cours",
   "78026a1190107d3a": "Par source",
   "84f7d6459f5b2209": "By machine",
   "afa080e52a3fa77e": "Par élément",
@@ -24575,7 +24604,9 @@
   "47ef84545231e361": "Agents terminés",
   "10de1d4b8c7547ac": "Tâches ouvertes",
   "8ad448a6ea27f266": "En attente de vérification",
-  "3dc4afcb62030dad": "Tout fermer",
+  "a3e0bf4ae784e313": ["Sans groupe : ", ["count"]],
+  "646ba97a79b732f9": "Balayer une ligne vers la gauche avec deux doigts la ferme aussi. Faites un clic droit pour plus d’options.",
+  "afe6c6af7fd2f195": "Faites un clic droit sur une ligne pour plus d’options.",
   "87ddfc273b3d53f4": "Tâches closes",
   "114fc31f51e825c1": "Agents, questions, tâches et utilisation des tokens",
   "d7b3ff765acb3b58": "Delivery status",

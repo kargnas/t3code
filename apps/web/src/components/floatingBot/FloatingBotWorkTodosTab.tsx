@@ -6,8 +6,9 @@ import {
   countBotTodos,
   countBotTodoSummary,
   countClosedBotTodosInTrees,
-  countReviewBotTodosInTrees,
+  deriveBotReviewSection,
   findReviewBotTodo,
+  hasBotReviewRows,
   isBotTodoClosed,
   isBotTodoCollapsed,
   isBotTodoCollapsedByDefault,
@@ -15,19 +16,17 @@ import {
   openBotTodoCount,
   resolveBotTodoRowPresentation,
   resolveClosedTodoGroupRowPresentation,
-  reviewGroupItemCount,
   toggleCollapsedBotTodo,
   visibleBotTodoRows,
   type BotTodo,
   type BotTodoCounts,
-  type BotTodoReviewGroupLevel,
   type BotTodoRow,
   type BotTodoStatus,
   type KnownBotTodoStatus,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { part, plural, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import {
   BanIcon,
   CheckCircle2Icon,
@@ -40,7 +39,6 @@ import {
   CornerDownRightIcon,
   EllipsisIcon,
   EyeIcon,
-  ListTreeIcon,
   Trash2Icon,
 } from "lucide-react";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "react";
@@ -51,13 +49,10 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { useEnvironmentScope } from "../../state/session";
+import { BotReviewTodos, BotTodoCloseError } from "../botWork/BotReviewTodos";
 import { mentionWebBotTodo, useWebBotTodoClose, type useBotTodos } from "../botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "../botWork/BotTodoDelete";
-import {
-  BotTodoSwipeError,
-  BotTodoSwipeRow,
-  useBotTodoTrackpadSwipe,
-} from "../botWork/BotTodoSwipeRow";
+import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "../botWork/BotTodoSwipeRow";
 import { Spinner } from "../ui/spinner";
 import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
 import {
@@ -144,15 +139,15 @@ export function FloatingBotWorkTodosTab({
   const is24Hour = is24HourFromTimestampFormat(timestampFormat);
   const canOperate = useEnvironmentScope(botRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateTodos = canOperate && botShell !== null;
-  const { todoFile, file, rawTodos, todos } = todoState;
+  const { todoFile, file, rawTodos, todos, todosWithHeld, held } = todoState;
 
   const {
     canClose: canCloseTodos,
-    closeTodo,
-    closeSwipedTodo,
-    closeAllReviewTodos,
-    swipeCloseErrors,
-  } = useWebBotTodoClose(botRef.environmentId, rawTodos);
+    closeErrors,
+    closeNow,
+    holdClose,
+    undoClose,
+  } = useWebBotTodoClose(botRef.environmentId);
 
   const [closedShown, setClosedShown] = useState(0);
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlyArray<string>>(() =>
@@ -173,10 +168,10 @@ export function FloatingBotWorkTodosTab({
   );
 
   const toggleTodo = (id: string) => {
-    if (todos === null) return;
+    if (todosWithHeld === null) return;
     const next = [
       ...collapsedKeys.filter((key) => !key.startsWith(collapsedPrefix)),
-      ...toggleCollapsedBotTodo(collapsedTodos, id, todos).map(
+      ...toggleCollapsedBotTodo(collapsedTodos, id, todosWithHeld).map(
         (todoId) => collapsedPrefix + todoId,
       ),
     ];
@@ -202,44 +197,10 @@ export function FloatingBotWorkTodosTab({
     });
   };
 
-  const collapseExpandedGroupsFor = (closedRoot: BotTodo | ReadonlyArray<BotTodo>) => {
-    const roots = Array.isArray(closedRoot) ? closedRoot : [closedRoot];
-    const ids = new Set<string>();
-    const collect = (node: BotTodo) => {
-      ids.add(node.id);
-      for (const child of node.children) collect(child);
-    };
-    for (const root of roots) collect(root);
-    setExpandedReviewGroupIds((current) => {
-      if (current.size === 0) return current;
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of current) {
-        if (ids.has(id)) changed = true;
-        else next.add(id);
-      }
-      return changed ? next : current;
-    });
-  };
-
-  const handleCloseTodo = (targetTodo: BotTodo) => {
-    if (!canCloseTodos) return;
-    collapseExpandedGroupsFor(targetTodo);
-    void closeTodo(targetTodo);
-  };
-
   const onTodosWheel = useBotTodoTrackpadSwipe(async (todoId) => {
-    const swiped = todos === null ? null : findReviewBotTodo(todos, todoId);
-    if (swiped === null) return;
-    collapseExpandedGroupsFor(swiped);
-    await closeSwipedTodo(swiped);
+    const swiped = todosWithHeld === null ? null : findReviewBotTodo(todosWithHeld, todoId);
+    if (swiped !== null) await closeNow(swiped);
   });
-
-  const handleCloseAllReviewTodos = () => {
-    if (!canCloseTodos || todos === null || todos.review.length === 0) return;
-    collapseExpandedGroupsFor(todos.review);
-    void closeAllReviewTodos(todos);
-  };
 
   const handleMentionTodo = (targetTodo: BotTodo) => {
     if (!canOperateTodos) return;
@@ -272,7 +233,7 @@ export function FloatingBotWorkTodosTab({
         canMention: canOperateTodos,
         onMention: closeable ? handleMentionTodo : undefined,
         canClose: canCloseTodos,
-        onClose: closeable ? handleCloseTodo : undefined,
+        onClose: closeable ? closeNow : undefined,
         position: { x: event.clientX, y: event.clientY },
         source: contextMenuSourceOf(event),
       });
@@ -288,10 +249,10 @@ export function FloatingBotWorkTodosTab({
         maxIndentLevels: TODO_INDENT_LEVELS,
       });
       return (
-        <TodoBranchRow
+        <CompletedTodosRow
           key={`todo-closed:${row.parent.id}`}
           indentLevel={closedPresentation.indentLevel}
-          branch={row.count}
+          count={row.count}
           expanded={row.expanded}
           under={closedPresentation.parentLabel}
           onToggle={() => toggleExpandedClosedTodos(row.parent.id)}
@@ -300,10 +261,8 @@ export function FloatingBotWorkTodosTab({
     }
     const { todo, depth, parent, reviewGroupDepth, insideReviewGroup } = row;
     const presentation = resolveBotTodoRowPresentation({
-      todo,
       depth,
       parent,
-      reviewGroupDepth,
       insideReviewGroup,
       maxIndentLevels: TODO_INDENT_LEVELS,
     });
@@ -318,41 +277,7 @@ export function FloatingBotWorkTodosTab({
         toggleTodo(botTodoRowKey(todo));
       }
     };
-    if (todo.contextOnly) {
-      return (
-        <TodoBranchRow
-          key={botTodoRowKey(todo)}
-          indentLevel={presentation.indentLevel}
-          branch={todo.title}
-          expanded={!isCollapsed}
-          under={presentation.parentLabel}
-          onToggle={onToggleRow}
-        />
-      );
-    }
     const closeable = canCloseBotTodo(todo);
-    const onCloseRow = closeable ? () => handleCloseTodo(todo) : undefined;
-    const onContextRow = makeContextHandler(todo);
-    if (presentation.reviewGroupLevel !== null) {
-      return (
-        <ReviewGroupTodoRow
-          key={`todo:${todo.id}`}
-          todo={todo}
-          indentLevel={presentation.indentLevel}
-          level={presentation.reviewGroupLevel}
-          depthClamped={presentation.depthClamped}
-          under={presentation.parentLabel}
-          count={reviewGroupItemCount(todo)}
-          expanded={isCollapsed === false}
-          onToggle={onToggleRow}
-          canOperateMenu={canOperateTodos}
-          hasMentionAction={closeable}
-          onContextMenu={onContextRow}
-          canClose={canCloseTodos}
-          onClose={onCloseRow}
-        />
-      );
-    }
     const closedTime = isBotTodoClosed(todo.status) ? formatClosedTime(todo.closedAt) : null;
     return (
       <TodoRow
@@ -365,9 +290,9 @@ export function FloatingBotWorkTodosTab({
         onToggle={onToggleRow}
         canOperateMenu={canOperateTodos}
         hasMentionAction={closeable}
-        onContextMenu={onContextRow}
+        onContextMenu={makeContextHandler(todo)}
         canClose={canCloseTodos}
-        onClose={onCloseRow}
+        onClose={closeable ? () => void closeNow(todo) : undefined}
       />
     );
   };
@@ -385,13 +310,14 @@ export function FloatingBotWorkTodosTab({
       const start = index;
       while (index < rows.length && rows[index]!.depth > row.depth) index += 1;
       const { id } = row.todo;
+      const failure = closeErrors.get(id);
       nodes.push(
         <Fragment key={`todo:${id}`}>
           <BotTodoSwipeRow todoId={id}>
             {renderTodoRow(row)}
             {renderTodoRows(rows.slice(start, index))}
           </BotTodoSwipeRow>
-          {swipeCloseErrors.has(id) ? <BotTodoSwipeError error={swipeCloseErrors.get(id)} /> : null}
+          {failure === undefined ? null : <BotTodoCloseError failure={failure} />}
         </Fragment>,
       );
     }
@@ -401,6 +327,12 @@ export function FloatingBotWorkTodosTab({
     renderTodoRows(
       visibleBotTodoRows(trees, collapsedTodos, expandedClosedTodoIds, expandedReviewGroupIds),
     );
+  const reviewSection = deriveBotReviewSection({
+    review: todosWithHeld?.review ?? [],
+    held,
+    collapsed: collapsedTodos,
+    expandedClosed: expandedClosedTodoIds,
+  });
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -420,27 +352,22 @@ export function FloatingBotWorkTodosTab({
           </>
         ) : null}
 
-        {todos !== null && todos.review.length > 0 ? (
-          <>
-            <FloatingBotWorkSectionHeader
-              title={gt({
-                context: "section title, finished to-dos waiting for the user to check and close",
-              })`Waiting for review`}
-              count={countReviewBotTodosInTrees(todos.review)}
-              action={
-                <button
-                  type="button"
-                  disabled={!canCloseTodos}
-                  onClick={handleCloseAllReviewTodos}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 bg-foreground/[0.06] px-2 py-0.5 text-3xs font-medium text-foreground transition-opacity hover:bg-foreground/[0.1] disabled:cursor-default disabled:opacity-45 dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
-                >
-                  <CheckIcon aria-hidden className="size-2.5" />
-                  {gt({ context: "verb, close every to-do waiting for review" })`Close all`}
-                </button>
-              }
-            />
-            {renderTodoTrees(todos.review)}
-          </>
+        {hasBotReviewRows(reviewSection) ? (
+          <BotReviewTodos
+            look="floating"
+            botRef={botRef}
+            rawTodos={rawTodos}
+            section={reviewSection}
+            canClose={canCloseTodos}
+            canOperate={canOperateTodos}
+            closeErrors={closeErrors}
+            onHold={holdClose}
+            onUndo={undoClose}
+            onToggle={toggleTodo}
+            onToggleCompleted={toggleExpandedClosedTodos}
+            onMention={handleMentionTodo}
+            renderClosed={(closed) => renderTodoTrees(closed)}
+          />
         ) : null}
 
         {todos !== null && todos.closed.length > 0 ? (
@@ -490,15 +417,15 @@ export function FloatingBotWorkTodosTab({
   );
 }
 
-function TodoBranchRow({
+function CompletedTodosRow({
   indentLevel,
-  branch,
+  count,
   expanded,
   under,
   onToggle,
 }: {
   readonly indentLevel: number;
-  readonly branch: string | number;
+  readonly count: number;
   readonly expanded: boolean;
   readonly under: string | null;
   readonly onToggle: () => void;
@@ -535,18 +462,12 @@ function TodoBranchRow({
           />
         </span>
         <span className="flex w-3.5 shrink-0 justify-center">
-          {typeof branch === "string" ? (
-            <ListTreeIcon aria-hidden className="size-3 text-muted-foreground" />
-          ) : (
-            <TodoStatusIcon status="done" small />
-          )}
+          <TodoStatusIcon status="done" small />
         </span>
         <span className="min-w-0 flex-1 truncate text-2xs font-medium text-muted-foreground tabular-nums">
-          {typeof branch === "string"
-            ? branch
-            : gt({
-                context: "toggle label for folded completed sub-to-dos",
-              })`${{ count: branch }} completed`}
+          {gt({
+            context: "toggle label for folded completed sub-to-dos",
+          })`${{ count }} completed`}
         </span>
         {under === null ? null : (
           <span className="ml-1 flex max-w-24 shrink items-center gap-0.5 text-3xs text-muted-foreground">
@@ -555,191 +476,6 @@ function TodoBranchRow({
           </span>
         )}
       </button>
-    </div>
-  );
-}
-
-function ReviewGroupTodoRow({
-  todo,
-  indentLevel,
-  level,
-  depthClamped,
-  under,
-  count,
-  expanded,
-  onToggle,
-  canOperateMenu,
-  hasMentionAction,
-  onContextMenu,
-  canClose,
-  onClose,
-}: {
-  readonly todo: BotTodo;
-  readonly indentLevel: number;
-  readonly level: BotTodoReviewGroupLevel;
-  readonly depthClamped: boolean;
-  readonly under: string | null;
-  readonly count: number;
-  readonly expanded: boolean;
-  readonly onToggle: () => void;
-  readonly canOperateMenu: boolean;
-  readonly hasMentionAction: boolean;
-  readonly onContextMenu?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
-  readonly canClose: boolean;
-  readonly onClose?: (() => void) | undefined;
-}) {
-  const gt = useGT();
-  const countLabel = gt({
-    context: "item count on a grouped review to-do row, e.g. 3 items",
-  })`${plural(
-    { count },
-    {
-      one: part`${{ count }} item`,
-      other: part`${{ count }} items`,
-    },
-  )}`;
-  const closeGroupLabel = gt({
-    context: "button label, close every to-do in a review group",
-  })`${plural(
-    { count },
-    {
-      one: part`Close group “${{ title: todo.title }}” (${{ count }} item)`,
-      other: part`Close group “${{ title: todo.title }}” (${{ count }} items)`,
-    },
-  )}`;
-  const showUnder = under !== null && (expanded || depthClamped);
-
-  return (
-    <div
-      data-review-group-level={level}
-      data-indent-level={indentLevel}
-      onContextMenu={onContextMenu}
-      className={cn("group/todo relative", level === 3 ? "py-0.5" : "py-1")}
-      style={{ paddingLeft: indentLevel * TODO_INDENT_PX }}
-    >
-      {Array.from({ length: indentLevel }, (_, guideIndex) => (
-        <span
-          key={guideIndex}
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 flex w-4 justify-center"
-          style={{ left: guideIndex * TODO_INDENT_PX }}
-        >
-          <span className="h-full w-px bg-border/60" />
-        </span>
-      ))}
-      <div
-        className={cn(
-          "flex items-start gap-1.5 transition-colors",
-          level === 1 &&
-            "rounded-xl border border-border/50 bg-foreground/[0.045] px-2 py-2 hover:bg-foreground/[0.07] dark:bg-white/[0.055] dark:hover:bg-white/[0.085]",
-          level === 2 &&
-            "rounded-lg border border-border/35 bg-foreground/[0.025] px-2 py-1.5 hover:bg-foreground/[0.05] dark:bg-white/[0.03] dark:hover:bg-white/[0.06]",
-          level === 3 &&
-            "rounded-lg bg-foreground/[0.015] px-1.5 py-1 hover:bg-foreground/[0.045] dark:bg-white/[0.02] dark:hover:bg-white/[0.05]",
-        )}
-      >
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={onToggle}
-          onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 text-left"
-        >
-          <span className="flex h-4.5 shrink-0 items-center gap-1">
-            <span className="flex w-4 justify-center">
-              <ChevronRightIcon
-                aria-hidden
-                className={cn(
-                  "size-3 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
-                  expanded && "rotate-90",
-                )}
-              />
-            </span>
-            <span className="flex w-3.5 justify-center">
-              <ListTreeIcon
-                aria-hidden
-                className={cn(
-                  level === 3 ? "size-3" : "size-3.5",
-                  "text-warning-foreground",
-                  level === 2 && "opacity-85",
-                  level === 3 && "opacity-75",
-                )}
-              />
-            </span>
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className={cn("flex gap-1.5", expanded ? "items-start" : "items-center")}>
-              <span
-                className={cn(
-                  "min-w-0 flex-1 font-medium",
-                  level === 3 ? "text-2xs" : "text-xs",
-                  !expanded && "truncate",
-                  expanded && "wrap-anywhere",
-                  level === 3 ? "text-foreground/90" : "text-foreground",
-                )}
-              >
-                {todo.title}
-              </span>
-              <span
-                className={cn(
-                  "shrink-0 rounded px-1.5 py-0.5 text-3xs font-semibold tabular-nums",
-                  level === 3
-                    ? "bg-foreground/[0.06] text-muted-foreground dark:bg-white/[0.08]"
-                    : "bg-warning/15 text-warning-foreground",
-                )}
-              >
-                {countLabel}
-              </span>
-            </span>
-            {expanded && todo.content !== null ? (
-              <span className="text-2xs text-muted-foreground wrap-anywhere">{todo.content}</span>
-            ) : null}
-            {showUnder ? (
-              <span className="inline-flex max-w-full min-w-0 items-center gap-0.5 text-3xs text-muted-foreground">
-                <CornerDownRightIcon aria-hidden className="size-2.5 shrink-0 opacity-70" />
-                <span className="truncate">{under}</span>
-              </span>
-            ) : null}
-          </span>
-        </button>
-
-        {onContextMenu !== undefined && canOperateMenu ? (
-          <button
-            type="button"
-            aria-label={
-              hasMentionAction
-                ? gt({ context: "button label, open to-do actions menu" })`More actions`
-                : gt({ context: "verb, delete the to-do" })`Delete`
-            }
-            onClick={onContextMenu}
-            className={cn(
-              "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/todo:opacity-100 focus-visible:opacity-100",
-              hasMentionAction
-                ? "hover:bg-foreground/10 hover:text-foreground"
-                : "hover:bg-destructive/15 hover:text-destructive-foreground",
-            )}
-          >
-            {hasMentionAction ? (
-              <EllipsisIcon aria-hidden className="size-3" />
-            ) : (
-              <Trash2Icon aria-hidden className="size-3" />
-            )}
-          </button>
-        ) : null}
-
-        {onClose === undefined ? null : (
-          <button
-            type="button"
-            aria-label={closeGroupLabel}
-            disabled={!canClose}
-            onClick={onClose}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 bg-foreground/[0.06] px-2 py-0.5 text-3xs font-medium text-foreground transition-opacity hover:bg-foreground/[0.1] disabled:cursor-default disabled:opacity-45 dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
-          >
-            <CheckIcon aria-hidden className="size-2.5" />
-            {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
-          </button>
-        )}
-      </div>
     </div>
   );
 }

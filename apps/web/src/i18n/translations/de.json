@@ -24212,17 +24212,46 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
+  "8f21a9888915ee23": [
     [
       "count",
       "plural",
       {
-        "one": ["Gruppe „", ["title"], "“ schließen (", ["count"], " Eintrag)"],
-        "other": ["Gruppe „", ["title"], "“ schließen (", ["count"], " Einträge)"]
+        "one": [
+          "Schließt ",
+          ["count"],
+          " To-do. Du kannst das ",
+          ["seconds"],
+          " Sekunden lang rückgängig machen."
+        ],
+        "other": [
+          "Schließt ",
+          ["count"],
+          " To-dos auf einmal. Du kannst das ",
+          ["seconds"],
+          " Sekunden lang rückgängig machen."
+        ]
       }
     ]
   ],
-  "734762a89fba3f61": "Gesamte Gruppe schließen",
+  "e2269c2534b34912": ["Alle ", ["count"], " in „", ["title"], "“ schließen"],
+  "6c2449de6ae80893": ["Alle ", ["count"], " schließen"],
+  "c7d483d4d03c33dd": [["count"], " geschlossen"],
+  "eef69eb18004a4c9": "Rückgängig",
+  "fcc640f038e0abf2": "Alle geschlossen",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Teil wartet auf Prüfung"],
+        "other": [["count"], " Teile warten auf Prüfung"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Gruppe mit ", ["count"]],
+  "83e07064c59cb463": "Wartet",
+  "ddea588663ecebea": "In Arbeit",
   "78026a1190107d3a": "Nach Quelle",
   "84f7d6459f5b2209": "By machine",
   "afa080e52a3fa77e": "Nach Eintrag",
@@ -24526,7 +24555,9 @@
   "47ef84545231e361": "Beendete Agenten",
   "10de1d4b8c7547ac": "Offene To-dos",
   "8ad448a6ea27f266": "Wartet auf Prüfung",
-  "3dc4afcb62030dad": "Alle schließen",
+  "a3e0bf4ae784e313": ["Ohne Gruppe: ", ["count"]],
+  "646ba97a79b732f9": "Auch Wischen mit zwei Fingern nach links schließt eine Zeile. Ein Rechtsklick zeigt mehr.",
+  "afe6c6af7fd2f195": "Ein Rechtsklick auf eine Zeile zeigt mehr.",
   "87ddfc273b3d53f4": "Geschlossene To-dos",
   "114fc31f51e825c1": "Agenten, Fragen, To-dos und Token-Nutzung",
   "d7b3ff765acb3b58": "Delivery status",

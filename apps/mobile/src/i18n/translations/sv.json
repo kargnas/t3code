@@ -14963,7 +14963,6 @@
   "8edb8cf13dad54c5": "Stäng agenter, frågor och uppgifter",
   "10de1d4b8c7547ac": "Öppna uppgifter",
   "8ad448a6ea27f266": "Väntar på granskning",
-  "3dc4afcb62030dad": "Stäng alla",
   "26ea1bc60a71e117": "Väntar på ditt svar",
   "dedfe7bf8e5fe003": "Körs",
   "eda926d112e4fc91": "Tokentyper",
@@ -15058,6 +15057,20 @@
   "5ea671b718c8311f": ["Fäll ut ", ["name"]],
   "9af1bc483925f286": ["Fäll ihop ", ["name"]],
   "9198f59bd6ac1462": "Ta bort",
+  "fcc640f038e0abf2": "Alla stängda",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " del väntar på granskning"],
+        "other": [["count"], " delar väntar på granskning"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Grupp med ", ["count"]],
+  "83e07064c59cb463": "Väntar",
+  "ddea588663ecebea": "Pågår",
   "b952fbb801c799b7": "Stäng",
   "2e04ef22aa501cb7": "Automatiskt stängd",
   "d46359963e99038c": "Andra uppgifter",
@@ -15087,16 +15100,13 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Stäng gruppen ”", ["title"], "” (", ["count"], " objekt)"],
-        "other": ["Stäng gruppen ”", ["title"], "” (", ["count"], " objekt)"]
-      }
-    ]
-  ],
+  "a3e0bf4ae784e313": ["Utan grupp: ", ["count"]],
+  "c42b5dcf034898a1": "Du kan också stänga en rad genom att svepa den åt vänster. Håll in för mer.",
+  "6c2449de6ae80893": ["Stäng alla ", ["count"]],
+  "e2269c2534b34912": ["Stäng alla ", ["count"], " i ”", ["title"], "”"],
+  "7c893c56a9e6d148": ["Du kan ångra i ", ["seconds"], " sekunder."],
+  "c7d483d4d03c33dd": ["Stängda: ", ["count"]],
+  "eef69eb18004a4c9": "Ångra",
   "df83b545ed2ec867": "Nämn detta",
   "3d4f552f2b9dab67": [
     "Öppna nedan: ",

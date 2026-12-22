@@ -15108,7 +15108,6 @@
   "8edb8cf13dad54c5": "Fechar agentes, perguntas e tarefas",
   "10de1d4b8c7547ac": "Tarefas abertas",
   "8ad448a6ea27f266": "Aguardando revisão",
-  "3dc4afcb62030dad": "Fechar tudo",
   "26ea1bc60a71e117": "Aguardando sua resposta",
   "dedfe7bf8e5fe003": "Em execução",
   "eda926d112e4fc91": "Tipos de token",
@@ -15200,6 +15199,20 @@
   "5ea671b718c8311f": ["Expandir ", ["name"]],
   "9af1bc483925f286": ["Recolher ", ["name"]],
   "9198f59bd6ac1462": "Excluir",
+  "fcc640f038e0abf2": "Todas fechadas",
+  "faa5139a84c3e041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " parte aguardando revisão"],
+        "other": [["count"], " partes aguardando revisão"]
+      }
+    ]
+  ],
+  "6bee7181868cdb68": ["Grupo de ", ["count"]],
+  "83e07064c59cb463": "Aguardando",
+  "ddea588663ecebea": "Em andamento",
   "b952fbb801c799b7": "Fechar",
   "2e04ef22aa501cb7": "Fechado automaticamente",
   "d46359963e99038c": "Outras tarefas",
@@ -15229,16 +15242,13 @@
       }
     ]
   ],
-  "5ccde4463937a209": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Fechar grupo “", ["title"], "” (", ["count"], " item)"],
-        "other": ["Fechar grupo “", ["title"], "” (", ["count"], " itens)"]
-      }
-    ]
-  ],
+  "a3e0bf4ae784e313": ["Sem grupo: ", ["count"]],
+  "c42b5dcf034898a1": "Deslizar uma linha para a esquerda também a fecha. Mantenha pressionada para ver mais.",
+  "6c2449de6ae80893": ["Fechar todas (", ["count"], ")"],
+  "e2269c2534b34912": ["Fechar todas (", ["count"], ") em “", ["title"], "”"],
+  "7c893c56a9e6d148": ["Você pode desfazer por ", ["seconds"], " segundos."],
+  "c7d483d4d03c33dd": ["Fechadas: ", ["count"]],
+  "eef69eb18004a4c9": "Desfazer",
   "df83b545ed2ec867": "Mencionar isto",
   "3d4f552f2b9dab67": [
     "Abertas abaixo: ",

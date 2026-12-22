@@ -29,8 +29,8 @@ import {
   BOT_SETTLED_AGENT_LIMIT,
   BOT_SETTLED_AGENT_MAX_AGE_MS,
   BOT_TODOS_MARKER,
-  BOT_TODO_MAX_REVIEW_GROUP_DEPTH,
   BOT_TODO_SUMMARY_ORDER,
+  BOT_TODO_UNDO_SECONDS,
   appendBotTodoMention,
   applyPendingBotTodoCloses,
   applyPendingBotTodoDeletes,
@@ -43,18 +43,18 @@ import {
   botQuestionsWaiting,
   botTaskAgent,
   botThreadAgent,
+  botTodoCloseErrorsAtom,
+  botTodoCloseErrorText,
   botTodoFileRevisionAtom,
+  botTodoHeldClosesAtom,
   botTodoOpenDescendantCount,
   botTodoRowKey,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
-  botTodoSwipeCloseErrorsAtom,
-  botTodoSwipeCloseErrorText,
   canCloseBotTodo,
   canDeleteBotTodo,
   collectBotTodosToClose,
   collectBotTodosToDelete,
-  collectReviewSectionBotTodoIds,
   collectReopenedRemoteTaskIds,
   countBotTodos,
   countBotTodoSummary,
@@ -63,6 +63,7 @@ import {
   countReviewBotTodosInTrees,
   createBotTodoCloser,
   createBotTodoDeleteBatcher,
+  deriveBotReviewSection,
   findReviewBotTodo,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
@@ -88,8 +89,6 @@ import {
   resolveBotTodoRowPresentation,
   resolveClosedTodoGroupRowPresentation,
   reviewBotTodoCount,
-  reviewBotTodoIds,
-  reviewGroupItemCount,
   sendBotQuestionAnswers,
   toggleCollapsedBotCodingRepo,
   totalBotTodoCount,
@@ -98,7 +97,9 @@ import {
   type BotTodoRow,
   type BotQueuedRunCandidate,
   type BotQuestion,
+  type BotReviewNode,
   type BotTodo,
+  type BotTodoTree,
   withBotAnswersSent,
   withoutBotAnswersSent,
 } from "./botWork.ts";
@@ -125,6 +126,25 @@ const todo = (
 ) => ({ id, parentId, text: `text of ${id}`, status, dueAt: null, ...extra });
 
 const ids = (trees: ReadonlyArray<BotTodo>) => trees.map((tree) => tree.id);
+
+const closeAllIds = (tree: BotTodoTree) => tree.review.flatMap(collectBotTodosToClose);
+const listOf = (...records: ReadonlyArray<ReturnType<typeof todo>>) =>
+  parseBotTodoTree(JSON.stringify(records))!;
+
+const NONE: ReadonlySet<string> = new Set();
+
+/** Each row of the section as `id (what closing it sends)`, indented under the box it is in. */
+const reviewOutline = (nodes: ReadonlyArray<BotReviewNode>, indent = ""): string[] =>
+  nodes.flatMap((node) => {
+    if (node.kind === "held") return [`${indent}undo ${node.held.todoIds.join(" ")}`];
+    if (node.kind === "completed") return [`${indent}${node.count} completed`];
+    const name = node.branch ? `[${node.todo.id}]` : node.todo.id;
+    const under = node.under === null ? "" : ` under ${node.under}`;
+    return [
+      `${indent}${name} (${node.closeIds.join(" ")})${under}`,
+      ...reviewOutline(node.children, `${indent}  `),
+    ];
+  });
 
 describe("parseBotTodoTree", () => {
   it("nests to-dos at any depth and keeps a family with work left out of the closed trees", () => {
@@ -353,26 +373,35 @@ describe("parseBotTodoTree", () => {
     expect(ids(tree.open[0]!.children)).toEqual(["open-child"]);
     const path = tree.review[0]!;
     expect(ids(tree.review)).toEqual(["open-root", "review-root", "done-parent"]);
-    expect(
-      visibleBotTodoRows([path], new Set(["open-root"])).map((row) =>
-        row.kind === "todo"
-          ? [row.todo.id, row.depth, !!row.todo.contextOnly]
-          : [`closed:${row.parent.id}`, row.depth, false],
-      ),
-    ).toEqual([
-      ["open-root", 0, true],
-      ["open-child", 1, true],
-      ["grandchild", 2, false],
-      ["sibling", 1, false],
-      ["detached-review", 1, false],
-      ["closed:detached-review", 2, false],
+    const branches = (collapsed: ReadonlySet<string>) =>
+      deriveBotReviewSection({
+        review: tree.review,
+        held: [],
+        collapsed,
+        expandedClosed: NONE,
+      }).branches;
+    // Folding the parent in Open to-dos leaves what waits under it in view here.
+    expect(reviewOutline(branches(new Set(["open-root"])))).toEqual([
+      "[open-root] (grandchild sibling detached-review)",
+      "  [open-child] (grandchild)",
+      "    grandchild (grandchild)",
+      "  sibling (sibling)",
+      "  detached-review (detached-review)",
+      "    1 completed",
+      "[review-root] (review-root review-child)",
+      "  review-child (review-child)",
+      "  1 completed",
+      "[done-parent] (done-parent-review)",
+      "  done-parent-review (done-parent-review)",
     ]);
-    expect(visibleBotTodoRows([path], new Set([botTodoRowKey(path)]))).toHaveLength(1);
+    expect(reviewOutline(branches(new Set([botTodoRowKey(path)])))[1]).toBe(
+      "[review-root] (review-root review-child)",
+    );
     expect(canDeleteBotTodo(path)).toBe(false);
     expect(tree.review[2]?.contextOnly).toBe(true);
     expect(ids(tree.closed)).toEqual(["closed-root", "done-parent"]);
     expect(countReviewBotTodos(tree)).toBe(6);
-    const closeIds = collectReviewSectionBotTodoIds(tree);
+    const closeIds = closeAllIds(tree);
     expect(closeIds).toEqual([
       "grandchild",
       "sibling",
@@ -445,7 +474,7 @@ describe("parseBotTodoTree", () => {
     ]);
   });
 
-  it("expands review groups by default, avoids double-counting, and closes the whole group from the parent id", () => {
+  it("expands review groups by default, avoids double-counting, and closes a group by what is under it", () => {
     const tree = parseBotTodoTree(
       JSON.stringify([
         todo("rg-1", "review", null, {
@@ -518,28 +547,35 @@ describe("parseBotTodoTree", () => {
     ).toEqual(["closed-rg@0", "closed-rg-1@1", "closed-rg-2@1"]);
 
     // Counts do not double-count synthetic reviewGroup headers over their children.
-    expect(reviewGroupItemCount(group)).toBe(3);
+    expect(countReviewBotTodosInTrees([group])).toBe(3);
     expect(countReviewBotTodosInTrees(tree.review)).toBe(7); // 3 (rg-1) + 1 (standalone) + 2 (normal parent+child) + 1 (empty-rg)
     expect(countReviewBotTodos(tree)).toBe(7);
     expect(countClosedBotTodosInTrees(tree.closed)).toBe(2); // 2 children of closed-rg
 
-    // Closing a reviewGroup sends only the parent id; normal review parent still sends parent + child.
-    expect(collectBotTodosToClose(group)).toEqual(["rg-1"]);
+    // Closing a reviewGroup sends the to-dos under it; a normal review parent sends itself too.
+    expect(collectBotTodosToClose(group)).toEqual(["rg-1-a", "rg-1-b", "rg-1-c"]);
     expect(collectBotTodosToClose(normalParent)).toEqual([
       "normal-review-parent",
       "normal-review-child",
     ]);
-    expect(collectReviewSectionBotTodoIds(tree)).toEqual([
-      "rg-1",
+    const unfinished = listOf(
+      todo("group", "review", null, { reviewGroup: true }),
+      todo("done-part", "review", "group"),
+      todo("open-part", "doing", "group"),
+    ).activeRoots[0]!;
+    expect(collectBotTodosToClose(unfinished)).toEqual(["group", "done-part"]);
+    expect(closeAllIds(tree)).toEqual([
+      "rg-1-a",
+      "rg-1-b",
+      "rg-1-c",
       "standalone-review",
       "normal-review-parent",
       "normal-review-child",
       "empty-rg",
     ]);
 
-    // Optimistically closing a reviewGroup by its parent id cascades done to all its review children
-    // so the entire group moves to Closed to-dos as one unit instead of detaching children.
-    const afterGroupClose = applyPendingBotTodoCloses(tree, new Set(["rg-1"]));
+    // Once every to-do under it is closed, the group moves to Closed to-dos as one unit.
+    const afterGroupClose = applyPendingBotTodoCloses(tree, new Set(collectBotTodosToClose(group)));
     expect(ids(afterGroupClose.review)).toEqual([
       "standalone-review",
       "normal-review-parent",
@@ -564,7 +600,7 @@ describe("parseBotTodoTree", () => {
       "normal-review-parent",
       "empty-rg",
     ]);
-    expect(reviewGroupItemCount(afterOneChildClose.review[0]!)).toBe(2);
+    expect(countReviewBotTodosInTrees([afterOneChildClose.review[0]!])).toBe(2);
     expect(countReviewBotTodos(afterOneChildClose)).toBe(6);
   });
 
@@ -593,20 +629,12 @@ describe("parseBotTodoTree", () => {
       ]),
     )!;
 
-    expect(BOT_TODO_MAX_REVIEW_GROUP_DEPTH).toBe(3);
     const l1 = tree.review[0]!;
     const l2a = l1.children[0]!;
-    const l3a = l2a.children[0]!;
-    const l2b = l1.children[1]!;
     const over1 = tree.review[1]!;
 
     // Nested reviewGroup headers are never double-counted in item counts, section totals, folded
     // completed counts, collapsed summaries, or delete confirmation counts.
-    expect(reviewGroupItemCount(l1)).toBe(4);
-    expect(reviewGroupItemCount(l2a)).toBe(3);
-    expect(reviewGroupItemCount(l3a)).toBe(2);
-    expect(reviewGroupItemCount(l2b)).toBe(1);
-    expect(reviewGroupItemCount(over1)).toBe(2);
     expect(countReviewBotTodosInTrees(tree.review)).toBe(6);
     expect(partitionBotTodoChildren(l1).closedCount).toBe(2);
     expect(countBotTodoSummary(l1.children)).toEqual({
@@ -630,63 +658,55 @@ describe("parseBotTodoTree", () => {
       "item-2b-1",
     ]);
 
-    const rowShape = (row: BotTodoRow) => {
-      if (row.kind === "closed-group") {
-        const presentation = resolveClosedTodoGroupRowPresentation({
-          parent: row.parent,
-          depth: row.depth,
-          insideReviewGroup: row.insideReviewGroup,
-          maxIndentLevels: 5,
-        });
-        return `closed:${row.parent.id}:${row.count}@indent=${presentation.indentLevel}`;
-      }
-      const presentation = resolveBotTodoRowPresentation({
-        todo: row.todo,
-        depth: row.depth,
-        parent: row.parent,
-        reviewGroupDepth: row.reviewGroupDepth,
-        insideReviewGroup: row.insideReviewGroup,
+    // Rows deeper than three levels sit level with their group and name it.
+    const section = deriveBotReviewSection({
+      review: tree.review,
+      held: [],
+      collapsed: new Set(["rg-l2-b"]),
+      expandedClosed: NONE,
+    });
+    expect(reviewOutline(section.branches)).toEqual([
+      "[rg-l1] (item-3a-1 item-3a-2 item-2a-direct item-2b-1)",
+      "  [rg-l2-a] (item-3a-1 item-3a-2 item-2a-direct)",
+      "    [rg-l3-a] (item-3a-1 item-3a-2)",
+      "      item-3a-1 (item-3a-1)",
+      "      item-3a-2 (item-3a-2)",
+      "    item-2a-direct (item-2a-direct)",
+      "  [rg-l2-b] (item-2b-1)",
+      "  2 completed",
+      "[rg-over-1] (item-over-4 item-over-5)",
+      "  [rg-over-2] (item-over-4 item-over-5)",
+      "    [rg-over-3] (item-over-4 item-over-5)",
+      "      [rg-over-4] (item-over-4 item-over-5)",
+      "      item-over-4 (item-over-4) under 깊은 4단계",
+      "      [rg-over-5] (item-over-5) under 깊은 4단계",
+      "      item-over-5 (item-over-5) under 깊은 5단계",
+    ]);
+    expect(visibleBotTodoRows([over1], new Set(["rg-over-4"]))).toHaveLength(4);
+    expect(
+      resolveBotTodoRowPresentation({
+        depth: 4,
+        parent: over1,
+        insideReviewGroup: true,
         maxIndentLevels: 5,
-      });
-      return [
-        row.todo.id,
-        `indent=${presentation.indentLevel}`,
-        `tier=${presentation.reviewGroupLevel ?? "-"}`,
-        presentation.depthClamped ? `under=${presentation.parentLabel}` : "clamped=no",
-      ].join("|");
-    };
+      }),
+    ).toEqual({ indentLevel: 3, parentLabel: "깊은 1단계" });
+    expect(
+      resolveClosedTodoGroupRowPresentation({
+        parent: over1,
+        depth: 1,
+        insideReviewGroup: true,
+        maxIndentLevels: 5,
+      }),
+    ).toEqual({ indentLevel: 1, parentLabel: null });
 
-    expect(visibleBotTodoRows([l1], new Set(["rg-l2-b"])).map(rowShape)).toEqual([
-      "rg-l1|indent=0|tier=1|clamped=no",
-      "rg-l2-a|indent=1|tier=2|clamped=no",
-      "rg-l3-a|indent=2|tier=3|clamped=no",
-      "item-3a-1|indent=3|tier=-|clamped=no",
-      "item-3a-2|indent=3|tier=-|clamped=no",
-      "item-2a-direct|indent=2|tier=-|clamped=no",
-      "rg-l2-b|indent=1|tier=2|clamped=no",
-      "closed:rg-l1:2@indent=1",
-    ]);
-
-    expect(visibleBotTodoRows([over1], new Set()).map(rowShape)).toEqual([
-      "rg-over-1|indent=0|tier=1|clamped=no",
-      "rg-over-2|indent=1|tier=2|clamped=no",
-      "rg-over-3|indent=2|tier=3|clamped=no",
-      "rg-over-4|indent=3|tier=3|clamped=no",
-      "item-over-4|indent=3|tier=-|under=깊은 4단계",
-      "rg-over-5|indent=3|tier=3|under=깊은 4단계",
-      "item-over-5|indent=3|tier=-|under=깊은 5단계",
-    ]);
-    expect(visibleBotTodoRows([over1], new Set(["rg-over-4"])).map(rowShape)).toEqual([
-      "rg-over-1|indent=0|tier=1|clamped=no",
-      "rg-over-2|indent=1|tier=2|clamped=no",
-      "rg-over-3|indent=2|tier=3|clamped=no",
-      "rg-over-4|indent=3|tier=3|clamped=no",
-    ]);
-
-    // Closing a level-2 subgroup cascades down to level 3 and leaf items without closing level 1.
-    const afterSubgroupClose = applyPendingBotTodoCloses(tree, new Set(["rg-l2-a"]));
+    // Closing a level-2 subgroup closes level 3 and its leaf items without closing level 1.
+    const afterSubgroupClose = applyPendingBotTodoCloses(
+      tree,
+      new Set(collectBotTodosToClose(l2a)),
+    );
     const l1AfterSubgroup = afterSubgroupClose.review[0]!;
-    expect(reviewGroupItemCount(l1AfterSubgroup)).toBe(1);
+    expect(countReviewBotTodosInTrees([l1AfterSubgroup])).toBe(1);
     expect(partitionBotTodoChildren(l1AfterSubgroup).closedCount).toBe(5);
 
     // Closing both items inside level-3 group bubbles done up to rg-l3-a so it folds cleanly.
@@ -694,7 +714,7 @@ describe("parseBotTodoTree", () => {
     const l2aAfterL3Close = afterL3ItemsClose.review[0]!.children[0]!;
     expect(l2aAfterL3Close.children[0]?.status).toBe("done");
     expect(partitionBotTodoChildren(l2aAfterL3Close).closedCount).toBe(2);
-    expect(reviewGroupItemCount(l2aAfterL3Close)).toBe(1);
+    expect(countReviewBotTodosInTrees([l2aAfterL3Close])).toBe(1);
 
     // Closing every remaining review item under rg-l1 bubbles done all the way up to rg-l1.
     const afterAllL1LeavesClose = applyPendingBotTodoCloses(
@@ -710,7 +730,7 @@ describe("parseBotTodoTree", () => {
     const afterL3Delete = applyPendingBotTodoDeletes(tree, new Set(["item-3a-1", "item-3a-2"]));
     expect(afterL3Delete.closed[0]?.id).toBe("rg-l3-a");
     expect(afterL3Delete.closed[0]?.status).toBe("cancelled");
-    expect(reviewGroupItemCount(afterL3Delete.review[0]!)).toBe(2);
+    expect(countReviewBotTodosInTrees([afterL3Delete.review[0]!])).toBe(2);
   });
 });
 
@@ -1673,7 +1693,7 @@ describe("bot review to-do closing", () => {
     expect(ids(afterChildOnly.review)).toEqual(["rev-1", "rev-2"]);
     expect(afterChildOnly.review[1]?.children[0]?.status).toBe("done");
 
-    const afterAll = applyPendingBotTodoCloses(tree, new Set(collectReviewSectionBotTodoIds(tree)));
+    const afterAll = applyPendingBotTodoCloses(tree, new Set(closeAllIds(tree)));
     expect(afterAll.review).toEqual([]);
     expect(ids(afterAll.closed)).toEqual(["rev-2", "rev-1", "done-1"]);
 
@@ -1683,113 +1703,8 @@ describe("bot review to-do closing", () => {
     expect(afterDelete.closed[0]?.status).toBe("cancelled");
   });
 
-  it("closes immediately via bot.closeTodos (single, multiple, 3-level reviewGroup), bumps file revision, rolls back only failures, and prunes settled ids", async () => {
-    const environmentId = EnvironmentId.make("environment-bot-close");
-    const registry = AtomRegistry.make();
-    const closeTodos = vi.fn<
-      (args: {
-        readonly environmentId: EnvironmentId;
-        readonly input: { readonly todoIds: ReadonlyArray<string> };
-      }) => Promise<AtomCommandResult<unknown, unknown>>
-    >(async ({ input }) => AsyncResult.success({ closedIds: [...input.todoIds] }));
-
-    const closer = createBotTodoCloser({
-      registry,
-      closeTodos,
-    });
-
-    const tree = parseBotTodoTree(
-      JSON.stringify([
-        todo("rg-l1", "review", null, { title: "1단계", reviewGroup: true }),
-        todo("rg-l2-a", "review", "rg-l1", { title: "2단계 A", reviewGroup: true }),
-        todo("rg-l3-a", "review", "rg-l2-a", { title: "3단계 A", reviewGroup: true }),
-        todo("item-3a-1", "review", "rg-l3-a", { title: "항목 1" }),
-        todo("item-3a-2", "review", "rg-l3-a", { title: "항목 2" }),
-        todo("rg-l2-b", "review", "rg-l1", { title: "2단계 B", reviewGroup: true }),
-        todo("item-2b-1", "review", "rg-l2-b", { title: "항목 B1" }),
-        todo("solo-1", "review", null, { title: "단독 확인" }),
-      ]),
-    )!;
-
-    // 1. Single close marks pending immediately and persists via closeTodos without any chat turn.
-    let resolveFirst!: (value: AtomCommandResult<unknown, unknown>) => void;
-    closeTodos.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveFirst = resolve;
-        }),
-    );
-    const firstPromise = closer.close({
-      environmentId,
-      todoIds: ["item-3a-1"],
-      reviewIdsInFile: reviewBotTodoIds(tree),
-    });
-    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["item-3a-1"]));
-    const afterFirstOptimistic = applyPendingBotTodoCloses(
-      tree,
-      registry.get(botTodoPendingClosesAtom(environmentId)),
-    );
-    expect(countReviewBotTodos(afterFirstOptimistic)).toBe(3);
-    expect(reviewGroupItemCount(afterFirstOptimistic.review[0]!)).toBe(2);
-    // Duplicate close of an already-pending id is a noop.
-    expect(await closer.close({ environmentId, todoIds: ["item-3a-1"] })).toEqual({
-      _tag: "noop",
-    });
-    resolveFirst(AsyncResult.success({ closedIds: ["item-3a-1"] }));
-    expect(await firstPromise).toEqual({ _tag: "success", closedIds: ["item-3a-1"] });
-    expect(closeTodos).toHaveBeenCalledTimes(1);
-    expect(closeTodos).toHaveBeenLastCalledWith({
-      environmentId,
-      input: { todoIds: ["item-3a-1"] },
-    });
-    expect(registry.get(botTodoFileRevisionAtom(environmentId))).toBe(1);
-
-    // 2. Closing the last sibling in rg-l3-a auto-closes rg-l3-a -> rg-l2-a while keeping rg-l1 open.
-    expect(await closer.close({ environmentId, todoIds: ["item-3a-2"] })).toEqual({
-      _tag: "success",
-      closedIds: ["item-3a-2"],
-    });
-    const afterBubble = applyPendingBotTodoCloses(
-      tree,
-      registry.get(botTodoPendingClosesAtom(environmentId)),
-    );
-    expect(countReviewBotTodos(afterBubble)).toBe(2);
-    expect(reviewGroupItemCount(afterBubble.review[0]!)).toBe(1);
-    expect(registry.get(botTodoFileRevisionAtom(environmentId))).toBe(2);
-
-    // 3. Closing multiple items at once ("Close all" -> top group + solo) empties Waiting for review.
-    const remainingIds = collectReviewSectionBotTodoIds(afterBubble);
-    expect(remainingIds).toEqual(["rg-l1", "solo-1"]);
-    expect(await closer.close({ environmentId, todoIds: remainingIds })).toEqual({
-      _tag: "success",
-      closedIds: ["rg-l1", "solo-1"],
-    });
-    const afterAll = applyPendingBotTodoCloses(
-      tree,
-      registry.get(botTodoPendingClosesAtom(environmentId)),
-    );
-    expect(afterAll.review).toEqual([]);
-    expect(countReviewBotTodos(afterAll)).toBe(0);
-    expect(countClosedBotTodosInTrees(afterAll.closed)).toBe(4);
-
-    // 4. On failure, only the failed batch rolls back while previous closed ids stay closed.
-    closeTodos.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))));
-    const failure = await closer.close({ environmentId, todoIds: ["todo-fail-1", "todo-fail-2"] });
-    expect(failure._tag).toBe("failure");
-    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-fail-1")).toBe(false);
-    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-fail-2")).toBe(false);
-    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("item-3a-1")).toBe(true);
-
-    // 5. Pruning drops ids once the refreshed list file confirms they left review.
-    const refreshedTree = parseBotTodoTree(
-      JSON.stringify([todo("item-3a-1", "done"), todo("solo-1", "review")]),
-    )!;
-    closer.prune(environmentId, reviewBotTodoIds(refreshedTree));
-    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["solo-1"]));
-  });
-
-  it("closes a swiped to-do with its review children, and brings it back with the reason when that fails", async () => {
-    const environmentId = EnvironmentId.make("environment-bot-swipe-close");
+  const closerFixture = (name: string) => {
+    const environmentId = EnvironmentId.make(`environment-bot-close-${name}`);
     const registry = AtomRegistry.make();
     const closeTodos = vi.fn(
       async (_args: {
@@ -1797,46 +1712,249 @@ describe("bot review to-do closing", () => {
         readonly input: { readonly todoIds: ReadonlyArray<string> };
       }): Promise<AtomCommandResult<unknown, unknown>> => AsyncResult.success({ closedIds: [] }),
     );
-    const closer = createBotTodoCloser({ registry, closeTodos });
+    const failure = (rowKey: string | null) => {
+      const found = registry.get(botTodoCloseErrorsAtom(environmentId)).get(rowKey);
+      return found === undefined ? null : botTodoCloseErrorText(found, mSource);
+    };
+    return {
+      environmentId,
+      registry,
+      closeTodos,
+      closer: createBotTodoCloser({ registry, closeTodos }),
+      pending: () => [...registry.get(botTodoPendingClosesAtom(environmentId))],
+      held: () => registry.get(botTodoHeldClosesAtom(environmentId)),
+      revision: () => registry.get(botTodoFileRevisionAtom(environmentId)),
+      failure,
+      sent: () => closeTodos.mock.calls.map(([args]) => args.input.todoIds),
+    };
+  };
+
+  it("closes a row now, and brings back only a failed one with the reason", async () => {
+    const { environmentId, closer, closeTodos, pending, failure, revision, sent } =
+      closerFixture("now");
     const tree = parseBotTodoTree(
       JSON.stringify([
-        todo("todo-parent", "review"),
-        todo("todo-child", "review", "todo-parent"),
-        todo("todo-done", "done", "todo-parent"),
-        todo("todo-solo", "review"),
+        todo("parent", "review"),
+        todo("child", "review", "parent"),
+        todo("child-done", "done", "parent"),
+        todo("solo", "review"),
       ]),
     )!;
-    const parent = findReviewBotTodo(tree, "todo-parent")!;
-    const pending = () => registry.get(botTodoPendingClosesAtom(environmentId));
-    const reason = () => {
-      const errors = registry.get(botTodoSwipeCloseErrorsAtom(environmentId));
-      return errors.has("todo-parent")
-        ? botTodoSwipeCloseErrorText(errors.get("todo-parent"), mSource)
-        : null;
-    };
-    expect(findReviewBotTodo(tree, "todo-child")?.id).toBe("todo-child");
-    expect(findReviewBotTodo(tree, "todo-done")).toBeNull();
+    const parent = findReviewBotTodo(tree, "parent")!;
+    expect(findReviewBotTodo(tree, "child")?.id).toBe("child");
+    expect(findReviewBotTodo(tree, "child-done")).toBeNull();
+    const close = { environmentId, rowKey: "parent", todoIds: collectBotTodosToClose(parent) };
 
     for (const [error, shown] of [
       [new BotCloseTodosError({ reason: "write_failed" }), "Could not save the to-do list."],
       [new Error("Offline"), "Offline"],
     ] as const) {
       closeTodos.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(error)));
-      const closing = closer.closeSwiped({ environmentId, todo: parent });
-      expect(pending()).toEqual(new Set(["todo-parent", "todo-child"]));
-      expect(reason()).toBeNull();
+      const closing = closer.close(close);
+      expect(pending()).toEqual(["parent", "child"]);
+      expect(failure("parent")).toBeNull();
+      // Closing what is on its way already sends nothing again.
+      expect(await closer.close(close)).toBe(false);
       expect(await closing).toBe(false);
-      expect(pending()).toEqual(new Set());
-      expect(reason()).toBe(`Could not close the to-do. ${shown}`);
+      expect(pending()).toEqual([]);
+      expect(failure("parent")).toBe(`Could not close the to-dos. ${shown}`);
     }
+    expect(revision()).toBe(0);
 
-    expect(await closer.closeSwiped({ environmentId, todo: parent })).toBe(true);
-    expect(closeTodos).toHaveBeenLastCalledWith({
+    expect(await closer.close({ environmentId, rowKey: "solo", todoIds: ["solo"] })).toBe(true);
+    expect(await closer.close(close)).toBe(true);
+    expect(sent().at(-1)).toEqual(["parent", "child"]);
+    expect(failure("parent")).toBeNull();
+    expect(revision()).toBe(2);
+    expect(applyPendingBotTodoCloses(tree, new Set(pending())).review).toEqual([]);
+
+    // The refreshed file ends what it shows as closed.
+    closer.read(
       environmentId,
-      input: { todoIds: ["todo-parent", "todo-child"] },
+      listOf(todo("parent", "done"), todo("child", "done", "parent"), todo("solo", "review")),
+    );
+    expect(pending()).toEqual(["solo"]);
+  });
+
+  it("ends a failure with the next close, and once its to-dos no longer wait", async () => {
+    const { environmentId, closer, closeTodos, failure } = closerFixture("failures");
+    const close = (rowKey: string | null, ...todoIds: string[]) =>
+      closer.close({ environmentId, rowKey, todoIds });
+    const failOnce = () =>
+      closeTodos.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))));
+
+    failOnce();
+    await close(null, "a", "b");
+    expect(failure(null)).toBe("Could not close the to-dos. Offline");
+    await close("a", "a");
+    expect(failure(null)).toBeNull();
+
+    failOnce();
+    await close("b", "b");
+    closer.read(environmentId, listOf(todo("b", "review")));
+    expect(failure("b")).toBe("Could not close the to-do. Offline");
+    closer.read(environmentId, listOf(todo("b", "done"), todo("c", "review")));
+    expect(failure("b")).toBeNull();
+  });
+
+  // The server closes everything open under a to-do along with it.
+  it("leaves out a held to-do that would take an undone or a new one along", async () => {
+    vi.useFakeTimers();
+    try {
+      const { environmentId, closer, held, sent } = closerFixture("parent");
+      const hold = (rowKey: string | null, ...todoIds: string[]) =>
+        closer.hold({ environmentId, rowKey, title: rowKey, todoIds });
+      const parent = [
+        todo("parent", "review"),
+        todo("undone", "review", "parent"),
+        todo("other", "review", "parent"),
+      ];
+      closer.read(
+        environmentId,
+        listOf(...parent, todo("solo", "review"), todo("moved", "review")),
+      );
+      hold("undone", "undone");
+      hold(null, "parent", "other", "solo", "moved");
+      closer.undo(environmentId, held()[0]!.id);
+      closer.read(
+        environmentId,
+        listOf(
+          ...parent,
+          todo("solo", "review"),
+          todo("solo-new", "open", "solo"),
+          todo("moved", "doing"),
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(BOT_TODO_UNDO_SECONDS * 1000);
+      expect(sent()).toEqual([["other"]]);
+
+      // Closing the parent at once takes what is held under it along.
+      hold("undone", "undone");
+      await closer.close({ environmentId, rowKey: "parent", todoIds: ["parent", "undone"] });
+      expect(held()).toEqual([]);
+      expect(sent().at(-1)).toEqual(["parent", "undone"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends a held close when its time is over, unless it is taken back", async () => {
+    vi.useFakeTimers();
+    try {
+      const { environmentId, closer, closeTodos, pending, held, failure, sent } =
+        closerFixture("held");
+      const hold = (rowKey: string | null, ...todoIds: string[]) =>
+        closer.hold({ environmentId, rowKey, title: rowKey, todoIds });
+
+      hold("group", "a", "b");
+      hold("solo", "solo");
+      expect(held().map((item) => [item.rowKey, item.todoIds])).toEqual([
+        ["group", ["a", "b"]],
+        ["solo", ["solo"]],
+      ]);
+      // Closing the rest leaves out what is held already.
+      hold(null, "a", "b", "solo", "c");
+      expect(held().at(-1)?.todoIds).toEqual(["c"]);
+
+      await vi.advanceTimersByTimeAsync((BOT_TODO_UNDO_SECONDS - 1) * 1000);
+      expect(closeTodos).not.toHaveBeenCalled();
+      closer.undo(environmentId, held()[0]!.id);
+
+      closeTodos.mockResolvedValueOnce(
+        AsyncResult.failure(Cause.fail(new BotCloseTodosError({ reason: "write_failed" }))),
+      );
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sent()).toEqual([["solo"], ["c"]]);
+      expect(held()).toEqual([]);
+      expect(pending()).toEqual(["c"]);
+      expect(failure("solo")).toBe("Could not close the to-do. Could not save the to-do list.");
+
+      // A client that stops sends everything it still holds in one request.
+      hold("a", "a");
+      hold("b", "b");
+      closer.flush();
+      expect(held()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(BOT_TODO_UNDO_SECONDS * 1000);
+      expect(sent().slice(2)).toEqual([["a", "b"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("puts groups first and keeps a held close in its place until it is sent", () => {
+    const { review } = parseBotTodoTree(
+      JSON.stringify([
+        todo("solo-1", "review"),
+        todo("group", "review", null, { title: "Group", reviewGroup: true }),
+        todo("a", "review", "group"),
+        todo("b", "review", "group"),
+        todo("solo-2", "review"),
+        todo("release", "doing"),
+        todo("release-part", "review", "release"),
+      ]),
+    )!;
+    const held = (rowKey: string | null, ...todoIds: string[]) => ({
+      id: `hold-${rowKey}`,
+      rowKey,
+      title: rowKey,
+      todoIds,
+      sendsAt: 0,
     });
-    expect(reason()).toBeNull();
-    expect(ids(applyPendingBotTodoCloses(tree, pending()).review)).toEqual(["todo-solo"]);
+    const section = (...holds: ReadonlyArray<ReturnType<typeof held>>) =>
+      deriveBotReviewSection({ review, held: holds, collapsed: NONE, expandedClosed: NONE });
+    const outline = (...holds: ReadonlyArray<ReturnType<typeof held>>) => {
+      const { branches, singles } = section(...holds);
+      return [...reviewOutline(branches), "-", ...reviewOutline(singles)];
+    };
+
+    expect(outline()).toEqual([
+      "[group] (a b)",
+      "  a (a)",
+      "  b (b)",
+      "[release] (release-part)",
+      "  release-part (release-part)",
+      "-",
+      "solo-1 (solo-1)",
+      "solo-2 (solo-2)",
+    ]);
+    expect(outline(held("group", "a", "b"), held("solo-1", "solo-1"))).toEqual([
+      "undo a b",
+      "[release] (release-part)",
+      "  release-part (release-part)",
+      "-",
+      "undo solo-1",
+      "solo-2 (solo-2)",
+    ]);
+    // A group stays while a row in it can come back, also when nothing in it is left to close.
+    expect(outline(held("a", "a"), held("b", "b")).slice(0, 3)).toEqual([
+      "[group] ()",
+      "  undo a",
+      "  undo b",
+    ]);
+    const all = held(null, "solo-1", "a", "b", "solo-2", "release-part");
+    expect(section(all)).toEqual({ closeIds: [], heldAbove: [all], branches: [], singles: [] });
+
+    // Every held close can be taken back, also a second one of the section and one whose row is gone.
+    const homeless = [
+      held(null, "solo-1"),
+      { ...held(null, "solo-2"), id: "hold-later" },
+      held("review-path:group", "a", "b"),
+    ];
+    expect(section(...homeless).heldAbove).toEqual(homeless);
+    expect(section(held("closed-meanwhile", "closed-meanwhile")).heldAbove).toEqual([]);
+  });
+
+  it("shows what is closed under a row that was collapsed while it was open", () => {
+    const { review } = listOf(todo("parent", "review"), todo("part", "done", "parent"));
+    const { singles } = deriveBotReviewSection({
+      review,
+      held: [],
+      collapsed: new Set(["parent"]),
+      expandedClosed: NONE,
+    });
+    expect(singles).toMatchObject([
+      { key: "parent", branch: false, children: [{ kind: "completed", count: 1 }] },
+    ]);
   });
 
   it("formats and appends bot to-do mentions cleanly without duplicating existing mentions", () => {

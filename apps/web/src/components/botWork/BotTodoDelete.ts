@@ -57,6 +57,8 @@ export async function openBotTodoContextMenu(input: {
   readonly canMention?: boolean;
   readonly onMention?: ((todo: BotTodo) => void) | undefined;
   readonly canClose: boolean;
+  /** How many to-dos `onClose` closes. */
+  readonly closeCount?: number;
   readonly onClose?: ((todo: BotTodo) => void) | undefined;
   readonly position: { readonly x: number; readonly y: number };
   readonly source: ContextMenuSource;
@@ -74,9 +76,17 @@ export async function openBotTodoContextMenu(input: {
     });
   }
   if (input.onClose !== undefined) {
+    const count = input.closeCount ?? 1;
     menuItems.push({
       id: "close",
-      label: m(msg({ context: "verb, close a reviewed to-do as done" })`Close`),
+      label:
+        count > 1
+          ? m(
+              msg({
+                context: "button, close every to-do of a group or section",
+              })`Close all ${{ count }}`,
+            )
+          : m(msg({ context: "verb, close a reviewed to-do as done" })`Close`),
       icon: "check",
       disabled: !input.canClose,
     });
