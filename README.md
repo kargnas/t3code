@@ -1,3 +1,68 @@
+<!-- fork-showcase:start -->
+
+# kargnas/t3code · Unofficial fork
+
+This personal fork of [T3 Code](https://github.com/pingdotgg/t3code) adds a persistent bot that works across projects. Ask it to start coding threads, review its progress from your phone, or let a second machine take over when the first goes offline.
+
+**Fork downloads** · [macOS (Apple silicon) and Windows (x64)](https://github.com/kargnas/t3code/releases) · [Android APK](https://github.com/kargnas/t3code/releases/tag/android-latest)
+
+## Keep the bot beside your work
+
+Open **Bot** from the sidebar. On desktop, press <kbd>Alt</kbd> + <kbd>&#96;</kbd> from another app to open the floating window.
+
+The **Coding** tab shows what the bot started, grouped by repository and status. Here, the bot is testing an offline map while you discuss which trail to feature.
+
+<p align="center">
+  <img src="./docs/fork-readme/floating-bot.webp" width="388" alt="Floating bot discussing offline maps and recommending a trail to feature" /><img src="./docs/fork-readme/coding.webp" width="342" alt="Coding tab with one map test running and four finished threads grouped under Trail Atlas and Field Notes" />
+</p>
+
+## Answer questions and review to-dos
+
+In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. In **To-dos**, expand a task to see its subtasks and close items waiting for review individually or together.
+
+<p align="center">
+  <img src="./docs/fork-readme/questions.webp" width="364" alt="Questions tab with Pine Loop recommended and a field for a different answer" />
+  <img src="./docs/fork-readme/todos.webp" width="364" alt="To-dos tab with two offline map subtasks and two items waiting for review" />
+</p>
+
+## Follow the bot from your phone
+
+On **mobile**, answer a question right under the message that prompted it. Open the work drawer for the same four tabs as the floating window.
+
+The **Tokens** tab splits usage across the conversation, routines and delegated tasks. Filter by machine to see where the work ran.
+
+<p align="center">
+  <img src="./docs/fork-readme/mobile-bot.webp" width="316" alt="iPhone bot conversation with a trail recommendation and an inline answer card" />
+  <img src="./docs/fork-readme/tokens.webp" width="322" alt="Floating window’s Tokens tab showing sample hourly usage, estimated cost and filters for two machines" />
+</p>
+
+## Switch machines and track pull requests
+
+[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules. With **auto-switch** on, the backup takes over if the primary stays offline.
+
+**Thread badges** use the latest reply and linked pull request states to flag work in review, awaiting merge, merged or deployed. You can customize the rules and icons.
+
+<p align="center">
+  <img src="./docs/fork-readme/sync.webp" width="396" alt="Bot sync showing Studio running the bot and Cabin connected as its automatic backup" />
+  <img src="./docs/fork-readme/thread-status.webp" width="291" alt="Four Trail Atlas threads with icons for merged, awaiting merge, deployed and in review beside the timestamps" />
+</p>
+
+_The screenshots use fictional projects, conversations, machine names and usage data._
+
+## More in this fork
+
+- **Thread list** — Switch between **Projects** and **No project** without losing your place. Show or hide threads started by agents in **No project**.
+- **Web and desktop** — Open the repository from the chat header, jump to queued messages and preview how many older threads a bulk archive will move.
+- **Bot chat** — Switch between messages and the full timeline, steer an active turn and tuck the desktop panel against a screen edge. In the floating panel and on mobile, [send follow-ups](./docs/user/thread-sidebar.md#talk-to-the-bot) while earlier messages upload and retry a failed message from its bubble.
+- **Mobile** — Search and pin projects, start another thread in the same project from a row’s menu, rewind a prompt into the composer and check the context meter and reasoning level as you type.
+- **Android** — Keep the connection active in the background and check for APK updates from this fork.
+
+The original project's README and official download links follow below.
+
+---
+
+<!-- fork-showcase:end -->
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
@@ -33,7 +98,6 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
 - **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
 - **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Bot continuity (unofficial fork).** [Send follow-ups](./docs/user/thread-sidebar.md#talk-to-the-bot) from the floating panel or mobile while earlier messages upload. [Pair trusted hosts for bot sync](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to continue on either machine while the other is offline. When both conversations advance, the hosts can negotiate a joint handoff.
 - **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
 - **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
 - **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
