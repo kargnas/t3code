@@ -24,6 +24,7 @@ import {
   absoluteFilePathMatches,
   bareUrlText,
   literalFileLinkLabel,
+  withLiteralLinkLabels,
 } from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
@@ -492,8 +493,12 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * writes its own `data-sourcepos` keeps none: Words' elements are those it also writes with raw
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
-function parse(markdown: string, options: RenderOptions): Root {
-  const offsetOf = utf16Offsets(markdown);
+function parse(source: string, options: RenderOptions): Root {
+  const { markdown, toSource } = options.texDelimiters
+    ? withLiteralLinkLabels(source)
+    : { markdown: source, toSource: (offset: number) => offset };
+  const utf16Offset = utf16Offsets(markdown);
+  const offsetOf = (byte: number) => toSource(utf16Offset(byte));
   const render = (escapeHtml?: true) =>
     tokenize(
       decoder.decode(
@@ -556,7 +561,7 @@ function parse(markdown: string, options: RenderOptions): Root {
     for (const node of positioned) {
       if (node.tagName !== "a" || !node.position || typeof node.properties.href !== "string")
         continue;
-      const value = literalFileLinkLabel(markdown, node.properties.href, node.children);
+      const value = literalFileLinkLabel(source, node.properties.href, node.children);
       if (value !== null) node.children = [{ type: "text", value }];
     }
   }

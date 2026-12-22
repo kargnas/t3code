@@ -39,6 +39,10 @@ describe("subagent card text", () => {
     expect(subagentCardPreview({ status: "running", progress: "_Reading_ files" })).toBe(
       "Reading files",
     );
+    expect(subagentCardDetail("See [\\[Bot\\] fix\\_name](t3-thread://v2/a/b)")).toBe(
+      "See [Bot] fix_name",
+    );
+    expect(subagentCardDetail("See [C:\\app\\.env](C:\\app\\.env)")).toBe("See C:\\app\\.env");
   });
 
   it("keeps characters that are not Markdown syntax", () => {

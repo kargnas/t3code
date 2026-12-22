@@ -598,6 +598,33 @@ describe("wordsHast", () => {
     expect(markdownMathRanges(source)).toEqual([]);
   });
 
+  it.each([
+    ["[\\[Bot\\] 제목](t3-thread://v2/a/b)", '<a href="t3-thread://v2/a/b">[Bot] 제목</a>'],
+    [
+      "[\\[@github-credit-keeper\\] Tailscale: new key](t3-thread://v2/a/b)",
+      '<a href="t3-thread://v2/a/b">[@github-credit-keeper] Tailscale: new key</a>',
+    ],
+    ["[\\(초안\\) 제목](https://a.com)", '<a href="https://a.com">(초안) 제목</a>'],
+    ["[C:\\(web)\\a.ts](https://a.com)", '<a href="https://a.com">C:\\(web)\\a.ts</a>'],
+    [
+      "[\\[Bot 제목](t3-thread://v2/a/b) 다음 [끝\\] 제목](t3-thread://v2/a/c)",
+      '<a href="t3-thread://v2/a/b">[Bot 제목</a> 다음 <a href="t3-thread://v2/a/c">끝] 제목</a>',
+    ],
+  ])("shows the brackets a link label escapes in %s", (source, links) => {
+    const math = "\n\n\\[ E = mc^2 \\]와 \\( a+b \\)\n\n\\[\nx\n\\]\n\n$$\ny\n$$";
+    expect(wordsHtml(source, { math: true })).toContain(links);
+    expect(
+      markdownMathRanges(source + math).map(({ start, end }) => (source + math).slice(start, end)),
+    ).toEqual(["\\[ E = mc^2 \\]", "\\( a+b \\)", "\\[\nx\n\\]", "$$\ny\n$$"]);
+  });
+
+  it("never flashes a formula while a thread link streams in", () => {
+    const source = "보기: [\\[Bot\\] 제목](t3-thread://v2/a/b)";
+    for (let end = 0; end <= source.length; end++) {
+      expect(markdownMathRanges(source.slice(0, end)), source.slice(0, end)).toEqual([]);
+    }
+  });
+
   it("still renders math after a paragraph of unclosed TeX delimiters", () => {
     const unclosed = Array.from({ length: 2000 }, (_, index) => `\\(${index}`).join(" ");
     const source = `${unclosed}\n\nLater \\(x\\) and \\[y\\] math.`;

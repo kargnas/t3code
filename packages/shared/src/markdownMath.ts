@@ -1,10 +1,10 @@
 /// <reference types="mdast-util-to-hast" />
-import type { Root } from "mdast";
+import type { Nodes, Root } from "mdast";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
-import { literalFileLinkLabel } from "./markdownLinks.ts";
+import { literalFileLinkLabel, withLiteralLinkLabels } from "./markdownLinks.ts";
 
 const mathParser = unified()
   .use(remarkParse)
@@ -16,11 +16,13 @@ export function parseMarkdownWithMath(
   source: string,
   parser: Pick<typeof mathParser, "parse"> = mathParser,
 ) {
-  const tree = parser.parse(source);
-  const hasReference = source.includes("]:");
-  if (!source.includes("$") || (!source.includes("](") && !hasReference)) return tree;
   // Remark positions start after the optional byte order mark.
   const markdown = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  const literal = withLiteralLinkLabels(markdown);
+  const tree = parser.parse(literal.markdown);
+  if (literal.markdown !== markdown) restorePositions(tree, literal.toSource);
+  const hasReference = source.includes("]:");
+  if (!source.includes("$") || (!source.includes("](") && !hasReference)) return tree;
   const definitions = new Map<string, string>();
   const collectDefinitions = (node: Root | Root["children"][number]) => {
     if (node.type === "definition") {
@@ -41,6 +43,19 @@ export function parseMarkdownWithMath(
   };
   visit(tree);
   return tree;
+}
+
+function restorePositions(node: Nodes, toSource: (offset: number) => number) {
+  const { position } = node;
+  if (position) {
+    const restore = ({ line, column, offset = 0 }: typeof position.start) => ({
+      line,
+      column: 1 + toSource(offset) - toSource(offset - column + 1),
+      offset: toSource(offset),
+    });
+    node.position = { start: restore(position.start), end: restore(position.end) };
+  }
+  if ("children" in node) for (const child of node.children) restorePositions(child, toSource);
 }
 
 /** Closed, parser-owned formulas with authored source for editors. */
