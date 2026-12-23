@@ -2,6 +2,7 @@ import {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
+import { withReplyReference } from "@t3tools/client-runtime/message-reply";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -18,6 +19,7 @@ import {
   ComposerContextId,
   type ComposerContextRecord,
   OrchestrationMessageContext,
+  type ResponseContextRecord,
   type ServerProviderSkill,
   type EnvironmentContextRecord,
   type EnvironmentId,
@@ -234,6 +236,23 @@ export function referencedComposerContext(text: string, context?: OrchestrationM
   const records = context.records.filter((record) => ids.has(record.contextId));
   if (records.length === 0) return undefined;
   return records.length === context.records.length ? context : { version: 1 as const, records };
+}
+
+/** A draft's text and context as they are sent: the message it replies to leads the text. */
+export function composerContentWithReply(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+  replyTo: ResponseContextRecord | undefined,
+): { readonly text: string; readonly context?: OrchestrationMessageContext } {
+  if (!replyTo) return { text, ...(context ? { context } : {}) };
+  const records = (context?.records ?? []).filter(
+    (record) => record.contextId !== replyTo.contextId,
+  );
+  return {
+    text: withReplyReference(text, replyTo),
+    // A pasted or restored reply can still be a chip in the text; the message shows the first one.
+    context: { version: 1, records: [replyTo, ...records] },
+  };
 }
 
 /** Uploads change attachment ids; keep context bindings attached to the same ordered file. */

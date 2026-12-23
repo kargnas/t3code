@@ -67,6 +67,7 @@ import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { BotQuestionsUnderRow } from "../bot/BotQuestionsUnderRow";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
+import { MessageReplyQuote, ReplyToMessageButton } from "./MessageReply";
 import {
   BOT_BUBBLE_ARRIVAL_STYLE,
   BOT_BUBBLE_WIDTH_RATIO,
@@ -93,6 +94,7 @@ import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
+import { splitMessageReply, userMessageReplyText } from "@t3tools/client-runtime/message-reply";
 import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
@@ -121,6 +123,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -187,6 +190,7 @@ import {
   useId,
   type ComponentPropsWithRef,
   type Dispatch,
+  type ReactElement,
   type ReactNode,
   type RefObject,
   type SetStateAction,
@@ -209,7 +213,7 @@ import {
 } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
-import { useReduceMotionEnabled } from "../../lib/appState";
+import { useReduceMotionEnabled, useScreenReaderEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { assetImageSource } from "../../lib/assetImageSource";
 import {
@@ -2336,9 +2340,9 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       />
     </>
   );
-  const showMetaRow = cleanView
-    ? showAssistantMeta && props.actionRowRevealed === true
-    : showAssistantMeta;
+  // The bot's bubbles stand alone, so each one has its actions once it stops streaming.
+  const hasActions = showAssistantMeta || (cleanView && !message.streaming);
+  const showMetaRow = hasActions && (!cleanView || props.actionRowRevealed === true);
   const botBubble =
     bubbleMaxWidth === undefined ? null : (
       <BotBubble tone="reply" maxWidth={bubbleMaxWidth} wide={hasWideBlock}>
@@ -2362,7 +2366,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           {props.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
           {body}
         </>
-      ) : showAssistantMeta && props.onToggleActionRow ? (
+      ) : hasActions && props.onToggleActionRow ? (
         <BotLongPressBubble
           actionsRevealed={props.actionRowRevealed === true}
           onLongPress={props.onToggleActionRow}
@@ -2374,7 +2378,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       )}
       {showMetaRow ? (
         <View className="mt-1">
-          <View className="flex-row items-center gap-1">
+          <View className="flex-row flex-wrap items-center gap-1">
             {botMessage && bubbleMaxWidth === undefined ? (
               <BotEmotionDotButton
                 meta={botMessage}
@@ -2382,6 +2386,19 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
                 onToggle={() => setBotInspectorOpen((prev) => !prev)}
               />
             ) : null}
+            <ReplyToMessageButton
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={message.id}
+              itemId={itemId}
+              author="assistant"
+              readText={() => userMessageReplyText({ text: renderedText, attachments })}
+              labelled={cleanView}
+              tintColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+              onStarted={cleanView ? props.onToggleActionRow : undefined}
+            />
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={renderedText}
@@ -2516,7 +2533,20 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
           bubble
         )}
         {props.actionRowRevealed && entry.text.trim().length > 0 ? (
-          <View className="mt-1 flex-row items-center gap-1">
+          <View className="mt-1 flex-row flex-wrap items-center gap-1">
+            <ReplyToMessageButton
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={MessageId.make(entry.itemId)}
+              itemId={TurnItemId.make(entry.itemId)}
+              author="assistant"
+              readText={() => entry.text}
+              labelled={true}
+              tintColor={props.iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+              onStarted={props.onToggleActionRow}
+            />
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={entry.text}
@@ -2556,6 +2586,18 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
             </View>
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </View>
+          <ReplyToMessageButton
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            messageId={MessageId.make(entry.itemId)}
+            itemId={TurnItemId.make(entry.itemId)}
+            author="assistant"
+            readText={() => entry.text}
+            labelled={false}
+            tintColor={props.iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
         </View>
       </View>
     );
@@ -2566,11 +2608,25 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
       {entry.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
       {markdown(props.markdownContentWidth, true)}
       <View className="mt-1">
-        <BotEmotionDotButton
-          meta={botMessage}
-          expanded={inspectorOpen}
-          onToggle={() => setInspectorOpen((prev) => !prev)}
-        />
+        <View className="flex-row items-center gap-1">
+          <BotEmotionDotButton
+            meta={botMessage}
+            expanded={inspectorOpen}
+            onToggle={() => setInspectorOpen((prev) => !prev)}
+          />
+          <ReplyToMessageButton
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            messageId={MessageId.make(entry.itemId)}
+            itemId={TurnItemId.make(entry.itemId)}
+            author="assistant"
+            readText={() => entry.text}
+            labelled={false}
+            tintColor={props.iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
+        </View>
         {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
       </View>
     </View>
@@ -2691,7 +2747,7 @@ function renderFeedEntry(
     readonly arriving: boolean;
     /** Set in the bot's messages-only view, which draws the bot's rows as bubbles this wide at most. */
     readonly bubbleMaxWidth: number | undefined;
-    readonly revealedActionRowId: string | null;
+    readonly actionRowRevealed: boolean;
     readonly onToggleActionRow: (rowId: string) => void;
     readonly m: ReturnType<typeof useMessages>;
   },
@@ -2843,7 +2899,7 @@ function renderFeedEntry(
           onCiteAssistantText={props.onCiteAssistantText}
           onUseArtifactTemplate={props.onUseArtifactTemplate}
           bubbleMaxWidth={props.bubbleMaxWidth}
-          actionRowRevealed={props.revealedActionRowId === entry.id}
+          actionRowRevealed={props.actionRowRevealed}
           onToggleActionRow={() => props.onToggleActionRow(entry.id)}
           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
           formatMessageTime={props.formatMessageTime}
@@ -2853,7 +2909,7 @@ function renderFeedEntry(
       );
     }
     const cleanSent = props.bubbleMaxWidth !== undefined;
-    const sentRevealed = props.revealedActionRowId === entry.id;
+    const sentRevealed = props.actionRowRevealed;
     const sentText = (
       <MarkdownImageAvailableWidthContext
         value={
@@ -2897,7 +2953,20 @@ function renderFeedEntry(
       <View className={cleanSent ? "mb-2.5" : "mb-1 px-1"}>
         {sentBubble}
         {entry.text.trim().length > 0 && (!cleanSent || sentRevealed) ? (
-          <View className="mt-1 flex-row items-center gap-1">
+          <View className="mt-1 flex-row flex-wrap items-center gap-1">
+            <ReplyToMessageButton
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={MessageId.make(entry.itemId)}
+              itemId={TurnItemId.make(entry.itemId)}
+              author="assistant"
+              readText={() => entry.text}
+              labelled={cleanSent}
+              tintColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+              onStarted={cleanSent ? () => props.onToggleActionRow(entry.id) : undefined}
+            />
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={entry.text}
@@ -3077,9 +3146,13 @@ function renderFeedEntry(
     const effectiveUserBubbleColor = cleanBotUser ? botUserBubbleColor : userBubbleColor;
     const attachments = message.attachments ?? [];
     const pendingAttachments = entry.pendingMessage?.attachments ?? [];
+    const { reply, text: messageText } = splitMessageReply(
+      presentation.text,
+      message.context?.records ?? [],
+    );
     const renderedText = isUser
       ? withoutVoiceReferences(
-          presentation.text,
+          messageText,
           message.context,
           attachments.length > 0 ? attachments : pendingAttachments,
         )
@@ -3226,7 +3299,7 @@ function renderFeedEntry(
         : pendingAttachments;
       const fileCards = standaloneMedia
         ? resolveUserMessageFileCards({
-            text: presentation.text,
+            text: messageText,
             attachments: attachments.length > 0 ? attachments : pendingAttachments,
             context: message.context,
           })
@@ -3241,12 +3314,24 @@ function renderFeedEntry(
         (foldRowId !== null ||
           renderedText.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
-      const userActionsRevealed = props.revealedActionRowId === entry.id;
+      const userActionsRevealed = props.actionRowRevealed;
       const isPendingUserMessage =
         entry.pendingMessage !== undefined &&
         !entry.acknowledged &&
         entry.id !== props.pendingFoldMessageId;
       const showUserActionRow = cleanBotUser ? userActionsRevealed : true;
+      const copiedRecords = message.context?.records.filter((record) => record !== reply) ?? [];
+      const withLongPress = (content: ReactElement) =>
+        cleanBotUser ? (
+          <BotLongPressBubble
+            actionsRevealed={userActionsRevealed}
+            onLongPress={() => props.onToggleActionRow(entry.id)}
+          >
+            {content}
+          </BotLongPressBubble>
+        ) : (
+          content
+        );
       const userBubbleView = hasBubble ? (
         <View
           className={cn("min-w-0", cleanBotUser ? "rounded-[22px]" : "rounded-[20px]")}
@@ -3420,20 +3505,30 @@ function renderFeedEntry(
           {presentation.guestName !== undefined ? (
             <GuestMessageName name={presentation.guestName} />
           ) : null}
+          {reply ? (
+            <MessageReplyQuote
+              reply={reply}
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              maxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+            />
+          ) : null}
           {mediaAttachments.length + pendingMedia.length > 0 ? (
             <View
               className={hasBubble ? "mb-2" : undefined}
               style={{ width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
             >
-              <UserMessageMedia
-                messageId={message.id}
-                attachments={mediaAttachments}
-                pendingAttachments={pendingMedia}
-                environmentId={props.environmentId}
-                maxWidth={props.userBubbleMaxWidth}
-                onPressPreview={props.onPressPreview}
-                onPlaybackStart={props.onPlaybackStart}
-              />
+              {withLongPress(
+                <UserMessageMedia
+                  messageId={message.id}
+                  attachments={mediaAttachments}
+                  pendingAttachments={pendingMedia}
+                  environmentId={props.environmentId}
+                  maxWidth={props.userBubbleMaxWidth}
+                  onPressPreview={props.onPressPreview}
+                  onPlaybackStart={props.onPlaybackStart}
+                />,
+              )}
             </View>
           ) : null}
           {fileCards ? (
@@ -3441,42 +3536,38 @@ function renderFeedEntry(
               className="items-end"
               style={{ maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
             >
-              {fileCards.map((file) => {
-                const pendingFile = pendingAttachments.find(
-                  (attachment) => attachment.id === file.id,
-                );
-                return (
-                  <MessageAttachmentFile
-                    key={file.id}
-                    environmentId={props.environmentId}
-                    attachment={
-                      pendingFile?.uploadedAttachmentId
-                        ? { ...file, id: pendingFile.uploadedAttachmentId }
-                        : file
-                    }
-                    available={
-                      pendingFile === undefined || pendingFile.uploadedAttachmentId !== undefined
-                    }
-                    onPressPreview={props.onPressPreview}
-                    onPlaybackStart={props.onPlaybackStart}
-                    standaloneFile
-                  />
-                );
-              })}
+              {withLongPress(
+                <View className="items-end">
+                  {fileCards.map((file) => {
+                    const pendingFile = pendingAttachments.find(
+                      (attachment) => attachment.id === file.id,
+                    );
+                    return (
+                      <MessageAttachmentFile
+                        key={file.id}
+                        environmentId={props.environmentId}
+                        attachment={
+                          pendingFile?.uploadedAttachmentId
+                            ? { ...file, id: pendingFile.uploadedAttachmentId }
+                            : file
+                        }
+                        available={
+                          pendingFile === undefined ||
+                          pendingFile.uploadedAttachmentId !== undefined
+                        }
+                        onPressPreview={props.onPressPreview}
+                        onPlaybackStart={props.onPlaybackStart}
+                        standaloneFile
+                      />
+                    );
+                  })}
+                </View>,
+              )}
             </View>
           ) : null}
-          {userBubbleView !== null ? (
-            cleanBotUser && bubbleBodyVisible ? (
-              <BotLongPressBubble
-                actionsRevealed={userActionsRevealed}
-                onLongPress={() => props.onToggleActionRow(entry.id)}
-              >
-                {userBubbleView}
-              </BotLongPressBubble>
-            ) : (
-              userBubbleView
-            )
-          ) : null}
+          {userBubbleView !== null && bubbleBodyVisible
+            ? withLongPress(userBubbleView)
+            : userBubbleView}
           {modelSwitchNote}
           {entry.pendingMessage &&
           !entry.acknowledged &&
@@ -3484,7 +3575,28 @@ function renderFeedEntry(
             <BotSendStatus message={entry.pendingMessage} />
           ) : null}
           {bubbleBodyVisible && showUserActionRow ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+            <View className="mt-1 flex-row flex-wrap items-center justify-end gap-1 pr-0.5">
+              {presentation.attribution === null ? (
+                <ReplyToMessageButton
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  messageId={message.id}
+                  itemId={message.projectedItem?.item.id}
+                  author="user"
+                  readText={() =>
+                    userMessageReplyText({
+                      text: message.text,
+                      context: message.context,
+                      attachments,
+                    })
+                  }
+                  labelled={cleanBotUser}
+                  tintColor={iconSubtleColor}
+                  buttonSize={28}
+                  iconSize={13}
+                  onStarted={cleanBotUser ? () => props.onToggleActionRow(entry.id) : undefined}
+                />
+              ) : null}
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
@@ -3547,13 +3659,16 @@ function renderFeedEntry(
                 text={renderedText}
                 onBeforeCopy={props.onCancelPendingWorkRowCopy}
                 onCopy={
-                  message.context && presentation.attribution !== "guest"
+                  copiedRecords.length > 0 && presentation.attribution !== "guest"
                     ? () =>
-                        writeComposerContextClipboard(message.text, {
-                          version: 1,
-                          source: { environmentId: props.environmentId, messageId: message.id },
-                          records: message.context!.records,
-                        })
+                        writeComposerContextClipboard(
+                          splitMessageReply(message.text, message.context?.records ?? []).text,
+                          {
+                            version: 1,
+                            source: { environmentId: props.environmentId, messageId: message.id },
+                            records: copiedRecords,
+                          },
+                        )
                     : undefined
                 }
                 tintColor={iconSubtleColor}
@@ -3574,7 +3689,7 @@ function renderFeedEntry(
         arriving={props.arriving}
         followsBotUpdate={entry.followsBotUpdate}
         bubbleMaxWidth={props.bubbleMaxWidth}
-        actionRowRevealed={props.revealedActionRowId === entry.id}
+        actionRowRevealed={props.actionRowRevealed}
         onToggleActionRow={() => props.onToggleActionRow(entry.id)}
         detailRef={props.detailRef}
         environmentId={props.environmentId}
@@ -4219,6 +4334,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   >(null);
   const reflowFrameRef = useRef<number | null>(null);
   const reduceMotion = useReduceMotionEnabled();
+  const screenReaderEnabled = useScreenReaderEnabled();
   const [interactionState, setInteractionState] = useState<{
     readonly copiedRowId: string | null;
     readonly expandedWorkGroups: Record<string, boolean>;
@@ -5032,6 +5148,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     formatClockTime,
     messagesOnly: props.botCleanView === true,
     revealedActionRowId,
+    screenReaderEnabled,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
@@ -6001,7 +6118,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               detailRef: props.detailRef,
               arriving: rowArrives(info.item),
               bubbleMaxWidth,
-              revealedActionRowId,
+              // A long press is out of reach with a screen reader, so it always finds the actions.
+              actionRowRevealed: screenReaderEnabled || revealedActionRowId === info.item.id,
               onToggleActionRow,
               formatMessageTime,
               environmentId: props.environmentId,

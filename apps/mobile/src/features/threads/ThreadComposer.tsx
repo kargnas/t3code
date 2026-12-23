@@ -70,6 +70,7 @@ import {
   insertComposerDraftText,
   getComposerDraftSnapshot,
   rememberComposerDraftSelection,
+  setComposerDraftReply,
   setComposerDraftText,
   composerContextImportsAtom,
   composerDraftFocusRequestAtom,
@@ -146,6 +147,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerContextWindowMeter } from "./ComposerContextWindowMeter";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { ComposerReplyPreview } from "./MessageReply";
 import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
@@ -358,6 +360,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     text: draftMessage,
     attachments: draftAttachments,
     context: draftContext,
+    replyTo: draftReplyTo,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
   const ownsActiveDraft = () =>
@@ -1151,6 +1154,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }}
         >
           {showsCommandMenu ? dictationError : null}
+          {draftReplyTo ? (
+            <ComposerReplyPreview
+              reply={draftReplyTo}
+              disabled={isEditorLocked}
+              onCancel={() => setComposerDraftReply(composerDraftKey, undefined)}
+            />
+          ) : null}
           {showAttachmentStrip ? editingAttachments : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">

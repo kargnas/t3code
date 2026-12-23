@@ -60,6 +60,7 @@ import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegac
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
+  composerContentWithReply,
   composerContextSendBlockReason,
   reidentifyComposerContext,
   serializeComposerMessageForServer,
@@ -604,9 +605,10 @@ export function useThreadComposerState(input: {
       finishSave(false);
       return;
     }
+    const content = composerContentWithReply(text, draft.context, draft.replyTo);
     const payload = resolveQueuedEditPayload({
       edit,
-      draftContext: draft.context,
+      draftContext: content.context,
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });
@@ -615,7 +617,7 @@ export function useThreadComposerState(input: {
       input: {
         threadId: thread.id,
         runId: edit.runId,
-        text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
+        text: restoreAttachmentOnlyBootstrapPrompt(content.text, payload.attachments.length > 0),
         ...(!edit.followsThreadSelection || draft.modelSelection
           ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
           : {}),
@@ -738,7 +740,8 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const contextBlockReason = composerContextSendBlockReason(draft.context, resolve);
+    const content = composerContentWithReply(text, draft.context, draft.replyTo);
+    const contextBlockReason = composerContextSendBlockReason(content.context, resolve);
     if (contextBlockReason) {
       Dialog.alert(resolve(msg("Too much context")), contextBlockReason);
       return null;
@@ -762,6 +765,11 @@ export function useThreadComposerState(input: {
         alertModelUnavailable();
       } else {
         startingSideChatRef.current = true;
+        const sideContent = composerContentWithReply(
+          sideChatCommand.prompt,
+          draft.context,
+          draft.replyTo,
+        );
         // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The
         // holds keep the local files until the side chat has them or the draft has them back.
         const fileHolds = attachments
@@ -783,10 +791,10 @@ export function useThreadComposerState(input: {
             {
               ...serializeComposerMessageForServer(
                 restoreAttachmentOnlyBootstrapPrompt(
-                  sideChatCommand.prompt,
+                  sideContent.text,
                   prepared.attachments.length > 0,
                 ),
-                uploadedComposerContext(draft.context, attachments, prepared.attachments),
+                uploadedComposerContext(sideContent.context, attachments, prepared.attachments),
               ),
               attachments: prepared.attachments,
               draftAttachments: attachments,
@@ -810,8 +818,7 @@ export function useThreadComposerState(input: {
           // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
           // A failed disk write still leaves the merged draft in memory, and the append saves again.
           await mergeComposerDraftContent(threadKey, {
-            text: draft.text,
-            context: draft.context,
+            ...composerContentWithReply(draft.text, draft.context, draft.replyTo),
             attachments: [],
           }).catch(() => undefined);
           appendComposerDraftAttachments(threadKey, attachments, { restore: true });
@@ -835,7 +842,7 @@ export function useThreadComposerState(input: {
       selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.freshContext === true &&
       thread.latestRun != null &&
       attachments.length === 0 &&
-      draft.context === undefined &&
+      content.context === undefined &&
       isClearComposerCommand(text)
     ) {
       setFreshSessionPending(threadKey, true);
@@ -899,7 +906,7 @@ export function useThreadComposerState(input: {
     if (beforeDispatch !== undefined) {
       const response = await beforeDispatch(
         text,
-        attachments.length > 0 || draft.context !== undefined,
+        attachments.length > 0 || content.context !== undefined,
       );
       if (!response) return null;
       // A context paste still landing, or any draft or settings change while approvals were
@@ -909,6 +916,7 @@ export function useThreadComposerState(input: {
       if (
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
+        current.replyTo?.contextId !== draft.replyTo?.contextId ||
         JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
         current.runtimeMode !== draft.runtimeMode ||
         current.interactionMode !== draft.interactionMode ||
@@ -962,9 +970,8 @@ export function useThreadComposerState(input: {
       threadId: selectedThreadShell.id,
       messageId,
       commandId: CommandId.make(metadata.commandId),
-      text,
+      ...content,
       attachments,
-      context: draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -986,11 +993,7 @@ export function useThreadComposerState(input: {
       },
       (error: unknown) => {
         // Restore with uncapped append; capped merge could drop attachments added during the failed write.
-        void mergeComposerDraftContent(threadKey, {
-          text,
-          context: draft.context,
-          attachments: [],
-        });
+        void mergeComposerDraftContent(threadKey, { ...content, attachments: [] });
         appendComposerDraftAttachments(threadKey, attachments, { restore: true });
         if (freshContext) setFreshSessionPending(threadKey, true);
         setThreadComposerError(

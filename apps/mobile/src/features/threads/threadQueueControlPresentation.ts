@@ -51,7 +51,10 @@ export function resolveThreadQueueRowControls(input: {
       ? ""
       : assistantCitationsToPlainText(
           composerFileLinksToPlainText(
-            replaceComposerContextReferences(input.text, (reference) => reference.label),
+            // The opening of the message it replies to would push the message out of the row.
+            replaceComposerContextReferences(input.text, (reference) =>
+              reference.kind === "response" ? "↩" : reference.label,
+            ),
           ),
         ).trim(),
     isEditing,

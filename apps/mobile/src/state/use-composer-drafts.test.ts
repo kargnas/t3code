@@ -1,4 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { responseContextRecord, splitMessageReply } from "@t3tools/client-runtime/message-reply";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -22,6 +23,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
@@ -29,7 +31,7 @@ import {
 import { onTestFinished, vi } from "vite-plus/test";
 
 import { buildIncomingShareDraft } from "../features/sharing/incoming-share-model";
-import { composerContextSendBlockReason } from "../lib/composerContext";
+import { composerContentWithReply, composerContextSendBlockReason } from "../lib/composerContext";
 
 const composerDraftFileMocks = vi.hoisted(() => {
   let document = JSON.stringify({ schemaVersion: 1, drafts: {} });
@@ -865,6 +867,59 @@ describe("mobile composer drafts", () => {
     expect(clearComposerDraftContentState(restored, draftKey)[draftKey]?.context).toBeUndefined();
     setComposerDraftText(draftKey, "Fix next");
     expect(getComposerDraftSnapshot(draftKey).context).toBeUndefined();
+  });
+
+  it("keeps a draft's reply through a restart, a failed send and a newer reply", () => {
+    const draftKey = "reply-environment:reply-thread";
+    const replyTo = (id: string, text: string) =>
+      responseContextRecord({
+        citation: {
+          version: 1,
+          environmentId: EnvironmentId.make("reply-environment"),
+          threadId: ThreadId.make("reply-thread"),
+          messageId: MessageId.make(id),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+        },
+        itemId: TurnItemId.make(`item-${id}`),
+        author: "user",
+      });
+    const first = replyTo("message-1", "Shall I deploy?");
+    const newer = replyTo("message-2", "The tests pass.");
+    const draft: ComposerDraft = { text: "Yes, do that", replyTo: first, attachments: [] };
+    const reloaded = decodePersistedComposerState(
+      JSON.parse(
+        JSON.stringify({
+          schemaVersion: 1,
+          drafts: {
+            [draftKey]: draft,
+            "reply-only": { text: "", replyTo: newer, attachments: [] },
+          },
+        }),
+      ),
+    ).drafts;
+    expect(reloaded[draftKey]).toMatchObject(draft);
+    expect(reloaded["reply-only"]?.replyTo).toEqual(newer);
+
+    const sent = { ...composerContentWithReply(draft.text, undefined, first), attachments: [] };
+    expect(sent.context?.records).toEqual([first]);
+    const cleared = clearComposerDraftContentState(reloaded, draftKey);
+    expect(cleared[draftKey]).toBeUndefined();
+    const restored = mergeComposerDraftContentState(cleared, draftKey, sent)[draftKey];
+    expect(restored).toMatchObject(draft);
+    expect(restored?.context).toBeUndefined();
+
+    const kept = mergeComposerDraftContentState(
+      { [draftKey]: { text: "", replyTo: newer, attachments: [] } },
+      draftKey,
+      sent,
+    )[draftKey];
+    expect(kept).toMatchObject({ text: sent.text, replyTo: newer, context: sent.context });
+    const resent = composerContentWithReply(kept!.text, kept!.context, kept!.replyTo);
+    expect(splitMessageReply(resent.text, resent.context!.records).reply).toEqual(newer);
   });
 
   it("keeps one photo when its cut chip is pasted back into the draft", () => {

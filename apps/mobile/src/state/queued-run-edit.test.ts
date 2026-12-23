@@ -3,13 +3,18 @@ import { Atom } from "effect/reactivity";
 import {
   ChatAttachmentId,
   ComposerContextId,
+  EnvironmentId,
   MessageId,
   RunId,
+  ThreadId,
+  TurnItemId,
   type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
+import { responseContextRecord } from "@t3tools/client-runtime/message-reply";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { composerContentWithReply } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import {
   beginQueuedRunEdit,
@@ -169,6 +174,39 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started. Your edit is back in the composer.",
     );
+  });
+
+  it("keeps the reply of an edited message when its run starts", async () => {
+    await waitForComposerDraftsLoaded();
+    const threadKey = "env-exit:thread-reply";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    const replyTo = responseContextRecord({
+      citation: {
+        version: 1,
+        environmentId: EnvironmentId.make("env-exit"),
+        threadId: ThreadId.make("thread-reply"),
+        messageId: MessageId.make("message-source"),
+        text: "Shall I deploy?",
+        start: 0,
+        end: 15,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("item-source"),
+    });
+    const { text, context } = composerContentWithReply("original", undefined, replyTo);
+    beginQueuedRunEdit(threadKey, { ...edit([]), originalText: text, context: context! }, runs);
+    const editDraftKey = queuedEditDraftKey(threadKey, runId);
+    expect(getComposerDraftSnapshot(editDraftKey)).toMatchObject({ text: "original", replyTo });
+    setComposerDraftText(editDraftKey, "revised");
+
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    await flushComposerDrafts();
+
+    expect(getComposerDraftSnapshot(threadKey)).toMatchObject({ text: "revised", replyTo });
   });
 
   it("ends a changed edit when its run starts, without the thread's composer mounted", () => {
