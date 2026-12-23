@@ -2,9 +2,7 @@ import type {
   ComposerContextRecord,
   EnvironmentId,
   OrchestrationMessageContext,
-  OrchestrationV2TurnItem,
   ResponseContextRecord,
-  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -19,20 +17,20 @@ import {
   stripAttachmentOnlyBootstrapPrompt,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import type { AtomRegistry } from "effect/reactivity";
 
 import {
   collectInlineContextIds,
   formatInlineContextReference,
   removeInlineContextReference,
 } from "./composerEditor/inlineContextReferences.ts";
-import { runAtomCommand } from "./state/runtime.ts";
-import type { createThreadEnvironmentAtoms } from "./state/threadCommands.ts";
-import type { createEnvironmentThreadDetailAtoms } from "./state/threadDetail.ts";
-import { botReplyAssistantItemIdBySentItemId } from "./state/turnItemPresentation.ts";
+import {
+  foundBotMessage,
+  searchBotHistory,
+  type BotHistorySource,
+  type BotMessageSearch,
+} from "./state/botHistorySearch.ts";
 
 const REPLY_LABEL_MAX_CHARS = 64;
-const MAX_STALE_LOADS = 3;
 /** How much of a message a reply carries: enough to recognise it, not to resend it. */
 const REPLY_OPENING_LENGTH = 300;
 
@@ -132,81 +130,32 @@ export function userMessageReplyText(message: {
 }
 
 export type BotReplySource =
-  | { readonly _tag: "found"; readonly item: OrchestrationV2TurnItem }
-  | {
-      readonly _tag: "failed";
-      /** `other-device`: the reply came with bot sync, and its message is in that device's bot thread. */
-      readonly reason: "missing" | "load-failed" | "other-device";
-    };
+  | BotMessageSearch
+  /** The reply came with bot sync, and its message is in that device's bot thread. */
+  | { readonly _tag: "failed"; readonly reason: "other-device" };
 
 /**
  * Loads the bot's history until the message a reply is about is in it. All of the history between
  * is loaded, because the messages-only views draw no gap.
  */
-export async function findBotReplySource(input: {
-  readonly registry: AtomRegistry.AtomRegistry;
-  readonly details: Pick<
-    ReturnType<typeof createEnvironmentThreadDetailAtoms>,
-    "timelineVisibleTurnItemsAtom" | "historyAtom"
-  >;
-  readonly loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"];
-  readonly thread: ScopedThreadRef;
-  readonly reply: ResponseContextRecord;
-}): Promise<BotReplySource> {
-  const { registry, details, thread, reply } = input;
+export async function findBotReplySource(
+  input: BotHistorySource & { readonly reply: ResponseContextRecord },
+): Promise<BotReplySource> {
+  const { thread, reply } = input;
   const { environmentId, threadId, messageId } = reply.citation;
   if (environmentId !== thread.environmentId || threadId !== thread.threadId) {
     return { _tag: "failed", reason: "other-device" };
   }
-  const historyAtom = details.historyAtom(thread);
-  let staleLoads = 0;
-  while (true) {
-    const rows = registry.get(details.timelineVisibleTurnItemsAtom(thread));
+  return searchBotHistory(input, (rows, history) => {
     const source = rows.find(
       ({ item }) =>
         item.id === reply.itemId || ("messageId" in item && item.messageId === messageId),
     )?.item;
-    if (source !== undefined) {
-      const settledId = botReplyAssistantItemIdBySentItemId(rows).get(source.id);
-      return {
-        _tag: "found",
-        item: rows.find(({ item }) => item.id === settledId)?.item ?? source,
-      };
-    }
+    if (source !== undefined) return foundBotMessage(rows, source);
     // A jump in the timeline can leave a gap, which a load from the oldest row never fills.
-    const gap = registry.get(historyAtom).gaps?.[0];
-    const result = await runAtomCommand(
-      registry,
-      input.loadEarlier,
-      {
-        environmentId,
-        input: gap
-          ? { threadId, gapSeamItemId: gap.seamItemId }
-          : { threadId, throughEntryId: messageId },
-      },
-      { label: "load replied-to message", reportFailure: false },
-    );
-    if (result._tag !== "Success" || result.value._tag === "error") {
-      return { _tag: "failed", reason: "load-failed" };
-    }
-    if (result.value._tag === "noop") {
-      if (!registry.get(historyAtom).hasMoreHistory) return { _tag: "failed", reason: "missing" };
-      // A snapshot that replaced the conversation meanwhile makes the load a noop too.
-      staleLoads += 1;
-      if (staleLoads > MAX_STALE_LOADS) return { _tag: "failed", reason: "load-failed" };
-    }
-    if (result.value._tag === "busy") {
-      await new Promise<void>((resolve) => {
-        const stop = registry.subscribe(historyAtom, (history) => {
-          if (history.loading) return;
-          stop();
-          resolve();
-        });
-        if (!registry.get(historyAtom).loading) {
-          stop();
-          resolve();
-        }
-      });
-    }
-  }
+    const gap = history.gaps?.[0];
+    return gap
+      ? { _tag: "load", gapSeamItemId: gap.seamItemId }
+      : { _tag: "load", throughEntryId: messageId };
+  });
 }

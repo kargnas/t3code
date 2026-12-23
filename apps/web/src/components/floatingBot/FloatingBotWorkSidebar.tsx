@@ -402,12 +402,15 @@ export function FloatingBotWorkSidebar({
           )}
         >
           <FloatingBotWorkTodosTab
+            key={target.environmentId}
             botRef={botRef}
             botShell={botShell}
             todoState={todoState}
             layoutMode={layoutMode}
             onCloseSidebar={onCloseSidebar}
+            onJumpToMessage={onJumpToMessage}
             onFocusComposer={onFocusComposer}
+            onError={onError}
           />
         </div>
 
