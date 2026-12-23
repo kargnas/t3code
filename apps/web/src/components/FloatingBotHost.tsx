@@ -14,6 +14,8 @@ import {
   type FloatingBotInteractiveRect,
   type FloatingBotResizeEdge,
   type FloatingBotStash,
+  type OrchestrationV2TurnItem,
+  type ResponseContextRecord,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
@@ -31,6 +33,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { botBubbleId } from "../botMessageJump";
 import { createBotThread, openBotPane, toggleBotPane, useBotPaneStore } from "../botPane";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
@@ -43,6 +46,7 @@ import {
   getFloatingBotHeadroom,
   markFloatingBotClosed,
   readFloatingBotContentSize,
+  setFloatingBotComposerOnly,
   setFloatingBotExpanded,
   setFloatingBotWorkOpen,
   settleFloatingBotWidth,
@@ -113,6 +117,7 @@ import {
   resolveStatusDotClass,
   type FloatingBotDockDragHandlers,
 } from "./floatingBot/FloatingBotDock";
+import { BotReplyNavigationContext } from "./chat/MessageReply";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
 import {
@@ -1970,7 +1975,21 @@ function FloatingBotAirFloatShell({
     setJump({ itemId });
     if (narrowWorkOverlayRef.current) setFloatingBotWorkOpen(false);
   });
-  const handleJumped = useStableCallback(() => setJump(null));
+  const handleJumped = useStableCallback((drawn: boolean) => {
+    setJump(null);
+    if (!drawn) showHudError(gt`The original message shows only when every step is shown.`);
+  });
+  const handleReply = useStableCallback((reply: ResponseContextRecord) => {
+    useComposerDraftStore.getState().setReplyTo(threadRef, reply);
+    focusComposerAtEnd();
+  });
+  const replyNavigation = {
+    jump: (item: OrchestrationV2TurnItem) => {
+      setFloatingBotComposerOnly(false);
+      handleJumpToMessage(botBubbleId(item));
+    },
+    fail: showHudError,
+  };
   const besideDockWidth = sidebarBesideChat ? sidebarWidth + FLOATING_BOT_SIDEBAR_GAP : 0;
   const sidebarTopOffset = desktopPanel ? DRAG_BAR_HEIGHT_PX + 6 : 0;
 
@@ -1995,7 +2014,7 @@ function FloatingBotAirFloatShell({
       ) : null}
     </>
   );
-  return (
+  const panel = (
     <div
       className={cn(
         "relative select-none",
@@ -2143,6 +2162,7 @@ function FloatingBotAirFloatShell({
                   startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
                   jump={jump}
                   onJumped={handleJumped}
+                  onReply={handleReply}
                   dock={
                     <>
                       {hudError !== null ? (
@@ -2257,6 +2277,7 @@ function FloatingBotAirFloatShell({
         : previews}
     </div>
   );
+  return <BotReplyNavigationContext value={replyNavigation}>{panel}</BotReplyNavigationContext>;
 }
 
 /** A thrown panel's button at the screen edge; a click or a drag brings the whole panel back. */

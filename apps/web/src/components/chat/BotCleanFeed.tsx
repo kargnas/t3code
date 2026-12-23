@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import { BellRingIcon } from "lucide-react";
 import { createContext, type ComponentProps, type RefObject, use, useRef } from "react";
 
@@ -13,6 +13,7 @@ import { FloatingBotFeed } from "../floatingBot/FloatingBotFeed";
 import type { FloatingBotOptimisticMessage } from "../floatingBot/floatingBotTimeline";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { toastManager } from "../ui/toast";
 import type { ThreadTimeline } from "./ThreadTimeline";
 import { PendingApprovalCard } from "./TimelinePendingApprovalRow";
 
@@ -81,7 +82,9 @@ export function BotCleanFeed({
   footerStatus,
   onImageExpand,
   onFileOpen,
+  onReplyToResponse,
 }: ComponentProps<typeof ThreadTimeline>) {
+  const gt = useGT();
   const fadeRef = useRef(NO_FLOATING_BOT_FEED_FADE);
   const scrollToEndRef = use(BotCleanFeedScrollToEndRefContext);
   const sending = sendingBubbles(entriesInput.optimisticMessages);
@@ -168,9 +171,16 @@ export function BotCleanFeed({
           {...(scrollToEndRef ? { scrollToEndRef } : {})}
           endInset={contentInsetEndAdjustment}
           jump={jump}
-          onJumped={() => {
+          onJumped={(drawn) => {
             if (jump !== null) finishBotMessageJump(jump);
+            if (!drawn) {
+              toastManager.add({
+                type: "warning",
+                title: gt`The original message shows only when every step is shown.`,
+              });
+            }
           }}
+          onReply={onReplyToResponse}
         />
       )}
     </div>

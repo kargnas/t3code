@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { withReplyReference } from "@t3tools/client-runtime/message-reply";
 import {
   type BotComposerPendingMessage,
   resolveBotComposerSendState,
@@ -129,6 +130,7 @@ import {
   useRetainedContextPayloads,
 } from "../chat/composerContextUndo";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import { BotReplyDraft } from "../chat/MessageReply";
 import {
   countPreparingComposerImages,
   usePreparingComposerImages,
@@ -552,7 +554,7 @@ export function FloatingBotComposer({
       return;
     }
     const snapshot = snapshotComposerSend({
-      prompt: live.prompt,
+      prompt: withReplyReference(live.prompt, live.replyTo),
       images: live.images,
       files: live.files,
       terminalContexts: live.terminalContexts,
@@ -561,9 +563,9 @@ export function FloatingBotComposer({
       reviewComments: live.reviewComments,
       threadContexts: live.threadContexts,
       environmentContexts: live.environmentContexts,
-      replyTo: null,
+      replyTo: live.replyTo,
     });
-    if (snapshot.messageText.length === 0 && snapshot.attachments.length === 0) return;
+    if (snapshot.draftText.length === 0 && snapshot.attachments.length === 0) return;
     // Records bind attachments by the id each side knows: the local id for the optimistic bubble,
     // the upload id on the wire.
     const buildContext = (attachmentIds: ReadonlyArray<string>) =>
@@ -573,6 +575,7 @@ export function FloatingBotComposer({
         previewAnnotations: snapshot.previewAnnotations,
         threadContexts: snapshot.threadContexts,
         environmentContexts: snapshot.environmentContexts,
+        replyTo: snapshot.replyTo,
         attachments: snapshot.attachments.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,
@@ -652,7 +655,6 @@ export function FloatingBotComposer({
       if (supportsAttachmentUploads) releaseDraftAttachments(snapshot.attachments);
     });
     clearDraftContent(draftTarget, { keepSavedUntil: sent });
-    if (live.replyTo !== null) setDraftReplyTo(draftTarget, live.replyTo);
     promptRef.current = "";
     setCursor(0);
     setFloatingBotComposerOnly(false);
@@ -786,6 +788,16 @@ export function FloatingBotComposer({
           onPickFiles={(files) => void addComposerAttachments(files)}
         />
 
+        {draft.replyTo === null ? null : (
+          <BotReplyDraft
+            reply={draft.replyTo}
+            environmentId={environmentId}
+            onCancel={() => {
+              setDraftReplyTo(draftTarget, null);
+              editorRef.current?.focus();
+            }}
+          />
+        )}
         {standaloneImages.length > 0 || preparingImages.length > 0 || composerVideos.length > 0 ? (
           // Two rows of tiles, then the strip scrolls: the feed above keeps its room.
           <div className="-mb-2 max-h-38 min-h-0 shrink overflow-y-auto px-0.5 pt-0.5">

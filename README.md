@@ -53,7 +53,7 @@ _The screenshots use fictional projects, conversations, machine names and usage 
 
 - **Thread list** — Switch between **Projects** and **No project** without losing your place. Show or hide threads started by agents in **No project**.
 - **Web and desktop** — Open the repository from the chat header, jump to queued messages and preview how many older threads a bulk archive will move.
-- **Bot chat** — Switch between messages and the full timeline, steer an active turn and tuck the desktop panel against a screen edge. In the floating panel and on mobile, [send follow-ups](./docs/user/thread-sidebar.md#talk-to-the-bot) while earlier messages upload and retry a failed message from its bubble.
+- **Bot chat** — Reply to any message with a quote that leads back to it, switch between messages and the full timeline, steer an active turn and tuck the desktop panel against a screen edge. In the floating panel and on mobile, [send follow-ups](./docs/user/thread-sidebar.md#talk-to-the-bot) while earlier messages upload and retry a failed message from its bubble.
 - **Mobile** — Search and pin projects, start another thread in the same project from a row’s menu, rewind a prompt into the composer and check the context meter and reasoning level as you type.
 - **Android** — Keep the connection active in the background and check for APK updates from this fork.
 
