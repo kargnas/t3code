@@ -1970,10 +1970,13 @@ async function attachLayerGlass(
 
     // The bubbles live in one container whose layer mask fades them out at the feed's edges.
     // A mask on an ancestor layer applies to the glass material and to its shadow alike.
+    // It starts as wide as the window: AppKit keeps the space beside a width-sizable view, and the
+    // dock's, which never gets another frame, would hold its window at least that wide.
+    const [contentWidth = 0] = window.getContentSize();
     const feedContainer = rt.msgSendPtrRect(
       rt.msgSendPtr(nsViewClass, rt.sel("alloc")),
       rt.sel("initWithFrame:"),
-      zeroRect,
+      { origin: { x: 0, y: 0 }, size: { width: contentWidth, height: 0 } },
     );
     if (!feedContainer) return makeNoopGlass("none");
     rt.msgSendVoidBool(feedContainer, rt.sel("setWantsLayer:"), true);
