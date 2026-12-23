@@ -1984,7 +1984,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
   }
 });
 
-it("dims only the conversation history when the desktop floating bot loses focus, restores immediately on hover, moves from every empty spot of its box, and keeps concentric rounded corners", async () => {
+it("dims only the conversation history when the desktop floating bot loses focus, undims it on hover without raising it, raises it on a press, moves from every empty spot of its box, and keeps concentric rounded corners", async () => {
   const idleRaw = makeRawBotShell({ status: "completed", activeRunId: null });
   const shellAtom = Atom.make<EnvironmentThreadShell | null>(
     presentThreadShell(ENVIRONMENT_ID, idleRaw),
@@ -2152,7 +2152,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
   });
   expect(Number.parseFloat(dockWindow.getComputedStyle(composer!).opacity)).toBeCloseTo(1, 2);
   const dimmedFrame = lastGlassFrame();
-  expect(dimmedFrame?.historyInactive).toBe(true);
+  expect(dimmedFrame?.historyBehind).toBe(true);
   expect(dimmedFrame?.dockRect?.opacity).toBe(1);
   expect(childWindow.document.querySelector('[data-slot="floating-bot-composer"]')).toBeNull();
   expect(dimmedFrame?.feedRects.length).toBeGreaterThan(0);
@@ -2164,12 +2164,13 @@ it("dims only the conversation history when the desktop floating bot loses focus
   ]);
   await vi.waitFor(() => {
     expect(childWindow.document.body.textContent).toContain("A reply while reading");
-    expect(lastGlassFrame()?.historyInactive).toBe(true);
+    expect(lastGlassFrame()?.historyBehind).toBe(true);
     expect(readNodes().composer).toBe(composer);
   });
   expect(dimmedFrame?.rects.every((rect: { opacity: number }) => rect.opacity === 1)).toBe(true);
 
-  // Moving the mouse onto the floating window while still blurred restores history immediately.
+  // Moving the mouse onto the floating window while still blurred undims history immediately, and
+  // leaves it behind the other app's windows.
   const composerRect = composer!.getBoundingClientRect();
   dockWindow.document.documentElement.dispatchEvent(
     new ChildPointerEvent("pointerenter", {
@@ -2181,7 +2182,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
   expect(airStack!.hasAttribute("data-history-inactive")).toBe(false);
   expect(Number.parseFloat(childWindow.getComputedStyle(feedReveal!).opacity)).toBeCloseTo(1, 2);
   const hoveredFrame = lastGlassFrame();
-  expect(hoveredFrame?.historyInactive).toBe(false);
+  expect(hoveredFrame?.historyBehind).toBe(true);
   expect(hoveredFrame?.feedRects[0]?.opacity).toBe(1);
   expect(hoveredFrame?.backdrop?.cornerRadius).toBe(26);
   // Messages scrolled under the drag bar blur while it shows.
@@ -2215,12 +2216,15 @@ it("dims only the conversation history when the desktop floating bot loses focus
     aboveDock: [box.x + 40, (below!.bottom + composerRect.top) / 2],
     edge: [box.x + 4, (above!.top + above!.bottom) / 2],
   };
+  setFloatingBotFrame.mockClear();
   for (const [spot, [clientX, clientY]] of Object.entries(emptySpots)) {
     const target = childWindow.document.elementFromPoint(clientX!, clientY!)!;
     const press = { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX, clientY };
     setFloatingBotGesture.mockClear();
     target.dispatchEvent(new ChildPointerEvent("pointermove", { ...press, buttons: 0 }));
+    expect(setFloatingBotFrame.mock.calls.every(([frame]) => frame.historyBehind)).toBe(true);
     target.dispatchEvent(new ChildPointerEvent("pointerdown", { ...press, buttons: 1 }));
+    await vi.waitFor(() => expect(lastGlassFrame()?.historyBehind, spot).toBe(false));
     // The press takes the focus from the composer, whose window may report that later.
     dockWindow.dispatchEvent(new ChildFocusEvent("blur"));
     target.dispatchEvent(
@@ -2228,6 +2232,9 @@ it("dims only the conversation history when the desktop floating bot loses focus
     );
     target.dispatchEvent(new ChildPointerEvent("pointerup", { ...press, buttons: 0 }));
     expect(setFloatingBotGesture.mock.calls, spot).toEqual([["move"], [null]]);
+    // The keys went to another app, so the pointer resting here no longer holds it in front.
+    await vi.waitFor(() => expect(lastGlassFrame()?.historyBehind, spot).toBe(true));
+    setFloatingBotFrame.mockClear();
   }
   expect(setFloatingBotMouseMode).not.toHaveBeenCalledWith("history", "margin");
   dockWindow.document.documentElement.dispatchEvent(
@@ -2245,9 +2252,15 @@ it("dims only the conversation history when the desktop floating bot loses focus
   await vi.waitFor(() => expect(setFloatingBotFrame).toHaveBeenCalled());
   expect(airStack!.closest("[data-press-moves]")).toBeNull();
 
-  // Leaving while still blurred dims history again without touching the composer.
+  // Leaving the dock for a place where another app covers the conversation dims history again
+  // without touching the composer. Only the dock's window hears that move.
   dockWindow.document.documentElement.dispatchEvent(
-    new ChildPointerEvent("pointerleave", { buttons: 0 }),
+    new ChildPointerEvent("pointermove", {
+      bubbles: true,
+      clientX: composerRect.left + 20,
+      clientY: composerRect.top - 40,
+      buttons: 0,
+    }),
   );
   expect(airStack!.hasAttribute("data-history-inactive")).toBe(true);
   await vi.waitFor(() => {

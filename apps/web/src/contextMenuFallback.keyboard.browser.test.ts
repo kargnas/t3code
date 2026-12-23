@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
 import { confirmDialogsFor, requestConfirmDialog } from "./confirmDialog";
 import {
@@ -123,14 +123,16 @@ it("opens in the floating bot window that has the keys, with every action in sig
     label: `A${index}`,
   }));
   const result = showContextMenuFallback(actions, { x: 430, y: 300 });
-  const menu = history.popups.querySelector<HTMLElement>("[data-context-menu]")!;
   expect(document.querySelector("[data-context-menu]")).toBeNull();
-  await vi.waitFor(() => {
-    const rect = menu.getBoundingClientRect();
-    expect(rect.right).toBeLessThanOrEqual(444 - 32);
-    expect(rect.bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);
-  });
-  menu.querySelectorAll("button")[3]!.click();
+  const menu = history.popups.querySelector<HTMLElement>("[data-context-menu]")!;
+  const composerTop = composer.getBoundingClientRect().top;
+  expect(menu.getBoundingClientRect().right).toBeLessThanOrEqual(444 - 32);
+  expect(menu.getBoundingClientRect().bottom).toBeLessThanOrEqual(composerTop);
+  for (const key of ["End", "Enter"]) {
+    history.window.document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+  }
   await expect(result).resolves.toBe("a3");
 
   // A list longer than the room above the composer scrolls there.
@@ -138,12 +140,9 @@ it("opens in the floating bot window that has the keys, with every action in sig
     Array.from({ length: 30 }, (_, index) => ({ id: `b${index}`, label: `B${index}` })),
     { x: 100, y: 200 },
   );
-  const long = history.popups.querySelector<HTMLElement>("[data-context-menu]")!;
-  await vi.waitFor(() => {
-    const rect = long.getBoundingClientRect();
-    expect(rect.top).toBeGreaterThanOrEqual(history.box.getBoundingClientRect().top + 24);
-    expect(rect.bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);
-  });
+  const long = history.popups.querySelector("[data-context-menu]")!.getBoundingClientRect();
+  expect(long.top).toBeGreaterThanOrEqual(history.box.getBoundingClientRect().top + 24);
+  expect(long.bottom).toBeLessThanOrEqual(composerTop);
   dismissContextMenu();
 
   // The composer's window would cover a question asked in the conversation's.

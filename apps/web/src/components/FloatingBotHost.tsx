@@ -72,6 +72,7 @@ import {
   floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
   isFloatingBotCloseShortcut,
+  isFloatingBotHistoryBehind,
   isFloatingBotHistoryInactive,
   NO_FLOATING_BOT_FEED_FADE,
   nextFloatingBotFit,
@@ -597,6 +598,7 @@ function FloatingBotAirFloatShell({
     target: isComposerOnly ? 0 : 1,
   });
   const historyOpacitySpringRef = useRef<SpringState>({ x: 1, v: 0, target: 1 });
+  const historyBehindRef = useRef(false);
   const pointerPressedRef = useRef(false);
   const previewOpenRef = useRef(false);
   const prevComposerOnlyRef = useRef(isComposerOnly);
@@ -834,7 +836,10 @@ function FloatingBotAirFloatShell({
     const activity = readHistoryActivity();
     const inactive = isFloatingBotHistoryInactive(activity);
     const target = resolveFloatingBotHistoryOpacity(activity);
-    if (activity.open) stackRef.current?.toggleAttribute("data-history-inactive", inactive);
+    if (activity.open) {
+      stackRef.current?.toggleAttribute("data-history-inactive", inactive);
+      historyBehindRef.current = isFloatingBotHistoryBehind(activity);
+    }
     const spring = historyOpacitySpringRef.current;
     const targetChanged = spring.target !== target;
     spring.target = target;
@@ -1043,7 +1048,7 @@ function FloatingBotAirFloatShell({
     const outlineNode = boxElement?.querySelector<HTMLElement>(".floating-bot-box-outline") ?? null;
     const outlineRadius = resolveGlassCornerRadius(outlineNode, BOX_OUTLINE_RADIUS_PX, ownerWindow);
     const frame = buildFloatingBotGlassFrame({
-      historyInactive: stashRect === null && stack.hasAttribute("data-history-inactive"),
+      historyBehind: stashRect === null && historyBehindRef.current,
       elements,
       feedClip,
       box,
@@ -1168,6 +1173,7 @@ function FloatingBotAirFloatShell({
 
   const reconcileHistoryOpacity = useStableCallback(
     (options?: { readonly syncFrame?: boolean }): boolean => {
+      const wasBehind = historyBehindRef.current;
       const state = syncHistorySpringState();
       if (options?.syncFrame === false) return false;
       if (state === "snapped") {
@@ -1176,6 +1182,8 @@ function FloatingBotAirFloatShell({
       }
       if (state === "animate") {
         kickSpringLoop();
+      } else if (historyBehindRef.current !== wasBehind) {
+        scheduleGeometrySync();
       }
       return false;
     },
@@ -1570,8 +1578,15 @@ function FloatingBotAirFloatShell({
         const fromDock =
           event.view === dockWindow || event.target === dockWindow.document.documentElement;
         if (event.buttons === 0) {
+          const wasOnDock = pointerOnDock;
           const target = dockWindow.document.elementFromPoint(event.clientX, event.clientY);
           pointerOnDock = target?.closest(FLOATING_BOT_DOCK_SELECTOR) != null || dockPopupOpen();
+          // Beside the dock another app may cover a conversation left behind, which then hears
+          // neither a move nor a leave.
+          if (wasOnDock && !pointerOnDock && historyBehindRef.current) {
+            pointerRef.current = null;
+            setPointerInside(false);
+          }
         }
         // Electron forwards moves across the transparent dock even over a different app.
         if (fromDock && !pointerOnDock) return;
@@ -1608,8 +1623,11 @@ function FloatingBotAirFloatShell({
       pointerPressedRef.current = true;
       reconcileHistoryOpacity();
     };
-    const onWindowPointerUp = () => {
+    const onWindowPointerUp = (event: PointerEvent) => {
       if (!desktopPanel) return;
+      if (pointerRef.current !== null) {
+        pointerRef.current = { ...pointerRef.current, buttons: event.buttons };
+      }
       clearStaleGesture();
       reconcileHistoryOpacity();
     };

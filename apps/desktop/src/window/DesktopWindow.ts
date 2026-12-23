@@ -732,6 +732,21 @@ export const make = Effect.gen(function* () {
     floatingBotDockTakesMouse = takesMouse;
     dock.setIgnoreMouseEvents(!takesMouse, { forward: true });
   };
+  // Chromium drops the mouse moves of an unfocused window that is not above ordinary windows, so
+  // while the conversation is behind them it gets its moves from the dock's window, which lies over
+  // the whole panel.
+  const passFloatingBotMoveToHistory = (mouse: Electron.MouseInputEvent) => {
+    const history = floatingBotWindow;
+    if (
+      mouse.type === "mouseMove" &&
+      history &&
+      !history.isDestroyed() &&
+      floatingBotPanel?.isHistoryBehind() &&
+      floatingBotGlass?.isHistoryUnderPointer()
+    ) {
+      history.webContents.sendInputEvent({ type: "mouseMove", x: mouse.x, y: mouse.y });
+    }
+  };
   const rememberFloatingBotOffset = (display: Electron.Display, bounds: FloatingBotRect) => {
     const area = floatingBotPlacementArea(display.workArea);
     floatingBotOffsetByDisplay.set(display.id, { x: bounds.x - area.x, y: bounds.y - area.y });
@@ -1410,6 +1425,8 @@ export const make = Effect.gen(function* () {
             fullscreenable: false,
             skipTaskbar: true,
             alwaysOnTop: true,
+            // macOS would use up the press that raises a conversation behind ordinary windows.
+            acceptFirstMouse: true,
             backgroundColor: "#00000000",
             ...(environment.platform === "darwin" ? { type: "panel" as const } : {}),
           },
@@ -1556,6 +1573,7 @@ export const make = Effect.gen(function* () {
         popout.webContents.on("before-mouse-event", (_event, mouse) => {
           // One window reports a leave as the other takes the mouse over.
           if (mouse.type !== "mouseLeave") syncFloatingBotDockMouse(mouse);
+          if (isDock) passFloatingBotMoveToHistory(mouse);
           // macOS gives a window the keys on a left press only, and the page draws a context menu
           // in the window that has them.
           if (
@@ -1683,7 +1701,7 @@ export const make = Effect.gen(function* () {
       const frame = parseFloatingBotGlassFrame(raw);
       if (frame === null) return;
       if (frame.interactiveRect && floatingBotWindow.isVisible()) {
-        floatingBotPanel.setHistoryInactive(frame.historyInactive);
+        floatingBotPanel.setHistoryBehind(frame.historyBehind);
       }
       floatingBotPlacement.onFrame(floatingBotPanel, frame, floatingBotGestureFiber !== null);
       if (floatingBotMouseMode === "margin" && floatingBotGestureFiber === null) {

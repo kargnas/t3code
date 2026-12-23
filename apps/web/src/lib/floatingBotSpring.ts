@@ -287,6 +287,14 @@ export function isFloatingBotHistoryInactive(activity: FloatingBotHistoryActivit
   );
 }
 
+/**
+ * Whether other apps' windows may cover the conversation. A press or the focus brings it to the
+ * front. A hover undims it but never changes its place.
+ */
+export function isFloatingBotHistoryBehind(activity: FloatingBotHistoryActivity): boolean {
+  return isFloatingBotHistoryInactive({ ...activity, pointerInside: false });
+}
+
 export function resolveFloatingBotHistoryOpacity(activity: FloatingBotHistoryActivity): number {
   return isFloatingBotHistoryInactive(activity) ? FLOATING_BOT_INACTIVE_HISTORY_OPACITY : 1;
 }
@@ -327,7 +335,7 @@ const MAX_FLOATING_BOT_GLASS_RECTS = 40;
 
 export function emptyFloatingBotGlassFrame(isDark: boolean): FloatingBotGlassFrame {
   return {
-    historyInactive: false,
+    historyBehind: false,
     dockRect: null,
     rects: [],
     feedRects: [],
@@ -429,7 +437,7 @@ export function floatingBotFitWaitMs(
 }
 
 export function buildFloatingBotGlassFrame(input: {
-  readonly historyInactive: boolean;
+  readonly historyBehind: boolean;
   readonly elements: ReadonlyArray<FloatingBotMeasuredElement>;
   readonly feedClip: FloatingBotFeedClip | null;
   /** The islands' box. The panel takes the mouse inside it, air included, and nowhere else. */
@@ -487,7 +495,7 @@ export function buildFloatingBotGlassFrame(input: {
   feedRects.reverse();
 
   return {
-    historyInactive: input.historyInactive,
+    historyBehind: input.historyBehind,
     dockRect,
     rects: rects.slice(0, MAX_FLOATING_BOT_GLASS_RECTS),
     feedRects: feedRects.slice(0, Math.max(0, MAX_FLOATING_BOT_GLASS_RECTS - rects.length)),

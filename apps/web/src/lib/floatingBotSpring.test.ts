@@ -105,7 +105,7 @@ describe("floatingBotSpring", () => {
 
   it("hands scrolling bubbles to the feed mask, cut only where it hides them, and takes the mouse in the whole box", () => {
     const frame = buildFloatingBotGlassFrame({
-      historyInactive: false,
+      historyBehind: false,
       elements: [
         // Scrolled far above the viewport — omitted
         { role: "bubble", x: 12, y: -200, width: 300, height: 30, cornerRadius: 16 },
@@ -165,7 +165,7 @@ describe("floatingBotSpring", () => {
 
     // Dense stacks (>40 rects) always retain the pending card, the dock, and the newest bubbles
     const denseFrame = buildFloatingBotGlassFrame({
-      historyInactive: false,
+      historyBehind: false,
       elements: [
         ...Array.from({ length: 45 }, (_, idx) => ({
           role: "bubble" as const,
@@ -195,7 +195,7 @@ describe("floatingBotSpring", () => {
     // describe the same band as the native mask.
     const shortFade = computeFloatingBotFeedFade({ scrollTop: 300, distanceFromBottom: 300 });
     const shortFrame = buildFloatingBotGlassFrame({
-      historyInactive: false,
+      historyBehind: false,
       elements: [{ role: "bubble", x: 12, y: 0, width: 300, height: 200, cornerRadius: 16 }],
       feedClip: { top: 40, bottom: 70, fade: shortFade },
       box: null,
