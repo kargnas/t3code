@@ -10,6 +10,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { BotTokenUsageSource } from "./botTokenUsage.ts";
+import { ResponseContextRecord } from "./composerContext.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -108,6 +109,8 @@ export const BotPendingRun = Schema.Struct({
   messageId: TrimmedNonEmptyString,
   text: Schema.String,
   createdAt: IsoDateTime,
+  /** The message `text` replies to. Peers from before replies ignore it. */
+  reply: Schema.optionalKey(ResponseContextRecord),
   scheduledTaskId: Schema.optionalKey(ScheduledTaskId),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
@@ -143,6 +146,8 @@ export const BotMessage = Schema.Struct({
   key: BotDigest,
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
+  /** The message `text` replies to. Peers from before replies ignore it. */
+  reply: Schema.optionalKey(ResponseContextRecord),
   createdAt: Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)),
 });
 export type BotMessage = typeof BotMessage.Type;

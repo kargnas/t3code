@@ -269,6 +269,36 @@ describe("provider projection", () => {
     expect(projected).toContain("name: pinchtab");
   });
 
+  it("tells the agent when the message replied to is the user's own", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[Ship it](t3-context://v1/response/response_m2) on Friday instead",
+      records: [
+        {
+          version: 1,
+          kind: "response",
+          contextId: ctx("response_m2"),
+          label: "Ship it",
+          citation: {
+            version: 1,
+            environmentId: "env-1" as never,
+            threadId: "main" as never,
+            messageId: "m2" as never,
+            text: "Ship it",
+            start: 0,
+            end: 7,
+            prefix: "",
+            suffix: "",
+          },
+          itemId: "item-2" as never,
+          author: "user",
+        },
+      ],
+    });
+    expect(projected).toContain("this earlier message of their own");
+    expect(projected).not.toContain("response of yours");
+    expect(projected).toContain('t3_thread_read({"threadId":"main","itemId":"item-2"})');
+  });
+
   it("projects a reply as the response's opening, its subagent and a read call, never its text", () => {
     const projected = projectComposerContextForProvider({
       text: "[Reviewer (search) finished](t3-context://v1/response/response_m1) tell it to also check the empty state",

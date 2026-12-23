@@ -441,8 +441,9 @@ export function botPeerContext(items: readonly OrchestrationV2TurnItem[], after:
       handoff ? "bot-sync:handoff:".length : "bot-sync:".length,
       item.id.indexOf(":turn-item:"),
     );
+    const sourced = item.type === "user_message" ? textWithContextSources(item) : item.text;
     const text =
-      item.text.length > remaining ? "…" + item.text.slice(-remaining).toWellFormed() : item.text;
+      sourced.length > remaining ? "…" + sourced.slice(-remaining).toWellFormed() : sourced;
     const row = JSON.stringify([
       source,
       handoff ? "joint_handoff" : item.type,
@@ -565,19 +566,20 @@ function escapeHandoffJson(value: Record<string, string>): string {
     .replaceAll(">", "\\u003e");
 }
 
-function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+function textWithContextSources(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+): string {
   if (
-    item.type !== "user_message" ||
     !item.context?.records.some((record) => record.kind === "response" || record.kind === "thread")
   )
-    return item;
+    return item.text;
 
   const referenced = new Set(
     collectComposerContextReferences(item.text)
       .filter((ref) => ref.kind === "response" || ref.kind === "thread")
       .map((ref) => `${ref.kind}:${ref.contextId}`),
   );
-  if (referenced.size === 0) return item;
+  if (referenced.size === 0) return item.text;
 
   const emitted = new Set<string>();
   let text = item.text;
@@ -587,7 +589,8 @@ function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
     if (record.kind === "response" && "citation" in record) {
       const { threadId, environmentId } = record.citation;
       const source = escapeHandoffJson({ threadId, environmentId, itemId: record.itemId });
-      text += `\n[Reply ${record.contextId}: t3_thread_read(${source})]`;
+      const label = record.author === "user" ? "Reply to the user's own message" : "Reply";
+      text += `\n[${label} ${record.contextId}: t3_thread_read(${source})]`;
       emitted.add(key);
     } else if (record.kind === "thread" && "threadId" in record) {
       const { threadId, environmentId } = record;
@@ -596,6 +599,12 @@ function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
       emitted.add(key);
     }
   }
+  return text;
+}
+
+function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "user_message") return item;
+  const text = textWithContextSources(item);
   return text === item.text ? item : { ...item, text };
 }
 

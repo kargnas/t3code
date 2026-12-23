@@ -393,12 +393,14 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       const key = item.id.startsWith("bot-sync:")
         ? item.id.slice(-64)
         : Documents.digest(JSON.stringify([sourceId, role, createdAt, item.text]));
+      const reply = item.type === "user_message" ? Documents.sendableReply(item) : undefined;
       return [
         {
           key,
           role,
           createdAt,
           text: item.text,
+          ...(reply === undefined ? {} : { reply }),
           ...(item.id.startsWith("bot-sync:handoff:") ? { handoff: true as const } : {}),
         },
       ];
@@ -431,7 +433,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
             threadId,
             index,
             stableKey: message.key,
-            message,
+            message: {
+              ...message,
+              ...(message.reply && !Documents.sensitive(message.reply.citation.text)
+                ? { context: { version: 1, records: [message.reply] } }
+                : {}),
+            },
           });
         });
         if (events.length) yield* sink.write({ events });
