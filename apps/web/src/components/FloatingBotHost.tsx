@@ -118,6 +118,7 @@ import {
   type FloatingBotDockDragHandlers,
 } from "./floatingBot/FloatingBotDock";
 import { BotReplyNavigationContext } from "./chat/MessageReply";
+import { resolveThreadStatusPresentation, TopStatusIcon } from "./sidebar/SidebarThreadRow";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
 import {
@@ -129,7 +130,7 @@ import { useBotBubbleThemeStyle } from "./floatingBot/useBotBubbleThemeStyle";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { PortalContainerContext } from "./ui/portal-container";
-import { SharedTooltipProvider } from "./ui/shared-tooltip";
+import { SharedTooltipProvider, SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { keybindingSearchAnchorId } from "./settings/settingsSearch";
@@ -511,7 +512,7 @@ interface PanelDragSession {
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
-  /** The press began on the stash button, which opens the panel by a click or by a drag. */
+  /** The press began on the stash button, so a release without a drag opens the panel. */
   readonly onStashButton: boolean;
   dragging: boolean;
 }
@@ -593,6 +594,10 @@ function FloatingBotAirFloatShell({
     if (!dockWindow || !windowFocusedRef.current || !useFloatingBotStore.getState().open) return;
     void window.desktopBridge?.showFloatingBot?.();
   });
+  const openFromStash = useStableCallback(() => {
+    unstashFloatingBot();
+    giveDockKeys();
+  });
   const committedPreviewUrls = useRef<string[]>([]);
 
   const openSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
@@ -627,7 +632,7 @@ function FloatingBotAirFloatShell({
   const feedFadeRef = useRef<FloatingBotFeedFade>(NO_FLOATING_BOT_FEED_FADE);
   const pointerSessionRef = useRef<PanelDragSession | null>(null);
   const gestureRef = useRef<FloatingBotGesture | null>(null);
-  // Where the main process landed a throw while this page still held its move.
+  // Where a throw landed while a press still held the panel.
   const landedStashRef = useRef<FloatingBotStash | null>(null);
   const resizeStartSizeRef = useRef<ReturnType<typeof readFloatingBotContentSize>>(
     Promise.resolve(null),
@@ -1072,6 +1077,7 @@ function FloatingBotAirFloatShell({
       fitHeight: fitWindowHeight(stack, composerOnlyHeight),
       composerOnlyHeight,
       composerOnly: isComposerOnly,
+      stash: stashRect === null ? null : useFloatingBotStore.getState().stash,
       openOpacity: visuals.opacity,
       isDark: readIsDark(),
     });
@@ -1081,6 +1087,9 @@ function FloatingBotAirFloatShell({
   });
 
   const clearActiveGesture = useStableCallback((): FloatingBotGesture | null => {
+    const landed = landedStashRef.current;
+    landedStashRef.current = null;
+    if (landed !== null) stashFloatingBot(landed);
     const gesture = gestureRef.current;
     if (gesture === null) return null;
     gestureRef.current = null;
@@ -1089,9 +1098,6 @@ function FloatingBotAirFloatShell({
     if (gesture !== "move") {
       void commitFloatingBotResize(resizeStartSizeRef.current);
     }
-    const landed = landedStashRef.current;
-    landedStashRef.current = null;
-    if (landed !== null) stashFloatingBot(landed);
     return gesture;
   });
 
@@ -1322,11 +1328,14 @@ function FloatingBotAirFloatShell({
     });
   }, [desktopPanel, clearUnfoldWait, kickSpringLoop]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the interruptible spring between the panel and its stash button, and hands the keys back to the composer when the panel returns
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the interruptible spring between the panel and its stash button, and hands the keys to the one that shows: the button or the composer
   useEffect(() => {
     stashSpringRef.current.target = stash === null ? 0 : 1;
     kickSpringLoop();
-    if (stash !== null) return undefined;
+    if (stash !== null) {
+      stashButtonRef.current?.focus({ focusVisible: false });
+      return undefined;
+    }
     const focusTimer = ownerWindow.setTimeout(() => {
       if (windowFocusedRef.current) editorRef.current?.focus();
     }, 32);
@@ -1337,9 +1346,12 @@ function FloatingBotAirFloatShell({
   useEffect(() => {
     if (!desktopPanel) return undefined;
     return window.desktopBridge?.onFloatingBotStash?.((edges) => {
-      // The main process saw the button go up before this page's pointerup, which ends the throw.
-      if (gestureRef.current === null) stashFloatingBot(edges);
-      else landedStashRef.current = edges;
+      // Under a press the panel stays whole: a drag then keeps it so, and a release shrinks it.
+      if (gestureRef.current !== null || pointerSessionRef.current !== null) {
+        landedStashRef.current = edges;
+      } else {
+        stashFloatingBot(edges);
+      }
     });
   }, [desktopPanel]);
 
@@ -1515,7 +1527,7 @@ function FloatingBotAirFloatShell({
       if (isBotToggleEvent(event)) {
         event.preventDefault();
         event.stopPropagation();
-        if (useFloatingBotStore.getState().stash !== null) unstashFloatingBot();
+        if (useFloatingBotStore.getState().stash !== null) openFromStash();
         else closeFloatingBot();
         return;
       }
@@ -1743,6 +1755,7 @@ function FloatingBotAirFloatShell({
     setHistoryMouse,
     desktopPanel,
     endGesture,
+    openFromStash,
     isLayoutSpringActive,
     setPointerInside,
     pressMovesPanelAt,
@@ -1773,8 +1786,6 @@ function FloatingBotAirFloatShell({
 
   const startPanelDrag = (event: ReactPointerEvent<HTMLDivElement>, onStashButton = false) => {
     event.preventDefault();
-    // A press that catches the panel as it lands keeps it whole.
-    landedStashRef.current = null;
     if (desktopPanel && mouseModeRef.current !== "capture") {
       setHistoryMouse("capture");
     }
@@ -1824,10 +1835,11 @@ function FloatingBotAirFloatShell({
     const distance = Math.hypot(event.clientX - session.startX, event.clientY - session.startY);
     if (distance < DRAG_THRESHOLD_PX) return;
     session.dragging = true;
+    landedStashRef.current = null;
     gestureRef.current = "move";
     stackRef.current?.setAttribute("data-moving", "");
     window.desktopBridge?.setFloatingBotGesture?.("move");
-    if (session.onStashButton) unstashFloatingBot();
+    unstashFloatingBot();
   };
 
   const finishPanelDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1837,7 +1849,7 @@ function FloatingBotAirFloatShell({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (session.dragging) endGesture();
+    endGesture();
   };
 
   const handleStackPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -2096,6 +2108,7 @@ function FloatingBotAirFloatShell({
               status={status}
               leaving={stash === null}
               buttonRef={stashButtonRef}
+              onOpen={openFromStash}
             />
           </div>
         ) : null}
@@ -2286,40 +2299,68 @@ function FloatingBotStashButton({
   status,
   leaving,
   buttonRef,
+  onOpen,
 }: {
   readonly stash: FloatingBotStash;
   readonly status: ThreadListStatus | null;
   readonly leaving: boolean;
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly onOpen: () => void;
 }) {
   const gt = useGT();
   const center = stashButtonCenter(stash);
+  const presentation =
+    status === null
+      ? null
+      : resolveThreadStatusPresentation(gt, { status, goal: false, woke: false, unread: false });
+  const label = [gt`Open floating bot`, presentation?.label].filter(Boolean).join(", ");
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      aria-label={gt`Open floating bot`}
-      inert={leaving || undefined}
-      data-floating-glass-rect="pending"
-      data-floating-glass-radius={STASH_BUTTON_SIZE_PX / 2}
-      onClick={unstashFloatingBot}
-      className="floating-bot-glass-island pointer-events-auto absolute flex cursor-pointer items-center justify-center rounded-full"
-      style={{
-        left: `calc(${center.x} - ${STASH_BUTTON_SIZE_PX / 2}px)`,
-        top: `calc(${center.y} - ${STASH_BUTTON_SIZE_PX / 2}px)`,
-        width: STASH_BUTTON_SIZE_PX,
-        height: STASH_BUTTON_SIZE_PX,
-      }}
+    <SharedTooltipTrigger
+      label={label}
+      side={
+        stash.x === "right"
+          ? "left"
+          : stash.x === "left"
+            ? "right"
+            : stash.y === "top"
+              ? "bottom"
+              : "top"
+      }
+      render={
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-label={label}
+          inert={leaving || undefined}
+          data-floating-glass-rect="pending"
+          data-floating-glass-radius={STASH_BUTTON_SIZE_PX / 2}
+          onClick={onOpen}
+          className="floating-bot-glass-island pointer-events-auto absolute flex cursor-pointer items-center justify-center rounded-full"
+          style={{
+            left: `calc(${center.x} - ${STASH_BUTTON_SIZE_PX / 2}px)`,
+            top: `calc(${center.y} - ${STASH_BUTTON_SIZE_PX / 2}px)`,
+            width: STASH_BUTTON_SIZE_PX,
+            height: STASH_BUTTON_SIZE_PX,
+          }}
+        />
+      }
     >
       <BotIcon aria-hidden className="size-4.5" />
-      <span
-        aria-hidden
-        className={cn(
-          "absolute top-2 right-2 size-1.5 rounded-full",
-          resolveStatusDotClass(status),
-        )}
-      />
-    </button>
+      {presentation === null ? (
+        <span
+          aria-hidden
+          className={cn(
+            "absolute top-2 right-2 size-1.5 rounded-full",
+            resolveStatusDotClass(status),
+          )}
+        />
+      ) : (
+        <TopStatusIcon
+          icon={presentation.icon}
+          className={cn("absolute top-1.25 right-1.25 size-2.5", presentation.className)}
+        />
+      )}
+    </SharedTooltipTrigger>
   );
 }
 
