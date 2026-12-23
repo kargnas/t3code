@@ -185,6 +185,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
+  --bot-tab-top: calc(var(--workspace-topbar-height) - 0.125rem);
   --bot-tab-height: 2.5rem;
   --bot-capsule-height: 1.75rem;
   --bot-pane-shadow:
@@ -1405,7 +1406,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    pane's lower corner. Above that the bridge draws the edge itself, so no line crosses its neck. */
 [data-slot="sidebar-bot-pane-edge"] {
   position: absolute;
-  top: calc(var(--workspace-topbar-height) + var(--bot-tab-height));
+  top: calc(var(--bot-tab-top) + var(--bot-tab-height));
   right: -1px;
   bottom: calc(1rem + var(--radius-xl));
   z-index: 2;
