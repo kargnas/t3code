@@ -20,6 +20,7 @@ import {
 import { type ComponentProps, type ReactNode, useRef } from "react";
 
 import { updateClientSettings } from "../../hooks/useSettings";
+import { FLOATING_BOT_DOCK_SELECTOR } from "../../lib/floatingBotSpring";
 import { cn } from "../../lib/utils";
 import { botEnvironmentIdsAtom, botWorkspaceRootAtom } from "../../state/bot";
 import { botSync } from "../../state/botSync";
@@ -52,8 +53,6 @@ export type FloatingBotDockDragHandlers = Pick<
 >;
 
 export const FLOATING_BOT_DOCK_DRAG_CLASS = "cursor-grab active:cursor-grabbing";
-/** A dock control's menu opens above the whole dock, so it never covers the text field. */
-export const FLOATING_BOT_DOCK_SELECTOR = "[data-floating-glass-rect='composer']";
 
 export function resolveStatusDotClass(status: ThreadListStatus | null): string {
   switch (status) {

@@ -17,22 +17,19 @@ import { createWidthBreakpoints } from "./lib/widthBreakpoints";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
-import { setFocusedFloatingWindow } from "./threadPopoutStore";
+import { setFocusedFloatingWindow, type FloatingWindow } from "./threadPopoutStore";
 
 export interface FloatingBotSurface extends FloatingBotLayer {
   readonly dock: FloatingBotLayer;
 }
 
-export interface FloatingBotLayer {
+export interface FloatingBotLayer extends FloatingWindow {
   readonly name: string;
-  readonly window: Window;
   /**
    * The islands' box, below the headroom the desktop panel's window takes for a top-edge drag. A
    * window that shows only the box's bottom cuts its top off, which `--floating-bot-cut` measures.
    */
   readonly box: HTMLElement;
-  readonly root: HTMLElement;
-  readonly popups: HTMLElement;
   /**
    * The window widths the breakpoints go by. The first leaves out what the work sidebar added, so
    * opening the sidebar changes neither the chat beside it nor the size of its controls. The second
@@ -166,12 +163,12 @@ export function setFloatingBotComposerOnly(composerOnly: boolean): void {
   writeStoredComposerOnly(composerOnly);
 }
 
-/** The floating bot window if it currently owns keyboard focus. */
-export function focusedFloatingBotWindow(): Window | undefined {
+/** The floating bot window that currently owns keyboard focus. */
+export function focusedFloatingBotWindow(): FloatingBotLayer | undefined {
   const surface = useFloatingBotStore.getState().surface;
   if (!surface) return undefined;
-  return [surface.dock.window, surface.window].find(
-    (win) => !win.closed && win.document.hasFocus(),
+  return [surface.dock, surface].find(
+    (layer) => !layer.window.closed && layer.window.document.hasFocus(),
   );
 }
 setFocusedFloatingWindow(focusedFloatingBotWindow);

@@ -682,6 +682,32 @@ describe("DesktopWindow", () => {
       }),
   );
 
+  it.effect("gives a floating bot window the keys on a right press, so its menu opens there", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "darwin",
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const history = makeFakeBrowserWindow();
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window")!;
+        didCreateWindow(history.window, { frameName: "t3-floating-bot:1" });
+        const mouse = history.webContentsListeners.get("before-mouse-event")!;
+        mouse({}, { type: "mouseMove", button: "right", x: 200, y: 200 });
+        mouse({}, { type: "mouseDown", button: "left", x: 200, y: 200 });
+        assert.equal(vi.mocked(history.window.focus).mock.calls.length, 0);
+        mouse({}, { type: "mouseDown", button: "right", x: 200, y: 200 });
+        assert.equal(vi.mocked(history.window.focus).mock.calls.length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("keeps a height the user dragged when the floating bot's sidebar toggles", () =>
     Effect.gen(function* () {
       const fakeWindow = makeFakeBrowserWindow();

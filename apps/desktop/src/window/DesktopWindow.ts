@@ -1556,6 +1556,15 @@ export const make = Effect.gen(function* () {
         popout.webContents.on("before-mouse-event", (_event, mouse) => {
           // One window reports a leave as the other takes the mouse over.
           if (mouse.type !== "mouseLeave") syncFloatingBotDockMouse(mouse);
+          // macOS gives a window the keys on a left press only, and the page draws a context menu
+          // in the window that has them.
+          if (
+            environment.platform === "darwin" &&
+            mouse.type === "mouseDown" &&
+            mouse.button === "right"
+          ) {
+            popout.focus();
+          }
         });
         popout.on("blur", () => {
           if (

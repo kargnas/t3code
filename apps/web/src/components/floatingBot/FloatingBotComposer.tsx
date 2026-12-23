@@ -70,6 +70,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { buildMessageContext } from "../../lib/composerContextRecords";
+import { FLOATING_BOT_DOCK_SELECTOR } from "../../lib/floatingBotSpring";
 import { observeResize } from "../../lib/observeResize";
 import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { filterTerminalContextsWithText } from "../../lib/terminalContext";
@@ -148,11 +149,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import {
-  FLOATING_BOT_DOCK_DRAG_CLASS,
-  FLOATING_BOT_DOCK_SELECTOR,
-  type FloatingBotDockDragHandlers,
-} from "./FloatingBotDock";
+import { FLOATING_BOT_DOCK_DRAG_CLASS, type FloatingBotDockDragHandlers } from "./FloatingBotDock";
 
 const EMPTY_PROVIDERS: ReadonlyArray<never> = [];
 const NO_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
