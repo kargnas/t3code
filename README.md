@@ -27,7 +27,7 @@ In **Questions**, pick the bot’s recommendation, write your own answer or choo
 
 ## Follow the bot from your phone
 
-On **mobile**, answer a question right under the message that prompted it. Open the work drawer for the same four tabs as the floating window.
+On **mobile**, answer a question right under the message that prompted it. [Reply to one message](./docs/user/thread-sidebar.md#talk-to-the-bot) with a long press, and tap the quote above your reply to go back to the original. Open the work drawer for the same four tabs as the floating window.
 
 The **Tokens** tab splits usage across the conversation, routines and delegated tasks. Filter by machine to see where the work ran.
 
