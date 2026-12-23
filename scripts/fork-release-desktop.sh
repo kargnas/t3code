@@ -2,6 +2,7 @@
 # Builds the macOS desktop app of this fork, signs it with a personal identity and publishes it
 # as a prerelease on kargnas/t3code, which the fork's builds use as their update feed.
 # Usage: scripts/fork-release-desktop.sh <version> "<codesign identity>" [--no-publish]
+# The build folder is removed when the script ends. --no-publish keeps it and prints the zip's path.
 set -euo pipefail
 
 version=$1
@@ -18,6 +19,7 @@ expected_base=$(node "$root/scripts/resolve-nightly-release.ts" --date 20000101 
 [[ -z $(git -C "$root" status --porcelain) ]] || { echo "commit your changes first" >&2; exit 1; }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/t3-fork-release.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 out="$work/out"
 
 env -u GITHUB_REPOSITORY -u CSC_LINK -u CSC_KEY_PASSWORD T3CODE_DESKTOP_UPDATE_REPOSITORY=$repo \
@@ -62,8 +64,10 @@ sha512: $sha512
 releaseDate: '$(date -u +%Y-%m-%dT%H:%M:%S.000Z)'
 YML
 
-echo "built $out/$name.zip"
-if [[ $publish != --no-publish ]]; then
+if [[ $publish == --no-publish ]]; then
+  trap - EXIT
+  echo "built $out/$name.zip"
+else
   commit=$(git -C "$root" rev-parse HEAD)
   gh release create "v$version" "$out/$name.zip" "$out/nightly-mac.yml" --repo "$repo" \
     --prerelease --target "$commit" --title "T3 Code (fork) $version" \
