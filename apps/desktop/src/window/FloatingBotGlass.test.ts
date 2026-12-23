@@ -378,6 +378,22 @@ describe("FloatingBotGlass", () => {
       y: area.y + area.height - panel.height,
       ...panel,
     });
+
+    // A stashed panel follows the edge its button is at, though most of its box stays in reach.
+    const stashedRight = { x: area.x + area.width - panel.width, y: 200, ...panel };
+    const recoverStashed = (nearestArea: FloatingBotRect) =>
+      recoverFloatingBotBoundsForDisplays({
+        box: stashedRight,
+        content: compact,
+        nearestArea,
+        allAreas: [nearestArea],
+        stash: { x: "right", y: null },
+      });
+    expect(recoverStashed({ ...area, width: area.width - 160 })).toEqual({
+      ...stashedRight,
+      x: stashedRight.x - 160,
+    });
+    expect(recoverStashed({ ...area, height: area.height - 80 })).toBeNull();
   });
 
   it("expands upward when near bottom and downward when parked near the macOS menu bar without ratcheting", () => {
@@ -776,6 +792,29 @@ describe("FloatingBotGlass", () => {
     expect(across.to.x).toBe(nextRightWall);
     expect(Math.max(...sampleFlight(across).map((p) => p.x))).toBeGreaterThan(nextRightWall + 150);
 
+    // At the seam of a lower neighbour it lands whole on the closer display, at that one's edge.
+    const lower = floatingBotPlacementArea({ x: 1540, y: 340, width: 1440, height: 900 });
+    const seamX = area.x + area.width - panel.width + 100;
+    const upAtSeam = throwAt({ x: 0, y: -2000 }, { ...box, x: seamX, y: 420 }, [area, lower])!;
+    expect(upAtSeam.to).toEqual({ ...box, x: rightWall, y: area.y });
+    const downAtSeam = throwAt({ x: 0, y: 2000 }, { ...box, x: seamX, y: 420 }, [area, lower])!;
+    const lowerBottomWall = lower.y + lower.height - panel.height;
+    expect(downAtSeam.to).toEqual({ ...box, x: lower.x, y: lowerBottomWall });
+
+    // Thrown along the top to a taller neighbour's side, it stays there, short of that one's top.
+    const taller = floatingBotPlacementArea({ x: -1920, y: -400, width: 1920, height: 1340 });
+    const nearTop = { ...box, y: area.y + 5 };
+    const beside = throwAt({ x: -1500, y: -40 }, nearTop, [area, taller])!;
+    expect(beside.to).toEqual({ ...box, x: taller.x, y: area.y });
+    expect(beside.stash).toEqual({ x: "left", y: null });
+    expect(beside.seconds).toBeLessThan(3);
+
+    // Moved to a far edge, a slow axis is pulled there and does not creep.
+    const lowest = floatingBotPlacementArea({ x: 1540, y: 900, width: 1440, height: 900 });
+    const slowUp = throwAt({ x: 1399, y: -69 }, { ...box, y: 500 }, [area, lowest])!;
+    expect(slowUp.to.y).toBe(area.y);
+    expect(slowUp.seconds).toBeLessThan(3);
+
     // Initial velocity vector matches release speed and direction, and return from peak is monotonic.
     for (const [flight, velocity] of [
       [slowRight, { x: 1500, y: 0 }],
@@ -785,6 +824,8 @@ describe("FloatingBotGlass", () => {
       [down, { x: 0, y: 2000 }],
       [diagonal, { x: -2000, y: -2000 }],
       [steep, { x: -350, y: -2000 }],
+      [upAtSeam, { x: 0, y: -2000 }],
+      [downAtSeam, { x: 0, y: 2000 }],
     ] as const) {
       expect(floatingBotThrowBoxAt(flight, 0)).toEqual(flight.from);
       const early = floatingBotThrowBoxAt(flight, 0.004);
@@ -991,6 +1032,7 @@ describe("FloatingBotGlass", () => {
         feedMask,
         interactiveRect: { x: 12, y: 180, width: 380, height: 148 },
         backdrop: { x: 6, y: 174, width: 392, height: 160, cornerRadius: -4 },
+        stash: { x: "right", y: null },
         isDark: true,
       }),
     ).toEqual({
@@ -1007,8 +1049,19 @@ describe("FloatingBotGlass", () => {
       fitHeight: null,
       composerOnlyHeight: null,
       composerOnly: false,
+      stash: { x: "right", y: null },
       isDark: true,
     });
+    expect(
+      parseFloatingBotGlassFrame({
+        historyBehind: false,
+        dockRect: null,
+        rects: [],
+        feedRects: [],
+        stash: { x: "top", y: null },
+        isDark: true,
+      }),
+    ).toBeNull();
     // The height the window shows must be a real one.
     expect(
       parseFloatingBotGlassFrame({
@@ -1211,6 +1264,7 @@ describe("FloatingBotGlass", () => {
       fitHeight: 624,
       composerOnlyHeight: null,
       composerOnly: false,
+      stash: null,
       isDark: true,
     };
     const shifted = shiftFloatingBotGlassFrame(frame, -518, 0);
@@ -1339,6 +1393,7 @@ describe("FloatingBotGlass", () => {
       fitHeight,
       composerOnlyHeight: options?.composerOnlyHeight ?? null,
       composerOnly: options?.composerOnly ?? false,
+      stash: null,
       isDark: true,
     });
 

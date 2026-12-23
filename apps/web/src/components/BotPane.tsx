@@ -207,7 +207,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
               data-slot="sheet-popup"
               data-bot-pane-bridge={besideSidebar || undefined}
               className={cn(
-                "absolute inset-0 flex min-h-0 min-w-0 overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--workspace-topbar-height) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
+                "absolute inset-0 flex min-h-0 min-w-0 overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--bot-tab-top) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
                 besideSidebar && "md:left-0 md:ring-(--bot-bridge-line)",
               )}
             >

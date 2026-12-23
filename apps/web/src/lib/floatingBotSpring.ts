@@ -345,6 +345,7 @@ export function emptyFloatingBotGlassFrame(isDark: boolean): FloatingBotGlassFra
     fitHeight: null,
     composerOnlyHeight: null,
     composerOnly: false,
+    stash: null,
     isDark,
   };
 }
@@ -447,6 +448,7 @@ export function buildFloatingBotGlassFrame(input: {
   readonly fitHeight: number | null;
   readonly composerOnlyHeight?: number | null;
   readonly composerOnly?: boolean;
+  readonly stash?: FloatingBotGlassFrame["stash"];
   readonly openOpacity: number;
   readonly isDark: boolean;
 }): FloatingBotGlassFrame {
@@ -505,6 +507,7 @@ export function buildFloatingBotGlassFrame(input: {
     fitHeight: input.fitHeight,
     composerOnlyHeight: input.composerOnlyHeight ?? null,
     composerOnly: input.composerOnly ?? false,
+    stash: input.stash ?? null,
     isDark: input.isDark,
   };
 }

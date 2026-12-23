@@ -170,6 +170,8 @@ export interface FloatingBotGlassFrame {
   readonly composerOnlyHeight: number | null;
   /** Whether the panel currently shows only the composer, hiding the conversation feed. */
   readonly composerOnly: boolean;
+  /** Where the panel shows as a button, or null while it shows whole. */
+  readonly stash: FloatingBotStash | null;
   readonly isDark: boolean;
 }
 
