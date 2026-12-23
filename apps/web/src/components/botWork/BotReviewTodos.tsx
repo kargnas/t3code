@@ -23,8 +23,6 @@ import {
   CircleDotIcon,
   CirclePauseIcon,
   CornerDownRightIcon,
-  FolderIcon,
-  FolderOpenIcon,
   LayersIcon,
   MessageSquareIcon,
   Undo2Icon,
@@ -250,6 +248,17 @@ function ItemCount({ count }: { readonly count: number }) {
   })`${plural({ count }, { one: part`${{ count }} item`, other: part`${{ count }} items` })}`;
 }
 
+function useBulkCloseHint(count: number) {
+  const gt = useGT();
+  return gt`${plural(
+    { count },
+    {
+      one: part`Closes ${{ count }} to-do. You can undo it for ${{ seconds: BOT_TODO_UNDO_SECONDS }} seconds.`,
+      other: part`Closes ${{ count }} to-dos at once. You can undo it for ${{ seconds: BOT_TODO_UNDO_SECONDS }} seconds.`,
+    },
+  )}`;
+}
+
 /** Closes several to-dos at once and says how many. */
 function BulkClose({ rowKey, title, todoIds }: HeldRow) {
   const gt = useGT();
@@ -257,34 +266,58 @@ function BulkClose({ rowKey, title, todoIds }: HeldRow) {
   const count = todoIds.length;
   return (
     <SharedTooltipTrigger
-      label={gt`${plural(
-        { count },
-        {
-          one: part`Closes ${{ count }} to-do. You can undo it for ${{ seconds: BOT_TODO_UNDO_SECONDS }} seconds.`,
-          other: part`Closes ${{ count }} to-dos at once. You can undo it for ${{ seconds: BOT_TODO_UNDO_SECONDS }} seconds.`,
-        },
-      )}`}
+      label={useBulkCloseHint(count)}
       render={
         <Button
           ref={(button) => receive(button, "close", rowKey)}
           size={style.button}
           variant="outline"
           disabled={!canClose}
-          aria-label={
-            title === null
-              ? undefined
-              : count > 1
-                ? gt`Close all ${{ count }} in “${{ title }}”`
-                : gt`Close ${{ title }}`
-          }
+          aria-label={title === null ? undefined : gt`Close all ${{ count }} in “${{ title }}”`}
           onClick={(event) => hold({ rowKey, title, todoIds }, isKeyboardClick(event))}
         />
       }
     >
       <CheckCheckIcon aria-hidden />
-      {count > 1
-        ? gt({ context: "button, close every to-do of a group or section" })`Close all ${{ count }}`
-        : gt({ context: "verb, close a reviewed to-do as done" })`Close`}
+      {gt({ context: "button, close every to-do of a group or section" })`Close all ${{ count }}`}
+    </SharedTooltipTrigger>
+  );
+}
+
+/** The round check before a title, which closes the row with every to-do under it. */
+function CloseCheck({
+  node: { key, todo, closeIds },
+  className,
+}: {
+  readonly node: TodoNode;
+  readonly className?: string;
+}) {
+  const gt = useGT();
+  const { canClose, hold, receive, style } = useReview();
+  const { title } = todo;
+  const count = closeIds.length;
+  const bulkHint = useBulkCloseHint(count);
+  return (
+    <SharedTooltipTrigger
+      label={count > 1 ? bulkHint : gt({ context: "verb, close a reviewed to-do as done" })`Close`}
+      render={
+        <button
+          ref={(button) => receive(button, "close", key)}
+          type="button"
+          disabled={!canClose || count === 0}
+          aria-label={gt`Close ${{ title }}`}
+          className={cn(
+            "relative flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-muted-foreground text-muted-foreground transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-45 pointer-coarse:after:absolute pointer-coarse:after:-inset-3",
+            style.tick,
+            className,
+          )}
+          onClick={(event) =>
+            hold({ rowKey: key, title, todoIds: closeIds }, isKeyboardClick(event))
+          }
+        />
+      }
+    >
+      <CheckIcon aria-hidden className="size-3" />
     </SharedTooltipTrigger>
   );
 }
@@ -440,20 +473,26 @@ function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed
   const count = closeIds.length;
   // Everything under the group is closed, and only the group itself still waits.
   const onlyGroupLeft = count === 1 && closeIds[0] === todo.id;
-  const FolderState = expanded ? FolderOpenIcon : FolderIcon;
   return (
     <div
-      className={cn("flex flex-col gap-1", boxed ? "p-2" : "py-1.5 pe-0.5")}
+      className={cn(
+        "grid grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-y-1",
+        boxed ? "p-2" : "py-1.5 pe-0.5",
+      )}
       onContextMenu={menu.onContextMenu}
     >
       <button
         type="button"
         aria-expanded={expanded}
-        className={cn(TEXT_BUTTON_CLASS, "flex items-start gap-1.5 font-semibold", style.title)}
+        className={cn(
+          TEXT_BUTTON_CLASS,
+          "col-span-full row-start-1 grid grid-cols-subgrid items-start font-semibold",
+          style.title,
+        )}
         onClick={() => onToggle(node.key)}
         onKeyDown={menu.onKeyDown}
       >
-        <span className="flex h-[1lh] shrink-0 items-center gap-1.5">
+        <span className="flex h-[1lh] items-center pe-1.5">
           <ChevronRightIcon
             aria-hidden
             className={cn(
@@ -461,18 +500,25 @@ function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed
               expanded && "rotate-90",
             )}
           />
-          {todo.contextOnly ? null : <FolderState aria-hidden className="size-3.5" />}
         </span>
         <span
           className={cn(
-            "min-w-0 break-keep wrap-anywhere",
+            "col-start-3 break-keep wrap-anywhere",
             !(textOpen || (textIsTitle && expanded)) && "line-clamp-3",
           )}
         >
           {todo.title}
         </span>
       </button>
-      <div className="flex flex-col gap-1 ps-4.5">
+      {/* A button cannot hold another, so the check lies over the column the toggle leaves empty. */}
+      {todo.contextOnly ? null : (
+        <CloseCheck
+          node={node}
+          // Narrower for a finger than on other rows, so that one on the chevron only folds the group.
+          className="col-start-2 row-start-1 me-2 pointer-coarse:after:-inset-x-1.5"
+        />
+      )}
+      <div className="col-start-3 flex flex-col gap-1">
         {node.under === null ? null : <Under title={node.under} />}
         {todo.contextOnly || textIsTitle ? null : (
           <button
@@ -521,7 +567,7 @@ function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed
                     })`Group of ${{ count }}`}
             </span>
           </span>
-          {count > 1 || onlyGroupLeft ? (
+          {count > 1 ? (
             <span className="ms-auto flex">
               <BulkClose rowKey={node.key} title={todo.title} todoIds={closeIds} />
             </span>
@@ -561,7 +607,7 @@ function Under({ title }: { readonly title: string }) {
 
 function LeafRow({ node }: { readonly node: TodoNode }) {
   const gt = useGT();
-  const { canClose, canOperate, hold, onMention, receive, renderRuns, style } = useReview();
+  const { canClose, canOperate, hold, onMention, renderRuns, style } = useReview();
   const { todo, closeIds } = node;
   const menu = useRowMenu(node);
   const [open, setOpen] = useState(false);
@@ -570,24 +616,7 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
     hold({ rowKey: node.key, title: todo.title, todoIds: closeIds }, isKeyboardClick(event));
   return (
     <div className="flex items-start gap-2 py-1.5" onContextMenu={menu.onContextMenu}>
-      <SharedTooltipTrigger
-        label={closeLabel}
-        render={
-          <button
-            ref={(button) => receive(button, "close", node.key)}
-            type="button"
-            disabled={!canClose}
-            aria-label={gt`Close ${{ title: todo.title }}`}
-            className={cn(
-              "relative flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-muted-foreground text-muted-foreground transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-45 pointer-coarse:after:absolute pointer-coarse:after:-inset-3",
-              style.tick,
-            )}
-            onClick={close}
-          />
-        }
-      >
-        <CheckIcon aria-hidden className="size-3" />
-      </SharedTooltipTrigger>
+      <CloseCheck node={node} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <button
           type="button"
