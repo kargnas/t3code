@@ -251,6 +251,10 @@ export function claudeReportedModels(
                   ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
                 ],
               },
+              // Claude Code accepts Ultracode only on models it offers xhigh for.
+              ...(efforts.includes("xhigh")
+                ? [{ id: "ultracode", label: "Ultracode", type: "boolean" as const }]
+                : []),
             ]
           : [],
       },

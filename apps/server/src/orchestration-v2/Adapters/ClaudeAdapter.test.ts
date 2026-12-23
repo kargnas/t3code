@@ -4477,6 +4477,38 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   );
 
   it.effect(
+    "keeps Ultracode on a model outside the catalog across live effort and model changes",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const routed = (model: string, effort: string): ModelSelection => ({
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+          model,
+          options: [
+            { id: "effort", value: effort },
+            { id: "ultracode", value: true },
+          ],
+        });
+        yield* h.startTurn("Request 1", { modelSelection: routed("route/a", "high") });
+        assert.isTrue(
+          (h.claude.latestOptions()?.settings as { ultracode?: boolean } | undefined)?.ultracode,
+        );
+        yield* h.finishTurn();
+
+        yield* h.startTurn("Request 2", { modelSelection: routed("route/a", "xhigh") });
+        yield* h.finishTurn();
+
+        yield* h.startTurn("Request 3", { modelSelection: routed("route/b", "xhigh") });
+        yield* h.finishTurn();
+        assert.deepEqual(h.claude.selectionWrites(), [
+          { effortLevel: "xhigh", fastMode: null, ultracode: true },
+          { model: "route/b" },
+          { effortLevel: "xhigh", fastMode: null, ultracode: true },
+        ]);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "applies live model/effort/fast changes beside a background shell, but refuses thinking or cleared effort",
     () =>
       Effect.gen(function* () {
