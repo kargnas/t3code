@@ -3,14 +3,17 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-agents";
 import {
   BOT_QUESTIONS_FILE,
+  botAnswersAwaitRecord,
   botQuestionAnswersSendingAtom,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionKey,
   botQuestionRows,
   botQuestionsByMessage,
+  botQuestionsFileRevision,
   botQuestionsWaiting,
   botTodoFileRevisionAtom,
+  droppedBotAnswerKeys,
   findBotQuestionMessage,
   isDeclinedBotQuestion,
   pendingBotQuestionDrafts,
@@ -19,6 +22,7 @@ import {
   type BotAnswerBatch,
   type BotQuestion,
   type BotQuestionDraft,
+  type BotQuestionDrafts,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -41,7 +45,7 @@ import {
   MessageSquareTextIcon,
   SendIcon,
 } from "lucide-react";
-import { useContext, useId, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 
 import { jumpToBotMessage } from "../../botMessageJump";
 import { cn, newMessageId } from "../../lib/utils";
@@ -50,6 +54,7 @@ import { botWorkspaceRootAtom } from "../../state/bot";
 import {
   useQuietThreadShell,
   useThreadHistory,
+  useThreadItemCount,
   useTimelineVisibleTurnItems,
 } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
@@ -68,6 +73,7 @@ import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
 
 const NO_BOT_WORKSPACE_ROOT = Atom.make<string | null>(null);
 const NO_BOT_FILE_REVISION = Atom.make(0);
+const NO_BOT_QUESTION_DRAFTS = Atom.make<BotQuestionDrafts>(new Map());
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];
 const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> = new Map();
 
@@ -117,9 +123,22 @@ export function useBotFolderFile(
 
 /** The bot's question list. A null `botRef` reads nothing. */
 function useBotQuestionGroups(botRef: ScopedThreadRef | null) {
-  const revision = useBotFileRevision(useQuietThreadShell(botRef));
-  const file = useBotFolderFile(botRef?.environmentId ?? null, BOT_QUESTIONS_FILE, revision);
-  return { file, groups: file.data === null ? null : botQuestionGroupsOf(file.data) };
+  const environmentId = botRef?.environmentId ?? null;
+  const runEndedAt = useBotFileRevision(useQuietThreadShell(botRef));
+  const drafts = useAtomValue(
+    environmentId === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(environmentId),
+  );
+  const [awaitsRecord, setAwaitsRecord] = useState(false);
+  const steps = useThreadItemCount(awaitsRecord ? botRef : null);
+  const file = useBotFolderFile(
+    environmentId,
+    BOT_QUESTIONS_FILE,
+    botQuestionsFileRevision(runEndedAt, steps),
+  );
+  const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
+  const awaits = botAnswersAwaitRecord(groups, drafts);
+  if (awaits !== awaitsRecord) setAwaitsRecord(awaits);
+  return { file, groups, drafts };
 }
 
 export function useBotQuestions(botRef: ScopedThreadRef) {
@@ -132,9 +151,19 @@ export function useBotQuestions(botRef: ScopedThreadRef) {
 export function useBotQuestionsByMessage(
   botRef: ScopedThreadRef | null,
 ): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
-  const { groups } = useBotQuestionGroups(botRef);
+  const { groups, drafts } = useBotQuestionGroups(botRef);
   const rows = useTimelineVisibleTurnItems(botRef);
   const history = useThreadHistory(botRef);
+  const setDrafts = useAtomSet(
+    botRef === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(botRef.environmentId),
+  );
+  const dropped = droppedBotAnswerKeys(drafts, rows).join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop makes the server cancel an answer the bot had not read; the drafts every view shares follow the thread.
+  useEffect(() => {
+    if (dropped !== "") {
+      setDrafts((current) => withoutBotAnswersSent(current, dropped.split("\n")));
+    }
+  }, [dropped, setDrafts]);
   if (groups === null) return NO_QUESTIONS_BY_MESSAGE;
   return botQuestionsByMessage({
     questions: orderBotQuestionsForTimeline(groups),

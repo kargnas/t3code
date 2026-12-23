@@ -29,13 +29,13 @@ import {
   BOT_DELETED_TODOS_MARKER,
   BOT_SETTLED_AGENT_LIMIT,
   BOT_SETTLED_AGENT_MAX_AGE_MS,
-  BOT_TODOS_MARKER,
   BOT_TODO_SUMMARY_ORDER,
   BOT_TODO_UNDO_SECONDS,
   appendBotTodoMention,
   applyPendingBotTodoCloses,
   applyPendingBotTodoDeletes,
   botAgentGroup,
+  botAnswersAwaitRecord,
   botQuestionAnswer,
   botQuestionDraftsAtom,
   botQuestionMessageStep,
@@ -66,20 +66,18 @@ import {
   createBotTodoCloser,
   createBotTodoDeleteBatcher,
   deriveBotReviewSection,
+  droppedBotAnswerKeys,
   findBotTodoMessage,
   findReviewBotTodo,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
   formatBotTodoMention,
   groupBotAgentsByRepository,
-  isBotAnswersMessage,
   isBotDeletedTodosMessage,
-  isBotHookMessage,
   isBotLaunchedThread,
   isBotRemoteDelegatedThread,
   isBotTodoCollapsed,
   isBotTodoCollapsedByDefault,
-  isBotTodosMessage,
   isDeclinedBotQuestion,
   openBotTodoCount,
   parseBotDeletedTodosMessage,
@@ -111,7 +109,6 @@ import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
-import { deriveThreadQueueWorkflowState } from "./threadWorkflows.ts";
 
 const todo = (
   id: string,
@@ -1277,6 +1274,12 @@ it("locks a single decline across views, restores failed drafts and keeps other 
   expect((await failed)?._tag).toBe("Failure");
   expect(registry.get(drafts)).toEqual(picks);
   expect((await decline())?._tag).toBe("Success");
+  // No queue pin: the server steers the answers into a running turn, as it does a typed message.
+  expect(startTurn.mock.lastCall?.[0].input.dispatchMode).toBeUndefined();
+  expect(botAnswersAwaitRecord({ pending, closed: [] }, registry.get(drafts))).toBe(true);
+  expect(
+    botAnswersAwaitRecord({ pending: [second, third], closed: [first] }, registry.get(drafts)),
+  ).toBe(false);
   expect(await sendBotQuestionAnswers({ ...input, batch: staleAnswers })).toBeNull();
   expect(await decline()).toBeNull();
   expect(startTurn).toHaveBeenCalledTimes(2);
@@ -1303,18 +1306,17 @@ describe("withBotAnswersSent", () => {
       ["1", { choice: "morning" }],
       ["2", { custom: "at noon" }],
     ]);
-    const locked = withBotAnswersSent(drafts, [{ question: first, answer: "morning" }]);
+    const sentId = MessageId.make("answers-1");
+    const locked = withBotAnswersSent(drafts, [{ question: first, answer: "morning" }], sentId);
     expect(botQuestionAnswer(first, locked.get("1"))).toBeNull();
     expect(botQuestionAnswer(second, locked.get("2"))).toBe("at noon");
+    // Stop cancels a message the bot had not read, which gives that question back.
+    const sentRow = (status: string) =>
+      [{ item: { type: "user_message", messageId: sentId, status } }] as never;
+    expect(droppedBotAnswerKeys(locked, sentRow("pending"))).toEqual([]);
+    expect(droppedBotAnswerKeys(locked, sentRow("cancelled"))).toEqual(["1"]);
     const unlocked = withoutBotAnswersSent(locked, ["1"]);
     expect(unlocked.get("1")).toEqual({ choice: "morning" });
-  });
-
-  it("recognizes only a message that starts with the marker line", () => {
-    const text = formatBotQuestionAnswers([{ question: question(1, "pending"), answer: "night" }]);
-    expect(isBotAnswersMessage(text)).toBe(true);
-    expect(isBotAnswersMessage(`please read ${text}`)).toBe(false);
-    expect(isBotAnswersMessage(undefined)).toBe(false);
   });
 });
 
@@ -1733,7 +1735,6 @@ describe("bot to-do deletion", () => {
       "- todo-child (Write tests) (sub-to-do of todo-parent)",
     ]);
     expect(isBotDeletedTodosMessage(text)).toBe(true);
-    expect(isBotHookMessage(text)).toBe(true);
     expect(isBotDeletedTodosMessage(`quoted\n${text}`)).toBe(false);
     expect(parseBotDeletedTodosMessage(text)).toEqual([
       { id: "todo-parent", title: "Ship v2", parentId: null },
@@ -1799,7 +1800,7 @@ describe("bot to-do deletion", () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(startTurn).toHaveBeenCalledTimes(1);
       const firstInput = startTurn.mock.calls[0]![0].input;
-      expect(firstInput.dispatchMode).toBe("queue");
+      expect(firstInput.dispatchMode).toBeUndefined();
       expect(parseBotDeletedTodosMessage(firstInput.message.text)).toEqual([
         { id: "todo-a", title: "First", parentId: null },
         { id: "todo-b", title: "Second", parentId: null },
@@ -1886,25 +1887,6 @@ describe("bot to-do deletion", () => {
 });
 
 describe("bot review to-do closing", () => {
-  it("recognizes historical [t3-todos v1] messages as bot hook messages", () => {
-    const legacy = `${BOT_TODOS_MARKER}\nclose todo-1`;
-    expect(isBotTodosMessage(legacy)).toBe(true);
-    expect(isBotHookMessage(legacy)).toBe(true);
-    expect(isBotTodosMessage(`quoted\n${legacy}`)).toBe(false);
-    expect(isBotTodosMessage(undefined)).toBe(false);
-
-    const queueState = deriveThreadQueueWorkflowState({
-      thread: { id: "thread", activeProviderThreadId: null },
-      turnItems: [],
-      runs: [{ id: "close-todos", status: "queued", userMessageId: "m-close", ordinal: 1 }],
-      messages: [{ id: "m-close", text: legacy }],
-      providerThreads: [],
-      providerTurns: [],
-      providerSessions: [],
-    } as never);
-    expect(queueState.queuedRuns[0]?.startsOwnTurn).toBe(true);
-  });
-
   it("optimistically moves pending-closed review items to closed and supports deleting review items", () => {
     const tree = parseBotTodoTree(
       JSON.stringify([

@@ -4,14 +4,17 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-agents";
 import {
   BOT_QUESTIONS_FILE,
+  botAnswersAwaitRecord,
   botQuestionAnswersSendingAtom,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionKey,
   botQuestionRows,
   botQuestionsByMessage,
+  botQuestionsFileRevision,
   botQuestionsWaiting,
   botTodoFileRevisionAtom,
+  droppedBotAnswerKeys,
   isDeclinedBotQuestion,
   pendingBotQuestionDrafts,
   sendBotQuestionAnswers,
@@ -19,6 +22,7 @@ import {
   type BotAnswerBatch,
   type BotQuestion,
   type BotQuestionDraft,
+  type BotQuestionDrafts,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -38,7 +42,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useContext, useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -49,7 +53,11 @@ import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
-import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
+import {
+  useEnvironmentServerConfig,
+  useQuietThreadShell,
+  useThreadItemCount,
+} from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -61,6 +69,7 @@ import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];
 const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> = new Map();
 const NO_BOT_FILE_REVISION = Atom.make(0);
+const NO_BOT_QUESTION_DRAFTS = Atom.make<BotQuestionDrafts>(new Map());
 const EMPTY_THREAD_HISTORY_ATOM = Atom.make<EnvironmentThreadState["history"]>(
   EMPTY_ENVIRONMENT_THREAD_STATE.history,
 ).pipe(Atom.withLabel("mobile-bot-questions-history:empty"));
@@ -76,6 +85,8 @@ export function useBotFolderFile(
   environmentId: EnvironmentId | null,
   botShell: EnvironmentThreadShell | null,
   relativePath: string,
+  /** The bot thread's live item count, while the file is read again at each step. */
+  steps?: number | null,
 ) {
   const botFolder = useEnvironmentServerConfig(environmentId)?.bot?.workspaceRoot ?? null;
   // A run that starts has no end yet, and keeps the last one.
@@ -89,8 +100,10 @@ export function useBotFolderFile(
   } else if (runEndedAt !== null && runEndedAt !== revisionState.revision) {
     setRevisionState({ environmentId, revision: runEndedAt });
   }
-  const revision =
-    revisionState.environmentId === environmentId ? revisionState.revision : runEndedAt;
+  const revision = botQuestionsFileRevision(
+    revisionState.environmentId === environmentId ? revisionState.revision : runEndedAt,
+    steps ?? null,
+  );
   const localRevision = useAtomValue(
     environmentId === null ? NO_BOT_FILE_REVISION : botTodoFileRevisionAtom(environmentId),
   );
@@ -109,14 +122,37 @@ export function useBotFolderFile(
   );
 }
 
+/** The bot's question list. A null `environmentId` reads nothing. */
+function useBotQuestionGroups(
+  environmentId: EnvironmentId | null,
+  botShell: EnvironmentThreadShell | null,
+) {
+  const drafts = useAtomValue(
+    environmentId === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(environmentId),
+  );
+  const [awaitsRecord, setAwaitsRecord] = useState(false);
+  const steps = useThreadItemCount(
+    awaitsRecord && environmentId !== null && botShell !== null
+      ? scopeThreadRef(environmentId, botShell.id)
+      : null,
+  );
+  const file = useBotFolderFile(environmentId, botShell, BOT_QUESTIONS_FILE, steps);
+  const fileData = file.data;
+  const groups = useMemo(
+    () => (fileData === null ? null : botQuestionGroupsOf(fileData)),
+    [fileData],
+  );
+  const awaits = botAnswersAwaitRecord(groups, drafts);
+  if (awaits !== awaitsRecord) setAwaitsRecord(awaits);
+  return { file, groups, drafts };
+}
+
 /** The bot's questions, and how many still wait on the owner here. */
 export function useBotQuestions(
   environmentId: EnvironmentId,
   botShell: EnvironmentThreadShell | null,
 ) {
-  const file = useBotFolderFile(environmentId, botShell, BOT_QUESTIONS_FILE);
-  const drafts = useAtomValue(botQuestionDraftsAtom(environmentId));
-  const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
+  const { file, groups, drafts } = useBotQuestionGroups(environmentId, botShell);
   return { file, groups, drafts, waiting: botQuestionsWaiting(groups, drafts) };
 }
 
@@ -125,21 +161,29 @@ export function useBotQuestionsByMessage(
   botRef: ScopedThreadRef | null,
 ): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
   const botShell = useQuietThreadShell(botRef);
-  const file = useBotFolderFile(botRef?.environmentId ?? null, botShell, BOT_QUESTIONS_FILE);
+  const { groups, drafts } = useBotQuestionGroups(botRef?.environmentId ?? null, botShell);
   const rows = useTimelineVisibleTurnItems(botRef);
   const history = useAtomValue(
     botRef === null ? EMPTY_THREAD_HISTORY_ATOM : environmentThreadDetails.historyAtom(botRef),
   );
-  const fileData = file.data;
+  const setDrafts = useAtomSet(
+    botRef === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(botRef.environmentId),
+  );
+  const dropped = droppedBotAnswerKeys(drafts, rows).join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop makes the server cancel an answer the bot had not read; the drafts every view shares follow the thread.
+  useEffect(() => {
+    if (dropped !== "") {
+      setDrafts((current) => withoutBotAnswersSent(current, dropped.split("\n")));
+    }
+  }, [dropped, setDrafts]);
   return useMemo(() => {
-    const groups = fileData === null ? null : botQuestionGroupsOf(fileData);
     if (groups === null) return NO_QUESTIONS_BY_MESSAGE;
     return botQuestionsByMessage({
       questions: orderBotQuestionsForTimeline(groups),
       rows,
       history,
     });
-  }, [fileData, rows, history]);
+  }, [groups, rows, history]);
 }
 
 /**
@@ -238,8 +282,7 @@ export function BotQuestionCard(props: {
 }) {
   const { botRef, questions } = props;
   const botShell = useQuietThreadShell(botRef);
-  const file = useBotFolderFile(botRef.environmentId, botShell, BOT_QUESTIONS_FILE);
-  const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
+  const { groups } = useBotQuestionGroups(botRef.environmentId, botShell);
   const answers = useBotQuestionAnswers({
     botRef,
     botShell,
