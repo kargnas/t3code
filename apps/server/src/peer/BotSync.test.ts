@@ -530,6 +530,13 @@ it.live(
               } finally {
                 rightDb.close();
               }
+              for (const side of [left, right]) {
+                expect(
+                  (yield* fs.readDirectory(side.stateDir)).filter((name) =>
+                    name.startsWith(".bot-sqlite-"),
+                  ),
+                ).toEqual([]);
+              }
 
               // Verify scheduled task mirrored to B as DISABLED (standby), and non-bot task excluded
               const mirroredTask = schedulesB.tasks.get(botTaskId);
@@ -722,6 +729,42 @@ it.live(
       expect(yield* fs.exists(path.join(dir, "escape.txt"))).toBe(false);
       expect(yield* fs.readFileString(path.join(root, "edited.md"))).toBe("changed");
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("removes old bot SQLite temp files and keeps one that is in use", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const inUse = ".bot-sqlite-recv-in-use.sqlite";
+    const db = new NodeSqlite.DatabaseSync(path.join(dir, inUse));
+    try {
+      db.exec(
+        "PRAGMA journal_mode=WAL; CREATE TABLE todos(id TEXT); INSERT INTO todos VALUES ('t1');",
+      );
+      const now = (yield* Effect.promise(() => NodeFSP.stat(path.join(dir, inUse)))).mtimeMs;
+      const old = now / 1000 - 2 * 60 * 60;
+      const unrelated = ["state.sqlite-shm", "bot-sync.jsonc"];
+      for (const name of [
+        ".bot-sqlite-snap-old.sqlite",
+        ".bot-sqlite-snap-old.sqlite-shm",
+        ".bot-sqlite-recv-old.sqlite-wal",
+        ...unrelated,
+      ]) {
+        yield* fs.writeFileString(path.join(dir, name), "");
+        yield* Effect.promise(() => NodeFSP.utimes(path.join(dir, name), old, old));
+      }
+
+      yield* Effect.promise(() => SqliteSnapshot.removeStaleTempFiles(dir, now));
+
+      expect((yield* fs.readDirectory(dir)).sort()).toEqual(
+        [inUse, `${inUse}-shm`, `${inUse}-wal`, ...unrelated].sort(),
+      );
+      expect(db.prepare("SELECT id FROM todos").all()).toEqual([{ id: "t1" }]);
+    } finally {
+      db.close();
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.live(

@@ -2434,6 +2434,9 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
   if (input.autoStartMonitor !== false) {
     yield* forkParked(
+      Effect.promise(() => SqliteSnapshot.removeStaleTempFiles(input.stateDir, startedAtMs)),
+    );
+    yield* forkParked(
       Effect.gen(function* () {
         const existing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
         if (!existing) {
