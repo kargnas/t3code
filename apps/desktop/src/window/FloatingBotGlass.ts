@@ -1368,7 +1368,7 @@ interface CGRectValue {
   readonly size: { readonly width: number; readonly height: number };
 }
 
-interface MacObjcRuntime {
+export interface MacObjcRuntime {
   readonly objcGetClass: (name: string) => unknown;
   readonly objectGetClassName: (obj: unknown) => string;
   readonly sel: (name: string) => unknown;
@@ -1427,6 +1427,7 @@ const NS_WINDOW_BELOW = -1;
 // for the feed container.
 const NS_VIEW_TOP_PINNED = 8n;
 const NS_VIEW_WIDTH_SIZABLE_TOP_PINNED = 2n | 8n;
+const NS_VIEW_WIDTH_AND_HEIGHT_SIZABLE = 2n | 16n;
 // IgnoresCycle | FullScreenAuxiliary.
 const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 64n | 256n;
 const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE = 2n;
@@ -1704,6 +1705,44 @@ function followPanelCursor(window: Electron.BrowserWindow, rt: MacObjcRuntime, n
   window.once("closed", () => release(true));
 }
 
+/**
+ * AppKit sends moves also to a window that ignores the mouse, and on each one Chromium puts the key
+ * window's cursor back, unless another view covers its web view. Uncovered without the keys: with
+ * the history behind other apps, only the dock's moves tell that the pointer reached it.
+ */
+function coverKeyDockWhereMousePasses(
+  history: Electron.BrowserWindow,
+  dock: Electron.BrowserWindow,
+  rt: MacObjcRuntime,
+  contentView: unknown,
+  nsWindow: unknown,
+) {
+  const [width = 0, height = 0] = dock.getContentSize();
+  const cover = rt.msgSendPtrRect(
+    rt.msgSendPtr(rt.objcGetClass("NSView"), rt.sel("alloc")),
+    rt.sel("initWithFrame:"),
+    { origin: { x: 0, y: 0 }, size: { width, height } },
+  );
+  if (!cover) return;
+  rt.msgSendVoidUInt64(cover, rt.sel("setAutoresizingMask:"), NS_VIEW_WIDTH_AND_HEIGHT_SIZABLE);
+  rt.msgSendVoidBool(cover, rt.sel("setHidden:"), true);
+  rt.msgSendVoidPtr(contentView, rt.sel("addSubview:"), cover);
+  rt.msgSendVoid(cover, rt.sel("release"));
+  let covers = false;
+  const sync = () => {
+    if (dock.isDestroyed()) return;
+    const next = dock.isFocused() && rt.msgSendBool(nsWindow, rt.sel("ignoresMouseEvents"));
+    if (next === covers) return;
+    covers = next;
+    rt.msgSendVoidBool(cover, rt.sel("setHidden:"), !covers);
+  };
+  // A move in either window can hand the mouse from one to the other.
+  history.webContents.on("before-mouse-event", sync);
+  dock.webContents.on("before-mouse-event", sync);
+  dock.on("focus", sync);
+  dock.on("blur", sync);
+}
+
 export interface WindowsMouseRuntime {
   readonly sendToBack: (handle: Buffer) => void;
   readonly getAsyncKeyState: (virtualKey: number) => number;
@@ -1816,10 +1855,11 @@ export async function attachFloatingBotNativeGlass(
   historyWindow: Electron.BrowserWindow,
   dockWindow: Electron.BrowserWindow,
   platform: NodeJS.Platform,
+  loadRuntime: () => Promise<MacObjcRuntime | null> = loadMacObjcRuntime,
 ): Promise<FloatingBotNativeGlass> {
   const [history, dock] = await Promise.all([
-    attachLayerGlass(historyWindow, platform, "history"),
-    attachLayerGlass(dockWindow, platform, "dock"),
+    attachLayerGlass(historyWindow, platform, "history", loadRuntime),
+    attachLayerGlass(dockWindow, platform, "dock", loadRuntime, historyWindow),
   ]);
   return {
     ...history,
@@ -1858,6 +1898,8 @@ async function attachLayerGlass(
   window: Electron.BrowserWindow,
   platform: NodeJS.Platform,
   layer: keyof FloatingBotSnapshot,
+  loadRuntime: () => Promise<MacObjcRuntime | null>,
+  historyBelow?: Electron.BrowserWindow,
 ): Promise<FloatingBotNativeGlass> {
   if (platform === "win32") {
     void loadWindowsForegroundApi().catch(() => undefined);
@@ -1866,7 +1908,7 @@ async function attachLayerGlass(
   }
   if (platform !== "darwin") return makeNoopGlass("none");
 
-  const rt = await loadMacObjcRuntime();
+  const rt = await loadRuntime();
   if (rt === null || window.isDestroyed()) return makeNoopGlass("none");
 
   try {
@@ -1876,6 +1918,7 @@ async function attachLayerGlass(
     const nsWindow = rt.msgSendPtr(contentView, rt.sel("window"));
     if (!nsWindow) return makeNoopGlass("none");
     followPanelCursor(window, rt, nsWindow);
+    if (historyBelow) coverKeyDockWhereMousePasses(historyBelow, window, rt, contentView, nsWindow);
 
     const nsColorClass = rt.objcGetClass("NSColor");
     const nsDataClass = rt.objcGetClass("NSData");
