@@ -13,6 +13,7 @@ import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -213,6 +214,9 @@ it.effect("tells the bot once what the user reacted to since their previous turn
 
     // A message sent into a running turn carries no note, so it does not use the reaction up.
     yield* say({ second: 4, run: 1, role: "user", text: "하나만 더", steer: true });
+    // The event log keeps only a day, and the user may write the next message later than that.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM orchestration_events WHERE event_id LIKE 'bot-reaction:%'`;
     const next = yield* say({ second: 5, run: 2, role: "user", text: "고마워" });
     const notice = yield* reactions.userNotice({ threadId, messageId: next.messageId });
     expect(notice.split("\n").slice(1)).toEqual([
