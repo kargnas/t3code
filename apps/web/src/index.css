@@ -3410,16 +3410,11 @@ html[data-floating-bot-window="true"] body {
     }
 
     /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & rim,
-       behind every island but the drag bar, which has no glass view of its own. */
-    [data-floating-bot-surface][data-native-glass="liquid"]
-      &:not(
-        .floating-bot-drag-bar,
-        .floating-bot-bubble-user,
-        .floating-bot-bubble-assistant,
-        .floating-bot-bubble-error,
-        .floating-bot-bubble-limit
-      ),
-    [data-floating-bot-surface][data-native-glass="vibrancy"]
+       behind every island but the drag bar, which has no glass view of its own. The glass
+       is hidden for reduced transparency and more contrast, whose rules win below over `:where()`. */
+    :where(
+        [data-floating-bot-surface]:is([data-native-glass="liquid"], [data-native-glass="vibrancy"])
+      )
       &:not(
         .floating-bot-drag-bar,
         .floating-bot-bubble-user,
@@ -3617,7 +3612,7 @@ html[data-floating-bot-window="true"] body {
     filter: var(--floating-bot-feed-dock-filter, none);
   }
 
-  [data-pointer-inside] ~ [data-floating-bot-feed-viewport] > .floating-bot-feed {
+  [data-pointer-inside] ~ * .floating-bot-feed {
     filter: var(--floating-bot-feed-dock-filter,) var(--floating-bot-feed-start-filter,);
   }
 
@@ -3699,7 +3694,12 @@ html[data-floating-bot-window="true"] body {
     }
 
     /* Without native glass the page fills it. The window is transparent, so there is nothing to blur. */
-    [data-floating-bot-surface]:not([data-native-glass="liquid"], [data-native-glass="vibrancy"])
+    :where(
+        [data-floating-bot-surface]:not(
+          [data-native-glass="liquid"],
+          [data-native-glass="vibrancy"]
+        )
+      )
       & {
       background: color-mix(in srgb, var(--background) 72%, transparent);
     }
