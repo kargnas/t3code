@@ -37,7 +37,7 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { useContext, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -2182,6 +2182,24 @@ it("dims only the conversation history when the desktop floating bot loses focus
   expect(hoveredFrame?.historyInactive).toBe(false);
   expect(hoveredFrame?.feedRects[0]?.opacity).toBe(1);
   expect(hoveredFrame?.backdrop?.cornerRadius).toBe(26);
+  // Messages scrolled under the drag bar blur while it shows.
+  expect(childWindow.getComputedStyle(feedReveal!).filter).toContain("start-blur");
+
+  // Either system setting hides the native glass, so its islands need the page's own shadow again,
+  // and the box that the page fills without native glass turns opaque.
+  for (const [name, value] of [
+    ["prefers-reduced-transparency", "reduce"],
+    ["prefers-contrast", "more"],
+  ] as const) {
+    await cdp().send("Emulation.setEmulatedMedia", { features: [{ name, value }] });
+    useFloatingBotStore.setState({ nativeGlassKind: "liquid" });
+    await vi.waitFor(() => expect(airStack!.dataset.nativeGlass).toBe("liquid"));
+    expect(dockWindow.getComputedStyle(composer!).boxShadow, name).not.toBe("none");
+    useFloatingBotStore.setState({ nativeGlassKind: "none" });
+    await vi.waitFor(() => expect(airStack!.dataset.nativeGlass).toBe("none"));
+    expect(childWindow.getComputedStyle(outline!).backgroundColor, name).not.toContain("/");
+  }
+  await cdp().send("Emulation.setEmulatedMedia", { features: [] });
 
   // While the backdrop shows, the space between and beside the bubbles moves the panel.
   const bubbles = [
