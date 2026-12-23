@@ -34,6 +34,16 @@ vi.mock("electron", async (importOriginal) => ({
   },
 }));
 
+const pointer = vi.hoisted(() => ({ onHistory: false }));
+vi.mock("./FloatingBotGlass.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./FloatingBotGlass.ts")>();
+  const attach: typeof original.attachFloatingBotNativeGlass = async (...args) => ({
+    ...(await original.attachFloatingBotNativeGlass(...args)),
+    isHistoryUnderPointer: () => pointer.onHistory,
+  });
+  return { ...original, attachFloatingBotNativeGlass: attach };
+});
+
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -116,6 +126,7 @@ function makeFakeBrowserWindow() {
     reloadIgnoringCache: vi.fn(),
     replaceMisspelling: vi.fn(),
     send: vi.fn(),
+    sendInputEvent: vi.fn(),
     setBackgroundThrottling: vi.fn(),
     setIgnoreMenuShortcuts: vi.fn(),
     setVisualZoomLevelLimits: vi.fn(() => Promise.resolve()),
@@ -133,6 +144,7 @@ function makeFakeBrowserWindow() {
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
@@ -611,14 +623,20 @@ describe("DesktopWindow", () => {
     panel.show();
     assert.deepEqual(vi.mocked(history.setAlwaysOnTop).mock.lastCall, [true, "floating", -1]);
     assert.equal(vi.mocked(dock.focus).mock.calls.length, 1);
-    panel.setHistoryInactive(true);
-    panel.setHistoryInactive(true);
+    panel.setHistoryBehind(true);
+    panel.setHistoryBehind(true);
     assert.deepEqual(vi.mocked(history.setAlwaysOnTop).mock.calls.slice(1), [[true, "normal", -1]]);
     assert.equal(vi.mocked(dock.setAlwaysOnTop).mock.calls.length, 0);
     assert.equal(vi.mocked(history.focus).mock.calls.length, 0);
     assert.equal(vi.mocked(dock.focus).mock.calls.length, 1);
-    panel.setHistoryInactive(false);
+    panel.setHistoryBehind(false);
     assert.deepEqual(vi.mocked(history.setAlwaysOnTop).mock.lastCall, [true, "floating", -1]);
+    // The page sees neither window focused as a press passes the keys from one to the other.
+    for (const layer of [history, dock]) {
+      vi.mocked(layer.isFocused).mockReturnValueOnce(true);
+      panel.setHistoryBehind(true);
+      assert.deepEqual(vi.mocked(history.setAlwaysOnTop).mock.lastCall, [true, "floating", -1]);
+    }
     panel.setPosition(80, 140, false);
     const next = { x: 80, y: 120, width: 500, height: 400 };
     vi.mocked(history.getBounds).mockReturnValue(next);
@@ -632,7 +650,7 @@ describe("DesktopWindow", () => {
   });
 
   it.effect(
-    "gives the floating bot dock's window the mouse only while the pointer is on the dock",
+    "gives the floating bot dock's window the mouse only on the dock, and a conversation left behind the moves over what shows of it",
     () =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
@@ -654,8 +672,9 @@ describe("DesktopWindow", () => {
             .mocked(Electron.ipcMain.on)
             .mock.calls.findLast(([channel]) => channel === SET_FLOATING_BOT_FRAME_CHANNEL)![1];
           const box = { x: 32, y: 24, width: 380, height: 336 };
-          sendFrame({ sender: fakeWindow.window.webContents } as Electron.IpcMainEvent, {
-            historyInactive: false,
+          const sender = { sender: fakeWindow.window.webContents } as Electron.IpcMainEvent;
+          const frame = {
+            historyBehind: false,
             dockRect: { x: 32, y: 280, width: 380, height: 80, cornerRadius: 20, opacity: 1 },
             rects: [],
             feedRects: [],
@@ -667,7 +686,8 @@ describe("DesktopWindow", () => {
             composerOnly: false,
             openOpacity: 1,
             isDark: false,
-          });
+          };
+          sendFrame(sender, frame);
 
           // Only the pointer moves; the page, busy with a running turn, says nothing.
           const ignoresMouseAt = (x: number, y: number) => {
@@ -678,6 +698,22 @@ describe("DesktopWindow", () => {
           assert.isTrue(ignoresMouseAt(200, 200), "the box above the dock");
           assert.isFalse(ignoresMouseAt(200, 320));
           assert.isTrue(ignoresMouseAt(34, 282), "outside the dock's rounded corner");
+
+          pointer.onHistory = true;
+          const passedMoves = vi.mocked(history.window.webContents.sendInputEvent).mock.calls;
+          ignoresMouseAt(200, 200);
+          assert.deepEqual(passedMoves, [], "in front it hears its own moves");
+          sendFrame(sender, { ...frame, historyBehind: true });
+          yield* Effect.promise(() =>
+            vi.waitFor(() => {
+              ignoresMouseAt(200, 200);
+              assert.deepEqual(passedMoves[0], [{ type: "mouseMove", x: 200, y: 200 }]);
+            }),
+          );
+          const passed = passedMoves.length;
+          pointer.onHistory = false;
+          ignoresMouseAt(200, 210);
+          assert.equal(passedMoves.length, passed, "under another app's window");
         }).pipe(Effect.provide(layer));
       }),
   );
@@ -726,7 +762,7 @@ describe("DesktopWindow", () => {
             );
         const showConversation = (fitHeight: number | null) =>
           send(SET_FLOATING_BOT_FRAME_CHANNEL, {
-            historyInactive: false,
+            historyBehind: false,
             dockRect: null,
             rects: [],
             feedRects: [],
