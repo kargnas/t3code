@@ -3216,6 +3216,15 @@ code {
   outline: none;
 }
 
+/* Chromium 152 (Electron 44.13.2 and later) ends the renderer when a script reads a changed size
+   container that `content-visibility` skips: it puts off its children's styles until a layout that
+   never comes. With scroll button styles it puts nothing off, and `none` draws no button. A shadow
+   root needs its own rule, as in lib/diffTheme.css. */
+[class*="@container"]::scroll-button(*),
+[class*="container-type:"]::scroll-button(*) {
+  content: none;
+}
+
 /* Pre-warmed floating bot NSPanel stays transparent so native macOS Liquid Glass shines through. */
 html[data-floating-bot-window="true"],
 html[data-floating-bot-window="true"] body {
