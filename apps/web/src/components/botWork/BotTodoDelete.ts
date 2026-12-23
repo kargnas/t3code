@@ -18,6 +18,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { toastManager } from "../ui/toast";
+import { isBotTodoMessageMissing, type BotTodoMessageLinks } from "./BotTodoMessage";
 
 const webBotTodoDeleteBatcher = createBotTodoDeleteBatcher({
   registry: appAtomRegistry,
@@ -46,9 +47,9 @@ function ensurePageHideFlush() {
   });
 }
 
-type BotTodoContextMenuAction = "mention" | "close" | "delete";
+type BotTodoContextMenuAction = "mention" | "show-message" | "close" | "delete";
 
-/** Shows the context menu for a bot to-do: mention and close (review items), delete (unclosed items). */
+/** Shows the context menu for a bot to-do: its message, mention and close (review items), delete (unclosed items). */
 export async function openBotTodoContextMenu(input: {
   readonly botRef: ScopedThreadRef;
   readonly todo: BotTodo;
@@ -56,6 +57,7 @@ export async function openBotTodoContextMenu(input: {
   readonly canDelete: boolean;
   readonly canMention?: boolean;
   readonly onMention?: ((todo: BotTodo) => void) | undefined;
+  readonly messageLinks: BotTodoMessageLinks;
   readonly canClose: boolean;
   /** How many to-dos `onClose` closes. */
   readonly closeCount?: number;
@@ -75,6 +77,23 @@ export async function openBotTodoContextMenu(input: {
       disabled: input.canMention !== true,
     });
   }
+  const messageMissing = isBotTodoMessageMissing(input.botRef, input.todo, input.messageLinks);
+  menuItems.push({
+    id: "show-message",
+    label: messageMissing
+      ? m(
+          msg({
+            context: "disabled menu item, the to-do has no message to go to",
+          })`No related message`,
+        )
+      : m(
+          msg({
+            context: "verb, scroll the bot's conversation to the message about a to-do",
+          })`Go to related message`,
+        ),
+    icon: "message-square-text",
+    disabled: messageMissing,
+  });
   if (input.onClose !== undefined) {
     const count = input.closeCount ?? 1;
     menuItems.push({
@@ -97,11 +116,10 @@ export async function openBotTodoContextMenu(input: {
       label: m(msg({ context: "verb, delete the to-do" })`Delete`),
       icon: "trash",
       destructive: true,
-      ...(menuItems.length > 0 ? { separatorBefore: true } : {}),
+      separatorBefore: true,
       disabled: !input.canDelete,
     });
   }
-  if (menuItems.length === 0) return;
 
   const clicked = await settlePromise(() =>
     api.contextMenu.show(menuItems, input.position, input.source),
@@ -109,6 +127,10 @@ export async function openBotTodoContextMenu(input: {
   if (clicked._tag === "Failure" || clicked.value === null) return;
   if (clicked.value === "mention") {
     if (input.canMention === true) input.onMention?.(input.todo);
+    return;
+  }
+  if (clicked.value === "show-message") {
+    input.messageLinks.show(input.todo);
     return;
   }
   if (clicked.value === "close") {

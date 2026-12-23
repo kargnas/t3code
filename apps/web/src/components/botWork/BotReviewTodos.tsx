@@ -45,7 +45,9 @@ import { cn } from "../../lib/utils";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import { openBotTodoContextMenu } from "./BotTodoDelete";
+import { ShowBotTodoMessageButton, type BotTodoMessageLinks } from "./BotTodoMessage";
 import { BotTodoSwipeRow } from "./BotTodoSwipeRow";
 
 /** The bot pane's sidebar, or the floating bot's smaller and translucent one. */
@@ -93,6 +95,7 @@ export interface BotReviewTodosProps {
   readonly onToggle: (rowKey: string) => void;
   readonly onToggleCompleted: (todoId: string) => void;
   readonly onMention: (todo: BotTodo) => void;
+  readonly messageLinks: BotTodoMessageLinks;
   readonly renderClosed: (todos: ReadonlyArray<BotTodo>) => ReactNode;
   readonly renderRuns?: ((todoId: string) => ReactNode) | undefined;
 }
@@ -400,8 +403,8 @@ function ReviewNode({
 }
 
 /** The menu a row opens on right-click and from the keyboard. */
-function useRowMenu({ key, todo, closeIds }: TodoNode) {
-  const { botRef, canClose, canOperate, hold, onMention, rawTodos } = useReview();
+function useRowMenu({ key, todo, closeIds }: TodoNode, onShowMessage?: () => void) {
+  const { botRef, canClose, canOperate, hold, messageLinks, onMention, rawTodos } = useReview();
   if (todo.contextOnly) return { onContextMenu: undefined, onKeyDown: undefined };
   return {
     onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
@@ -414,6 +417,13 @@ function useRowMenu({ key, todo, closeIds }: TodoNode) {
         canDelete: canOperate,
         canMention: canOperate,
         onMention,
+        messageLinks: {
+          ...messageLinks,
+          show: (target) => {
+            onShowMessage?.();
+            messageLinks.show(target);
+          },
+        },
         canClose: canClose && closeIds.length > 0,
         closeCount: closeIds.length,
         onClose: () => hold({ rowKey: key, title: todo.title, todoIds: closeIds }),
@@ -431,7 +441,7 @@ const TEXT_BUTTON_CLASS =
 /** A group, or a parent whose own work goes on, over the rows under it. */
 function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed: boolean }) {
   const gt = useGT();
-  const { onToggle, renderRuns, style } = useReview();
+  const { messageLinks, onToggle, renderRuns, style } = useReview();
   const { todo, closeIds, expanded } = node;
   const menu = useRowMenu(node);
   const [textOpen, setTextOpen] = useState(false);
@@ -461,7 +471,11 @@ function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed
               expanded && "rotate-90",
             )}
           />
-          {todo.contextOnly ? null : <FolderState aria-hidden className="size-3.5" />}
+          {todo.contextOnly ? null : messageLinks.locatingId === todo.id ? (
+            <Spinner size="sm" />
+          ) : (
+            <FolderState aria-hidden className="size-3.5" />
+          )}
         </span>
         <span
           className={cn(
@@ -561,10 +575,21 @@ function Under({ title }: { readonly title: string }) {
 
 function LeafRow({ node }: { readonly node: TodoNode }) {
   const gt = useGT();
-  const { canClose, canOperate, hold, onMention, receive, renderRuns, style } = useReview();
+  const {
+    botRef,
+    canClose,
+    canOperate,
+    hold,
+    messageLinks,
+    onMention,
+    receive,
+    renderRuns,
+    style,
+  } = useReview();
   const { todo, closeIds } = node;
-  const menu = useRowMenu(node);
   const [open, setOpen] = useState(false);
+  // Open, the row shows on its button that the message is being looked for, or that there is none.
+  const menu = useRowMenu(node, () => setOpen(true));
   const closeLabel = gt({ context: "verb, close a reviewed to-do as done" })`Close`;
   const close = (event: ReactMouseEvent) =>
     hold({ rowKey: node.key, title: todo.title, todoIds: closeIds }, isKeyboardClick(event));
@@ -638,6 +663,12 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
                   context: "verb, mention a review to-do in the bot composer",
                 })`Mention this`}
               </Button>
+              <ShowBotTodoMessageButton
+                botRef={botRef}
+                todo={todo}
+                links={messageLinks}
+                size={style.button}
+              />
             </span>
           </>
         ) : null}

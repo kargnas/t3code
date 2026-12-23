@@ -407,7 +407,9 @@ export function FloatingBotWorkSidebar({
             todoState={todoState}
             layoutMode={layoutMode}
             onCloseSidebar={onCloseSidebar}
+            onJumpToMessage={onJumpToMessage}
             onFocusComposer={onFocusComposer}
+            onError={onError}
           />
         </div>
 
