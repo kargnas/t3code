@@ -56,6 +56,11 @@ describe("compileClaudeModelSelection", () => {
       compileClaudeModelSelection(selection("claude-opus-5-5", [{ id: "effort", value: "high" }]))
         .settings,
     ).not.toHaveProperty("ultracode");
+    expect(
+      compileClaudeModelSelection(
+        selection("claude-sonnet-4-6", [{ id: "ultracode", value: true }]),
+      ).settings,
+    ).not.toHaveProperty("ultracode");
   });
 
   it("uses the model default SDK effort alongside prompt-injected effort", () => {
@@ -67,7 +72,7 @@ describe("compileClaudeModelSelection", () => {
   });
 
   it.each(["gateway-route"])(
-    "keeps explicit effort and thinking for %s outside the local catalog",
+    "keeps explicit effort, thinking, and Ultracode for %s outside the local catalog",
     (model) => {
       for (const thinking of [true, false]) {
         expect(
@@ -82,6 +87,12 @@ describe("compileClaudeModelSelection", () => {
           effort: "max",
           settings: { alwaysThinkingEnabled: thinking },
         });
+      }
+      for (const ultracode of [true, false]) {
+        expect(
+          compileClaudeModelSelection(selection(model, [{ id: "ultracode", value: ultracode }]))
+            .settings,
+        ).toEqual({ ultracode });
       }
       const unconfigured = compileClaudeModelSelection(selection(model, []));
       expect(unconfigured.effort).toBeUndefined();

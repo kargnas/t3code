@@ -228,6 +228,41 @@ describe("Claude model catalog", () => {
     });
   });
 
+  it("offers Ultracode only on reported models that support xhigh", () => {
+    const { models } = claudeReportedModels(
+      BUNDLED_CLAUDE_MODEL_CATALOG,
+      [],
+      [
+        {
+          value: "route/xhigh[1m]",
+          displayName: "",
+          description: "",
+          supportsEffort: true,
+          supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+        },
+        {
+          value: "route/no-xhigh",
+          displayName: "",
+          description: "",
+          supportsEffort: true,
+          supportedEffortLevels: ["low", "medium", "high", "max"],
+        },
+        { value: "route/no-effort", displayName: "", description: "" },
+      ],
+    );
+    assert.deepStrictEqual(
+      models.map((model) => [
+        model.slug,
+        model.capabilities?.optionDescriptors?.map(({ id, type }) => `${id}:${type}`),
+      ]),
+      [
+        ["route/xhigh[1m]", ["effort:select", "ultracode:boolean"]],
+        ["route/no-xhigh", ["effort:select"]],
+        ["route/no-effort", []],
+      ],
+    );
+  });
+
   it("lists a modelPicker model that the family aliases resolve to", () => {
     // Claude Code 2.1.337 folds the picker row into opus/sonnet/haiku when ANTHROPIC_DEFAULT_*_MODEL names it.
     const reported = [
