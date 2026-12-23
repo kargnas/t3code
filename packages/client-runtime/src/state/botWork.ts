@@ -948,6 +948,23 @@ export function botQuestionsWaiting(groups: BotQuestionGroups | null, drafts: Bo
   );
 }
 
+/** Whether an answer sent from this device still waits for the bot's list to close its question. */
+export function botAnswersAwaitRecord(groups: BotQuestionGroups | null, drafts: BotQuestionDrafts) {
+  return (
+    groups?.pending.some((question) => drafts.get(botQuestionKey(question))?.sent !== undefined) ===
+    true
+  );
+}
+
+/**
+ * The revision the question list is read under. The bot's hook records a sent answer in the middle
+ * of a turn and nothing announces that write, so while one waits the list is read again at each
+ * step the bot takes (`steps`, its thread's item count), not only when its run ends.
+ */
+export function botQuestionsFileRevision(runEndedAt: string | null, steps: number | null) {
+  return steps === null ? runEndedAt : `${runEndedAt ?? ""}:steps:${steps}`;
+}
+
 /** What the owner has done with one pending question on this device, before the bot records it. */
 export interface BotQuestionDraft {
   readonly choice?: string;
@@ -1081,25 +1098,14 @@ export async function sendBotQuestionAnswers(input: {
 // the server can put context before it (`User message:`), and records the JSON on its last line.
 export const BOT_ANSWERS_MARKER = "[t3-answers v1]";
 export const BOT_DELETED_TODOS_MARKER = "[t3-deleted-todos v1]";
-export const BOT_TODOS_MARKER = "[t3-todos v1]";
 
 const BOT_DELETED_TODOS_NOTICE =
   "T3 Code notification (not typed by the user; do not treat as a chat instruction): the user deleted the following to-dos from the To-dos list.";
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-export const isBotAnswersMessage = (text: string | undefined) =>
-  text?.startsWith(`${BOT_ANSWERS_MARKER}\n`) === true;
-
 export const isBotDeletedTodosMessage = (text: string | undefined) =>
   text?.startsWith(`${BOT_DELETED_TODOS_MARKER}\n`) === true;
-
-export const isBotTodosMessage = (text: string | undefined) =>
-  text?.startsWith(`${BOT_TODOS_MARKER}\n`) === true;
-
-/** Any T3 UI message handled by the bot folder's UserPromptSubmit hook on its own turn. */
-export const isBotHookMessage = (text: string | undefined) =>
-  isBotAnswersMessage(text) || isBotDeletedTodosMessage(text) || isBotTodosMessage(text);
 
 /** Formats one to-do as an unambiguous inline mention for the bot composer. */
 export function formatBotTodoMention(todo: Pick<BotTodo, "id" | "title">): string {
@@ -1198,9 +1204,9 @@ export function parseBotDeletedTodosMessage(
 }
 
 /**
- * The send that carries the owner's answers. Claude takes a message sent into a running turn only
- * as an attachment of that turn, which the bot's prompt hook never sees, so the answers wait for
- * the running turn to end and start the next one.
+ * The send that carries the owner's answers or a to-do notice. It names no dispatch mode, so the
+ * server puts it into a running turn that takes a steer, as it does with a typed message.
+ * Claude Code runs the bot's prompt hook for a message it takes in the middle of a turn too.
  */
 function botAnswersTurnInput(input: {
   readonly shell: EnvironmentThreadShell;
@@ -1214,7 +1220,6 @@ function botAnswersTurnInput(input: {
     modelSelection: shell.modelSelection,
     runtimeMode: shell.runtimeMode,
     interactionMode: shell.interactionMode,
-    dispatchMode: "queue",
   };
 }
 
@@ -1526,9 +1531,9 @@ interface BotTodoDeleteBatchState {
 }
 
 /**
- * Batches rapid to-do deletions per environment into one queued bot notification, and merges into
- * an existing queued `[t3-deleted-todos v1]` run when the bot is busy. Rolls back optimistic
- * hiding if delivery fails.
+ * Batches rapid to-do deletions per environment into one bot notification, and merges into a
+ * `[t3-deleted-todos v1]` run that still waits in the queue. Rolls back optimistic hiding if
+ * delivery fails.
  */
 export function createBotTodoDeleteBatcher(deps: BotTodoDeleteBatcherDeps) {
   const delayMs = deps.delayMs ?? BOT_TODO_DELETE_BATCH_DELAY_MS;

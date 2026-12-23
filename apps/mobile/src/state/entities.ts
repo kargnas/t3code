@@ -176,6 +176,16 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
   );
 }
 
+const selectShellItemCount = (shell: EnvironmentThreadShell | null) => shell?.itemCount ?? null;
+
+/** The live count of a thread's items, which the quiet shell holds back while a run streams. */
+export function useThreadItemCount(ref: ScopedThreadRef | null): number | null {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.threadShellAtom(ref),
+    selectShellItemCount,
+  );
+}
+
 /** Streaming timestamps, item counts, and the latest message can be stale during a run. */
 export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(
