@@ -40,7 +40,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
-import { setFloatingBotWorkOpen, useFloatingBotStore } from "~/floatingBotStore";
+import {
+  commitFloatingBotResize,
+  setFloatingBotWorkOpen,
+  useFloatingBotStore,
+} from "~/floatingBotStore";
 import {
   botEnvironmentIdsAtom,
   botTargetAtom,
@@ -66,7 +70,7 @@ import {
   threadEnvironment,
   threadFamilies,
 } from "~/state/threads";
-import { fakeTimers, render } from "../../../test/render";
+import { fakeTimers, render, stubGlobal } from "../../../test/render";
 import { BotWorkSidebar } from "../BotWorkSidebar";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { toastManager } from "../ui/toast";
@@ -1062,4 +1066,36 @@ it("renders chat + work sidebar side by side when wide and as a toggled overlay 
   recordLayouts.disconnect();
   expect(useFloatingBotStore.getState().resizingToWidth).toBeNull();
   expect(panel.dataset.workLayout).toBe("narrow");
+});
+
+it("saves only a dragged width when the panel collapses to its composer beside an open sidebar", async () => {
+  const before = useFloatingBotStore.getState();
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => {
+    useFloatingBotStore.setState(before);
+    window.localStorage.removeItem("t3code:floating-bot-size:v1");
+  });
+  const widened = { width: 721, height: 480 };
+  stack.use(
+    stubGlobal("desktopBridge", { getFloatingBotContentSize: () => Promise.resolve(widened) }),
+  );
+  useFloatingBotStore.setState({
+    size: { width: 380, height: 336 },
+    composerOnly: true,
+    workOpen: true,
+    workAutoWidened: true,
+    workAutoHeightened: true,
+  });
+
+  await commitFloatingBotResize(Promise.resolve(widened));
+  expect(useFloatingBotStore.getState()).toMatchObject({
+    size: { width: 380, height: 336 },
+    workAutoWidened: true,
+  });
+
+  await commitFloatingBotResize(Promise.resolve({ width: 700, height: 480 }));
+  expect(useFloatingBotStore.getState()).toMatchObject({
+    size: { width: 721, height: 336 },
+    workAutoWidened: false,
+  });
 });

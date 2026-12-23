@@ -480,7 +480,7 @@ export function setFloatingBotWorkOpen(workOpen: boolean): void {
 }
 
 async function resizeFloatingBotTo(size: FloatingBotContentSize): Promise<void> {
-  await window.desktopBridge?.resizeFloatingBot?.(size);
+  await window.desktopBridge?.resizeFloatingBot?.({ ...size, keepsDraggedHeight: true });
   // A small display can leave the window narrower than asked for.
   const landed = await readFloatingBotContentSize();
   if (landed !== null && useFloatingBotStore.getState().resizingToWidth === size.width) {
@@ -516,17 +516,8 @@ export async function commitFloatingBotResize(
   const [before, size] = await Promise.all([sizeBefore, readFloatingBotContentSize()]);
   if (size === null) return;
   const state = useFloatingBotStore.getState();
-  if (state.composerOnly) {
-    if (size.width === state.size.width) return;
-    const nextSize = { width: size.width, height: state.size.height };
-    useFloatingBotStore.setState({ size: nextSize, workAutoWidened: false });
-    try {
-      window.localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(nextSize));
-    } catch {}
-    return;
-  }
   const widthChanged = before === null || before.width !== size.width;
-  const heightChanged = before === null || before.height !== size.height;
+  const heightChanged = !state.composerOnly && (before === null || before.height !== size.height);
   if (!widthChanged && !heightChanged) return;
   const nextSize: FloatingBotContentSize = {
     width: widthChanged ? size.width : state.size.width,

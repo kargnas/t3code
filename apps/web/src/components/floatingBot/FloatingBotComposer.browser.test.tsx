@@ -2002,6 +2002,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
   const setFloatingBotFrame = vi.fn();
   const setFloatingBotMouseMode = vi.fn();
   const setFloatingBotGesture = vi.fn();
+  const showFloatingBot = vi.fn(() => Promise.resolve("none" as const));
 
   await using stack = new AsyncDisposableStack();
   stack.use(
@@ -2014,6 +2015,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
       setFloatingBotFrame,
       setFloatingBotMouseMode,
       setFloatingBotGesture,
+      showFloatingBot,
     }),
   );
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
@@ -2252,6 +2254,36 @@ it("dims only the conversation history when the desktop floating bot loses focus
     expect(useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.prompt).toBe(
       "still typing cleanly",
     );
+  });
+
+  // A press on the conversation takes the keys from the composer's window. Moving the panel gives
+  // them back, and a press on a message selects its text and keeps them.
+  const pressConversation = (clientX: number, clientY: number) => {
+    const target = childWindow.document.elementFromPoint(clientX, clientY)!;
+    const press = { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX, clientY };
+    setFloatingBotGesture.mockClear();
+    showFloatingBot.mockClear();
+    dockWindow.dispatchEvent(new ChildFocusEvent("blur"));
+    childWindow.dispatchEvent(new ChildFocusEvent("focus"));
+    target.dispatchEvent(new ChildPointerEvent("pointerdown", { ...press, buttons: 1 }));
+    target.dispatchEvent(
+      new ChildPointerEvent("pointermove", { ...press, buttons: 1, clientX: clientX + 10 }),
+    );
+    target.dispatchEvent(new ChildPointerEvent("pointerup", { ...press, buttons: 0 }));
+    return {
+      moved: setFloatingBotGesture.mock.calls.length > 0,
+      composerGetsKeys: showFloatingBot.mock.calls.length > 0,
+    };
+  };
+  const [besideX, besideY] = emptySpots.beside;
+  expect(pressConversation(besideX!, besideY!)).toEqual({ moved: true, composerGetsKeys: true });
+  dockWindow.dispatchEvent(new ChildFocusEvent("focus"));
+  const message = [...childWindow.document.querySelectorAll('[data-floating-glass-rect="bubble"]')]
+    .at(-1)!
+    .getBoundingClientRect();
+  expect(pressConversation(message.left + 20, (message.top + message.bottom) / 2)).toEqual({
+    moved: false,
+    composerGetsKeys: false,
   });
 
   const closeButton = dockWindow.document.querySelector<HTMLButtonElement>(

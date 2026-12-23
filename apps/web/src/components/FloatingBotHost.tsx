@@ -133,6 +133,8 @@ const DRAG_BAR_HEIGHT_PX = 28;
 const COMPOSER_ONLY_GAP_PX = 6;
 const UNFOLD_HEADROOM_FALLBACK_MS = 100;
 const CLICK_THROUGH_APPROACH_PAD_PX = 16;
+// The keys pass between the panel's two windows within about 1 ms, or one task of a busy page.
+const KEYS_PASS_MS = 200;
 // Longer than the window ever takes to reach the width it was asked for.
 const RESIZE_SETTLE_FALLBACK_MS = 400;
 
@@ -559,6 +561,7 @@ function FloatingBotAirFloatShell({
   const stashButtonRef = useRef<HTMLButtonElement>(null);
   const windowFocusedRef = useRef(true);
   const focusGainedAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const focusLostAtRef = useRef(Number.NEGATIVE_INFINITY);
   const pressedSinceFocusRef = useRef(false);
   const pressMovesPanelAt = useStableCallback((target: Element, clientX: number, clientY: number) =>
     floatingBotPressMovesPanel(
@@ -577,6 +580,13 @@ function FloatingBotAirFloatShell({
     ),
   );
   const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  // Whether the composer had the keys last. A press that only moves the panel does not take them.
+  const composerHasKeysRef = useRef(true);
+  // Focusing an element does not give its window the keys; showing the open panel does.
+  const giveDockKeys = useStableCallback(() => {
+    if (!dockWindow || !windowFocusedRef.current || !useFloatingBotStore.getState().open) return;
+    void window.desktopBridge?.showFloatingBot?.();
+  });
   const committedPreviewUrls = useRef<string[]>([]);
 
   const openSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
@@ -1621,8 +1631,11 @@ function FloatingBotAirFloatShell({
       reconcileHistoryOpacity();
     };
     const onWindowFocus = (event: FocusEvent) => {
-      focusGainedAtRef.current = performance.now();
-      pressedSinceFocusRef.current = false;
+      if (performance.now() - focusLostAtRef.current > KEYS_PASS_MS) {
+        focusGainedAtRef.current = performance.now();
+        pressedSinceFocusRef.current = false;
+      }
+      if (event.currentTarget === dockWindow) composerHasKeysRef.current = true;
       windowFocusedRef.current = true;
       reconcileHistoryOpacity();
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
@@ -1638,6 +1651,7 @@ function FloatingBotAirFloatShell({
       }
     };
     const onWindowBlur = () => {
+      focusLostAtRef.current = performance.now();
       windowFocusedRef.current = false;
       // A press on the box blurs the dock's window, so a held press outlives the blur. Its pointer
       // capture ends it.
@@ -1763,6 +1777,7 @@ function FloatingBotAirFloatShell({
     }
     const moves = pressMovesPanel(event);
     pressedSinceFocusRef.current = true;
+    if (!moves && !event.isDefaultPrevented()) composerHasKeysRef.current = false;
     // A hand set before the focus can still show over the text this press selects.
     if (!moves) stackRef.current?.removeAttribute("data-press-moves");
     if (event.button !== 0 || !moves) return;
@@ -1808,6 +1823,7 @@ function FloatingBotAirFloatShell({
     if (session?.pointerId === event.pointerId && session.onStashButton && !session.dragging) {
       unstashFloatingBot();
     }
+    if (session?.pointerId === event.pointerId && composerHasKeysRef.current) giveDockKeys();
   };
 
   const handleResizePointerDown =
@@ -1826,6 +1842,7 @@ function FloatingBotAirFloatShell({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     endGesture();
+    if (composerHasKeysRef.current) giveDockKeys();
   };
 
   const handleDockDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -1857,10 +1874,12 @@ function FloatingBotAirFloatShell({
   const closePreview = useStableCallback(() => {
     setExpandedImage(null);
     setOpenedFile(null);
+    giveDockKeys();
     ownerWindow.setTimeout(() => editorRef.current?.focus(), 0);
   });
 
   const focusComposerAtEnd = useStableCallback(() => {
+    giveDockKeys();
     ownerWindow.setTimeout(() => editorRef.current?.focusAtEnd(), 0);
   });
 
