@@ -56,8 +56,8 @@ import {
 
 type FakeObject = Record<string, unknown>;
 
-/** Just enough AppKit for cursors: an object answers the selectors it has, and the rest is nil. */
-function fakeCursorAppKit() {
+/** Just enough AppKit for cursors and views: an object answers the selectors it has, else nil. */
+function fakeAppKit({ glass = false } = {}) {
   const shown: string[] = [];
   const cursor = (name: string) => ({ set: () => shown.push(name) });
   const classes: Record<string, FakeObject> = {
@@ -68,13 +68,29 @@ function fakeCursorAppKit() {
     },
     NSView: {
       alloc: () => ({
-        "initWithFrame:": () => {
-          const view = { hidden: false, "setHidden:": (hidden: boolean) => (view.hidden = hidden) };
+        "initWithFrame:": (frame: { size: { width: number } }) => {
+          const view = {
+            hidden: false,
+            width: frame.size.width,
+            autoresizingMask: 0n,
+            "setHidden:": (hidden: boolean) => (view.hidden = hidden),
+            "setAutoresizingMask:": (mask: bigint) => (view.autoresizingMask = mask),
+          };
           return view;
         },
       }),
     },
   };
+  if (glass) {
+    const color = () => ({ CGColor: () => ({}) });
+    Object.assign(classes, {
+      NSGlassEffectView: classes.NSView,
+      NSColor: { clearColor: color, blackColor: color },
+      NSNumber: {},
+      NSMutableArray: { array: () => ({}) },
+      CAGradientLayer: { alloc: () => ({ init: () => ({}) }) },
+    });
+  }
   const send = (target: FakeObject | null, selector: string, ...args: unknown[]) => {
     const method = target?.[selector];
     return typeof method === "function" ? method(...args) : null;
@@ -92,15 +108,26 @@ function fakeCursorAppKit() {
     msgSendBoolPtr: send,
     msgSendVoid: send,
     msgSendVoidBool: send,
+    msgSendVoidDouble: send,
+    msgSendVoidInt64: send,
     msgSendVoidPtr: send,
     msgSendVoidUInt64: send,
+    msgSendAddSubview: send,
   } as unknown as MacObjcRuntime;
   const layer = (focused: boolean) => {
     const state = { ignoresMouse: false, pageCursor: null as ReturnType<typeof cursor> | null };
-    const viewsOverPage: Array<{ readonly hidden: boolean }> = [];
+    type View = {
+      readonly hidden: boolean;
+      readonly width: number;
+      readonly autoresizingMask: bigint;
+    };
+    const viewsOverPage: View[] = [];
+    const viewsUnderPage: View[] = [];
+    const contentWidth = 444;
     const contentView = {
       window: () => ({ ignoresMouseEvents: () => state.ignoresMouse }),
-      "addSubview:": (view: { readonly hidden: boolean }) => viewsOverPage.push(view),
+      "addSubview:": (view: View) => viewsOverPage.push(view),
+      "addSubview:positioned:relativeTo:": (view: View) => viewsUnderPage.push(view),
     };
     const listeners = new Map<string, Array<(event: unknown, payload: unknown) => void>>();
     const emit = (name: string, payload: unknown) =>
@@ -108,7 +135,7 @@ function fakeCursorAppKit() {
     return {
       state,
       window: {
-        getContentSize: () => [444, 249],
+        getContentSize: () => [contentWidth, 249],
         getNativeWindowHandle: () => contentView,
         isDestroyed: () => false,
         isFocused: () => focused,
@@ -132,6 +159,14 @@ function fakeCursorAppKit() {
         if (focused) state.pageCursor.set();
         emit("cursor-changed", type);
       },
+      /** AppKit keeps the space beside a view of flexible width, so its window gets no narrower. */
+      narrowestWidth: () =>
+        Math.max(
+          0,
+          ...[...viewsOverPage, ...viewsUnderPage]
+            .filter((view) => (view.autoresizingMask & 2n) !== 0n)
+            .map((view) => contentWidth - view.width),
+        ),
     };
   };
   return { runtime, layer, shown };
@@ -1455,7 +1490,7 @@ describe("FloatingBotGlass", () => {
   });
 
   it("shows one cursor over the conversation while the composer's window has the keys", async () => {
-    const { runtime, layer, shown } = fakeCursorAppKit();
+    const { runtime, layer, shown } = fakeAppKit();
     const history = layer(false);
     const dock = layer(true);
     await attachFloatingBotNativeGlass(history.window, dock.window, "darwin", async () => runtime);
@@ -1483,6 +1518,20 @@ describe("FloatingBotGlass", () => {
     dock.move();
     dock.move();
     expect(shown).toEqual(["text", "text"]);
+  });
+
+  it("never holds a window wider than the panel's minimum, which quits the app", async () => {
+    const { runtime, layer } = fakeAppKit({ glass: true });
+    const history = layer(false);
+    const dock = layer(true);
+    const glass = await attachFloatingBotNativeGlass(
+      history.window,
+      dock.window,
+      "darwin",
+      async () => runtime,
+    );
+    expect(glass.kind).toBe("liquid");
+    expect([history.narrowestWidth(), dock.narrowestWidth()]).toEqual([0, 0]);
   });
 
   it("suppresses native macOS glass layers when Reduce Transparency or Increase Contrast is active", () => {
