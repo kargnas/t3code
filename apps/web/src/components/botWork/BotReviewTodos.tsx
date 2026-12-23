@@ -26,7 +26,6 @@ import {
   FolderIcon,
   FolderOpenIcon,
   LayersIcon,
-  LightbulbIcon,
   MessageSquareIcon,
   Undo2Icon,
 } from "lucide-react";
@@ -42,7 +41,7 @@ import {
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useClientSettings } from "../../hooks/useSettings";
 import { tickTextContent } from "../../lib/tickTextContent";
-import { cn, isMacPlatform } from "../../lib/utils";
+import { cn } from "../../lib/utils";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -236,16 +235,6 @@ export function BotReviewTodos(props: BotReviewTodosProps) {
                   ))}
                 </ul>
               </>
-            )}
-            {count === 0 ? null : (
-              <p className={cn("flex gap-1.5 px-1 py-2 text-muted-foreground", style.small)}>
-                <LightbulbIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
-                <span>
-                  {isMacPlatform(navigator.platform)
-                    ? gt`Swiping a row left with two fingers closes it too. Right-click a row for more.`
-                    : gt`Right-click a row for more.`}
-                </span>
-              </p>
             )}
           </>
         ) : null}

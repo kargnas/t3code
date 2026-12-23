@@ -1,8 +1,17 @@
-import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
+import {
+  FLOATING_BOT_CONTENT_INSETS,
+  type ContextMenuItem,
+  type ContextMenuSource,
+} from "@t3tools/contracts";
 import { type M, mSource, msg } from "gt-react";
 
+import { FLOATING_BOT_DOCK_SELECTOR } from "./lib/floatingBotSpring";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
-import { focusedThreadPopout } from "./threadPopoutStore";
+import {
+  focusedFloatingWindow,
+  focusedThreadPopout,
+  type FloatingWindow,
+} from "./threadPopoutStore";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -231,6 +240,43 @@ function clampMenuPosition(
   menu.style.top = `${top}px`;
 }
 
+/**
+ * Places a menu where all of it is in sight. The floating bot's window has a transparent margin
+ * that can lie outside the screen, and the composer's window covers the end of the conversation's.
+ */
+function clampFloatingMenuPosition(
+  menu: HTMLDivElement,
+  list: HTMLDivElement,
+  preferredLeft: number,
+  preferredTop: number,
+  floating: FloatingWindow,
+) {
+  const box = floating.box.getBoundingClientRect();
+  const minLeft = box.left + FLOATING_BOT_CONTENT_INSETS.left + 4;
+  const minTop = box.top + FLOATING_BOT_CONTENT_INSETS.top + 4;
+  const maxRight = box.right - FLOATING_BOT_CONTENT_INSETS.right - 4;
+  let maxBottom = box.bottom - FLOATING_BOT_CONTENT_INSETS.bottom - 4;
+
+  menu.style.maxWidth = `min(24rem, ${maxRight - minLeft}px)`;
+  const { width } = menu.getBoundingClientRect();
+  const left = Math.max(minLeft, Math.min(preferredLeft, maxRight - width));
+
+  const composer = floating.dock?.root.querySelector(FLOATING_BOT_DOCK_SELECTOR);
+  if (composer?.checkVisibility({ visibilityProperty: true })) {
+    const covered = composer.getBoundingClientRect();
+    if (left < covered.right && left + width > covered.left) {
+      maxBottom = Math.min(maxBottom, covered.top - 4);
+    }
+  }
+  list.style.maxHeight = `${maxBottom - minTop}px`;
+  const { height } = menu.getBoundingClientRect();
+  const top = Math.max(minTop, Math.min(preferredTop, maxBottom - height));
+
+  // The box moves in its window when the window grows for the menu, and takes the menu along.
+  menu.style.left = `${left - box.left}px`;
+  menu.style.top = `${top - box.top}px`;
+}
+
 function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly HTMLDivElement[]) {
   // Not `instanceof Node`: a thread pop-out's own nodes belong to its window.
   if (typeof Node !== "undefined" && target !== null && "nodeType" in target) {
@@ -286,8 +332,10 @@ export function showContextMenuFallback<T extends string>(
   return new Promise<T | null>((resolve) => {
     // A thread pop-out's chat runs in this page, so the globals name the main window.
     const popout = focusedThreadPopout();
-    const view = popout?.window ?? window;
-    const ownerDocument = popout?.window.document ?? document;
+    // So do the floating bot's windows. Their menus mount with their other popups.
+    const floating = popout ? undefined : focusedFloatingWindow();
+    const view = popout?.window ?? floating?.window ?? window;
+    const ownerDocument = view === window ? document : view.document;
     let focusedElement = ownerDocument.activeElement;
     while (focusedElement?.shadowRoot?.activeElement) {
       focusedElement = focusedElement.shadowRoot.activeElement;
@@ -759,13 +807,17 @@ export function showContextMenuFallback<T extends string>(
       menu.addEventListener("mousedown", swallowThumbButton);
       menu.addEventListener("mouseup", swallowThumbButton);
 
-      ownerDocument.body.appendChild(menu);
+      (floating?.popups ?? ownerDocument.body).appendChild(menu);
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
 
-      requestAnimationFrame(() => {
+      const clamp = (left: number) => {
+        if (floating) clampFloatingMenuPosition(menu, inner, left, preferredTop, floating);
+        else clampMenuPosition(menu, left, preferredTop, view);
+      };
+      const place = () => {
         if (!parentTrigger) {
-          clampMenuPosition(menu, preferredLeft, preferredTop, view);
+          clamp(preferredLeft);
           return;
         }
         // A fixed menu near the right edge shrinks to the space left; measure its real width.
@@ -774,8 +826,11 @@ export function showContextMenuFallback<T extends string>(
         const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
         const roomRight = view.innerWidth - preferredLeft;
         const flipLeft = width > roomRight && roomLeft > roomRight;
-        clampMenuPosition(menu, flipLeft ? roomLeft - width : preferredLeft, preferredTop, view);
-      });
+        clamp(flipLeft ? roomLeft - width : preferredLeft);
+      };
+      // This page's next frame can come after the floating window has drawn its own.
+      if (floating) place();
+      else requestAnimationFrame(place);
     };
 
     ownerDocument.addEventListener("keydown", onKeyDown, true);

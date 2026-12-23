@@ -26,6 +26,8 @@ const FLOATING_BOT_SIDEBAR_MAX_WIDTH = 340;
 const FLOATING_BOT_SIDEBAR_WIDTH_RATIO = 0.46;
 /** Between the chat and the work sidebar beside it. */
 export const FLOATING_BOT_SIDEBAR_GAP = 10;
+/** A dock control's menu opens above the whole dock, so it never covers the text field. */
+export const FLOATING_BOT_DOCK_SELECTOR = "[data-floating-glass-rect='composer']";
 
 export interface FloatingBotWorkSizingOptions {
   readonly workAutoWidened?: boolean;
