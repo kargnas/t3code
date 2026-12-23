@@ -7,13 +7,13 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
-  FloatingBotStash,
 } from "@t3tools/contracts";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
+import { isFloatingBotStash } from "./window/floatingBotStash.ts";
 
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
 
@@ -24,13 +24,6 @@ const SNAP_SHOT_EVENT_TYPES = new Set([
   "failed",
   "shortcut-changed",
 ]);
-function isFloatingBotStash(value: unknown): value is FloatingBotStash {
-  if (typeof value !== "object" || value === null) return false;
-  const { x, y } = value as { x?: unknown; y?: unknown };
-  return (
-    (x === "left" || x === "right" || x === null) && (y === "top" || y === "bottom" || y === null)
-  );
-}
 function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   if (typeof value !== "object" || value === null) return false;
   const { type, id } = value as { type?: unknown; id?: unknown };

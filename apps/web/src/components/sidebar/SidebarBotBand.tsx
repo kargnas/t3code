@@ -336,7 +336,7 @@ function BotBandShell({
     <div
       data-bot-band=""
       data-bot-pane-joined={joined || undefined}
-      className="@container relative mb-1 flex items-center pointer-coarse:mb-4 md:-mt-(--sidebar-content-inset) md:h-(--bot-tab-height)"
+      className="@container relative mb-1 flex items-center pointer-coarse:mb-4 md:mt-[calc(var(--bot-tab-top)-var(--workspace-topbar-height)-var(--sidebar-content-inset))] md:mb-0 md:h-(--bot-tab-height)"
     >
       <BotPaneBridge open={joined} />
       <SharedTooltipTrigger
