@@ -147,7 +147,7 @@ export interface FloatingBotFeedMask {
 }
 
 export interface FloatingBotGlassFrame {
-  readonly historyInactive: boolean;
+  readonly historyBehind: boolean;
   readonly dockRect: FloatingBotGlassRect | null;
   /** Fixed chrome in the history window, including pending cards and the work panel. */
   readonly rects: ReadonlyArray<FloatingBotGlassRect>;
