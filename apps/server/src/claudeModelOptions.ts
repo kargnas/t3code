@@ -51,7 +51,9 @@ export function compileClaudeModelSelection(
     !inCatalog || supportsBoolean("thinking")
       ? getModelSelectionBooleanOptionValue(selection, "thinking")
       : undefined;
-  const ultracode = descriptors.find((descriptor) => descriptor.id === "ultracode")?.currentValue;
+  const ultracode = inCatalog
+    ? descriptors.find((descriptor) => descriptor.id === "ultracode")?.currentValue
+    : getModelSelectionBooleanOptionValue(selection, "ultracode");
   const settings = {
     ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
     ...(typeof fastMode === "boolean" ? { fastMode } : {}),
