@@ -909,7 +909,7 @@ it("closes the whole review section with a way back, and sends it when the page 
   expect(fixture.closeBotTodosSpy.mock.calls.map(([, args]) => args)).toEqual([
     {
       environmentId: ENVIRONMENT_ID,
-      input: { todoIds: ["todo-review-1", "todo-review-2"] },
+      input: { todoIds: ["todo-review-2", "todo-review-1"] },
     },
   ]);
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
@@ -978,7 +978,7 @@ it.each([
     await expect.poll(() => screen.getByText("Waiting for review").query()).toBeNull();
     expect(fixture.closeBotTodosSpy.mock.calls.map(([, args]) => args.input.todoIds)).toEqual([
       ["todo-review-2"],
-      ["todo-review-1", "todo-review-2"],
+      ["todo-review-2", "todo-review-1"],
     ]);
     expect(toastSpy).not.toHaveBeenCalled();
     expect(fixture.startTurnSpy).not.toHaveBeenCalled();
