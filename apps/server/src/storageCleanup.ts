@@ -1660,11 +1660,10 @@ const make = Effect.gen(function* () {
       if (!linked) return "not a linked worktree";
       return null;
     });
-    const projectCommonDirs = new Map<string, string | null>();
     // Git refuses to run in a folder another account owns, such as a worktree made while T3 ran
     // as an administrator. T3 made the worktrees in its own folders, so its Git may run in this
     // one. Trusting a folder also trusts the repository its `.git` file names and the commands
-    // that repository configures, so the file must name this project's own repository.
+    // that repository configures, so the file must name a worktree of this project's repository.
     const trustingWorktree = Effect.fn("StorageCleanup.trustingWorktree")(function* <A, E, R>(
       worktreePath: string,
       projectRoot: string | undefined,
@@ -1673,25 +1672,9 @@ const make = Effect.gen(function* () {
       const trusted = yield* Effect.gen(function* () {
         const realPath = yield* fs.realPath(worktreePath);
         if (projectRoot === undefined || !roots.some((root) => inside(root, realPath))) return null;
-        let commonDir = projectCommonDirs.get(projectRoot);
-        if (commonDir === undefined) {
-          // Git's own check decides whether the project's repository can be trusted.
-          commonDir = yield* git
-            .execute({
-              operation: "StorageCleanup.projectCommonDir",
-              cwd: projectRoot,
-              args: ["rev-parse", "--git-common-dir"],
-            })
-            .pipe(
-              Effect.flatMap(({ stdout }) =>
-                fs.realPath(path.resolve(projectRoot, stdout.trimEnd())),
-              ),
-              Effect.orElseSucceed(() => null),
-            );
-          projectCommonDirs.set(projectRoot, commonDir);
-        }
-        if (commonDir === null) return null;
-        // Read as files: Git would follow them into whatever repository they name.
+        const commonDir = yield* fs.realPath(path.join(projectRoot, ".git"));
+        // Read as files. Git would follow them into whatever repository they name, and this
+        // runs for every candidate, eligible or not.
         const gitFile = (yield* fs.readFileString(path.join(realPath, ".git"))).trim();
         if (!gitFile.startsWith("gitdir: ")) return null;
         const adminDir = yield* fs.realPath(path.resolve(realPath, gitFile.slice(8)));
