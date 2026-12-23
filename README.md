@@ -18,11 +18,11 @@ The **Coding** tab shows what the bot started, grouped by repository and status.
 
 ## Answer questions and review to-dos
 
-In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. Choose **Decline** to close just that question and tell the bot immediately. In **To-dos**, finished work that waits for your review is boxed by group. Close one item with its round check, or a whole group or the whole section with **Close all**, and press **Undo** within ten seconds to bring it back. Swipe an item to the left to close it at once, on the phone or with two fingers on a Mac trackpad.
+In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. Choose **Decline** to close just that question and tell the bot immediately. In **To-dos**, finished work that waits for your review is boxed by group. Close one item or a whole group with its round check, or the whole section with **Close all**, and press **Undo** within ten seconds to bring it back. Swipe an item to the left to close it at once, on the phone or with two fingers on a Mac trackpad. On web and desktop, unfold an item and press **Go to related message** to see where the bot told you the result.
 
 <p align="center">
   <img src="./docs/fork-readme/questions.webp" width="364" alt="Questions tab with Pine Loop recommended and a field for a different answer" />
-  <img src="./docs/fork-readme/todos.webp" width="364" alt="To-dos tab with a boxed group of three items waiting for review, a round check beside each and a Close all button for the group and for the section" />
+  <img src="./docs/fork-readme/todos.webp" width="364" alt="To-dos tab with a boxed group of three items waiting for review, a round check beside the group and each item, and a Close all button for the group and for the section" />
 </p>
 
 ## Follow the bot from your phone

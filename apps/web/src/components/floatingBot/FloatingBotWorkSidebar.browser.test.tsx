@@ -899,6 +899,13 @@ it("closes the whole review section with a way back, and sends it when the page 
   await expect.element(screen.getByRole("button", { name: "Undo" })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("PR #137 cleanup items")).toBeVisible();
+
+  // The round check of a group closes the to-do under it, without counting the group.
+  const groupCheck = screen.getByRole("button", { name: "Close Overflow subgroup" });
+  await userEvent.click(groupCheck);
+  await expect.element(screen.getByText("Closed 1")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await expect.element(groupCheck).toBeVisible();
   expect(fixture.closeBotTodosSpy).not.toHaveBeenCalled();
 
   // A page that goes away sends what it still holds.

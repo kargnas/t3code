@@ -1,11 +1,9 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type BotReplySource,
   findBotReplySource,
   messageReplyOpening,
   responseContextRecord,
 } from "@t3tools/client-runtime/message-reply";
-import { botMessageSourceId } from "@t3tools/client-runtime/state/bot-work";
 import {
   type BotMessageReaction,
   botThreadId,
@@ -22,7 +20,7 @@ import { T, useGT } from "gt-react";
 import { ReplyIcon, XIcon } from "lucide-react";
 import { createContext, type MouseEvent as ReactMouseEvent, use, useRef, useState } from "react";
 
-import { botBubbleId, jumpToBotMessage } from "../../botMessageJump";
+import { jumpToBotMessage } from "../../botMessageJump";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
@@ -31,7 +29,6 @@ import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
-import { revealThreadPopout } from "../../threadPopoutStore";
 import { textDirection } from "../../textDirection";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -265,12 +262,7 @@ function useShowReplySource(environmentId: EnvironmentId) {
       navigation.jump(source.item);
       return;
     }
-    revealThreadPopout(thread);
-    jumpToBotMessage({
-      threadKey: scopedThreadKey(thread),
-      itemId: botBubbleId(source.item),
-      sourceId: botMessageSourceId(source.item),
-    });
+    jumpToBotMessage(thread, source.item);
   };
   return { locating, show };
 }

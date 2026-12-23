@@ -68,6 +68,7 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import { gitConfigEnv } from "./vcs/VcsProcess.ts";
 import {
   isLinkedWorktree,
   removeLinkedWorktree,
@@ -129,6 +130,21 @@ const WORKTREE_BYTES_ENTRY_LIMIT = 2_000_000;
 const isGitCommandError = Schema.is(GitCommandError);
 const errorCode = (error: PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
+
+// Git says why on its `fatal:` and `error:` lines; warnings and hints can come before them.
+function gitStderrDetail(stderr: string) {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const diagnostics = lines.filter((line) => /^(?:fatal|error):/.test(line));
+  return (
+    (diagnostics.join(" ") || lines[0] || "command failed")
+      // A remote's URL can hold a token before the `@`.
+      .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1")
+      .slice(0, 1000)
+  );
+}
 
 function cleanupFailureReason(error: { readonly message: string }) {
   return isGitCommandError(error)
@@ -365,7 +381,27 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const sql = yield* SqlClient.SqlClient;
-  const git = yield* GitVcsDriver.GitVcsDriver;
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  // The driver's own failure leaves out what Git printed, and the report is where a user reads it.
+  // LANGUAGE keeps that in English, like every other reason in the report.
+  const git: typeof driver = {
+    ...driver,
+    execute: (input) =>
+      driver
+        .execute({ ...input, env: { LANGUAGE: "C", ...input.env }, allowNonZeroExit: true })
+        .pipe(
+          Effect.filterOrFail(
+            (result) => input.allowNonZeroExit === true || result.exitCode === 0,
+            (result) =>
+              new GitCommandError({
+                operation: input.operation,
+                command: "git",
+                cwd: input.cwd,
+                detail: gitStderrDetail(result.stderr),
+              }),
+          ),
+        ),
+  };
   const gitManager = yield* GitManager.GitManager;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const reconcileBranch = yield* WorktreeBranchSync.makeReconcile;
@@ -946,9 +982,7 @@ const make = Effect.gen(function* () {
       if (result === null) return null;
       if (result.exitCode === 0 || result.exitCode === allowedExitCode) return result;
       if (isNonRepositoryGitStderr(result.stderr)) return null;
-      return yield* failure(
-        result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
-      );
+      return yield* failure(gitStderrDetail(result.stderr));
     });
     const operations = [
       "rebase-merge",
@@ -1138,6 +1172,69 @@ const make = Effect.gen(function* () {
     const resolved = path.resolve(worktreePath, commonDir.stdout.trim());
     return path.basename(resolved) === ".git" ? path.dirname(resolved) : resolved;
   });
+
+  // Git stores a submodule's work tree relative to its repository. Moving the repository, such as
+  // behind a symlink to another volume, leaves that path pointing nowhere, and every Git command
+  // that enters the submodule then fails. The folder holding its `.git` file is the work tree.
+  const reconnectSubmodules = Effect.fn("StorageCleanup.reconnectSubmodules")(
+    function* (worktreePath: string) {
+      const root = yield* fs.realPath(worktreePath);
+      if (!(yield* fs.exists(path.join(root, ".gitmodules")))) return;
+      const run = (cwd: string, args: string[], env?: NodeJS.ProcessEnv) =>
+        git
+          .execute({
+            operation: "StorageCleanup.reconnectSubmodules",
+            cwd,
+            args,
+            ...(env === undefined ? {} : { env }),
+            // Reading a key that is not set exits 1.
+            allowNonZeroExit: args.includes("--get"),
+          })
+          .pipe(Effect.map((result) => ({ ...result, stdout: result.stdout.trimEnd() })));
+      // Only the repositories this worktree keeps for its own submodules. In a copied checkout
+      // a submodule's `.git` file names the repository of the worktree it was copied from.
+      const modules = path.join(
+        yield* fs.realPath((yield* run(root, ["rev-parse", "--absolute-git-dir"])).stdout),
+        "modules",
+      );
+      const pending = [root];
+      while (pending.length > 0) {
+        const checkout = pending.pop()!;
+        const populated = yield* run(checkout, [
+          "submodule",
+          "foreach",
+          "--quiet",
+          'printf "%s\\0" "$sm_path"',
+        ]);
+        for (const file of populated.stdout.split("\0").filter(Boolean)) {
+          const submodule = path.join(checkout, file);
+          // Bound, because Git cannot start in a submodule whose stored work tree is missing.
+          const bound = { GIT_DIR: path.join(submodule, ".git"), GIT_WORK_TREE: submodule };
+          const gitDir = yield* fs.realPath(
+            (yield* run(submodule, ["rev-parse", "--absolute-git-dir"], bound)).stdout,
+          );
+          if (!inside(modules, gitDir)) continue;
+          const config = ["config", "--file", path.join(gitDir, "config")];
+          const stored = yield* run(submodule, [...config, "--get", "core.worktree"], bound);
+          if (stored.exitCode === 0 && !(yield* fs.exists(path.resolve(gitDir, stored.stdout))))
+            yield* run(
+              submodule,
+              [
+                ...config,
+                "core.worktree",
+                path.relative(gitDir, submodule).split(path.sep).join("/"),
+              ],
+              bound,
+            );
+          if (yield* fs.exists(path.join(submodule, ".gitmodules"))) pending.push(submodule);
+        }
+      }
+    },
+    // What stays disconnected fails the checks that follow, with Git's own reason.
+    Effect.catch((error) =>
+      Effect.logWarning("storage cleanup could not reconnect submodules", { error }),
+    ),
+  );
 
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
     cwd: string,
@@ -1383,7 +1480,7 @@ const make = Effect.gen(function* () {
         operation: "StorageCleanup.cleanupGit",
         command: "git worktree remove",
         cwd,
-        detail: result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
+        detail: gitStderrDetail(result.stderr),
       });
   });
 
@@ -1563,6 +1660,43 @@ const make = Effect.gen(function* () {
       if (!linked) return "not a linked worktree";
       return null;
     });
+    // Git refuses to run in a folder another account owns, such as a worktree made while T3 ran
+    // as an administrator. T3 made the worktrees in its own folders, so its Git may run in this
+    // one. Trusting a folder also trusts the repository its `.git` file names and the commands
+    // that repository configures, so the file must name a worktree of this project's repository.
+    const trustingWorktree = Effect.fn("StorageCleanup.trustingWorktree")(function* <A, E, R>(
+      worktreePath: string,
+      projectRoot: string | undefined,
+      effect: Effect.Effect<A, E, R>,
+    ) {
+      const trusted = yield* Effect.gen(function* () {
+        const realPath = yield* fs.realPath(worktreePath);
+        if (projectRoot === undefined || !roots.some((root) => inside(root, realPath))) return null;
+        const commonDir = yield* fs.realPath(path.join(projectRoot, ".git"));
+        // Read as files. Git would follow them into whatever repository they name, and this
+        // runs for every candidate, eligible or not.
+        const gitFile = (yield* fs.readFileString(path.join(realPath, ".git"))).trim();
+        if (!gitFile.startsWith("gitdir: ")) return null;
+        const adminDir = yield* fs.realPath(path.resolve(realPath, gitFile.slice(8)));
+        const adminCommonDir = yield* fs.realPath(
+          path.resolve(
+            adminDir,
+            (yield* fs.readFileString(path.join(adminDir, "commondir"))).trim(),
+          ),
+        );
+        return pathKey(adminCommonDir) === pathKey(commonDir) &&
+          pathKey(path.dirname(adminDir)) === pathKey(path.join(commonDir, "worktrees"))
+          ? realPath
+          : null;
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (trusted === null) return yield* effect;
+      const env = yield* HostProcess.Environment;
+      // Git before 2.46 compares the path as written, so it gets the one Git itself resolves.
+      return yield* Effect.provideService(effect, HostProcess.Environment, {
+        ...env,
+        ...gitConfigEnv(env, "safe.directory", trusted.split(path.sep).join("/"), platform),
+      });
+    });
     // The project checkout passed the rule at `projectHead`; any other checkout's commits must
     // be on a remote or on its repository's own branch, or removing it loses them.
     const unshippedReason = Effect.fn("StorageCleanup.unshippedReason")(function* (
@@ -1621,7 +1755,9 @@ const make = Effect.gen(function* () {
           ((yield* branchChanged(checkoutPath, undefined, mergedHead))
             ? "repository or branch changed"
             : null) ??
-          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks)) ??
+          (yield* reconnectSubmodules(checkoutPath).pipe(
+            Effect.andThen(localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks)),
+          )) ??
           (yield* unshippedReason);
         if (reason !== null) return { keep: reason, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
@@ -2451,6 +2587,7 @@ const make = Effect.gen(function* () {
         const mergedHead = detached ? head.commitSha : undefined;
         if (taskFolder !== null)
           return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead, trackedHeads);
+        yield* reconnectSubmodules(worktreePath);
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         const changes = yield* localChangesReason(worktreePath, settings);
         if (changes !== null) {
@@ -2525,6 +2662,7 @@ const make = Effect.gen(function* () {
             });
           }),
         ),
+        (inspection) => trustingWorktree(worktreePath, project?.workspaceRoot, inspection),
       );
     }
     yield* reportOrphanWorktrees(

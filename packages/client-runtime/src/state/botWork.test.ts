@@ -18,7 +18,8 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -47,6 +48,7 @@ import {
   botTodoCloseErrorText,
   botTodoFileRevisionAtom,
   botTodoHeldClosesAtom,
+  botTodoMessageStep,
   botTodoOpenDescendantCount,
   botTodoRowKey,
   botTodoPendingClosesAtom,
@@ -64,6 +66,7 @@ import {
   createBotTodoCloser,
   createBotTodoDeleteBatcher,
   deriveBotReviewSection,
+  findBotTodoMessage,
   findReviewBotTodo,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
@@ -1315,33 +1318,211 @@ describe("withBotAnswersSent", () => {
   });
 });
 
-describe("botQuestionMessageStep", () => {
-  const time = (minute: number) =>
-    DateTime.makeUnsafe(`2026-12-19T10:${String(minute).padStart(2, "0")}:00.000Z`);
-  const row = (id: string, runId: string, minute: number, fields: Record<string, unknown>) => ({
-    item: {
-      id,
-      runId,
-      ordinal: minute,
-      status: "completed",
-      providerTurnId: `turn-${runId}`,
-      nativeItemRef: null,
-      startedAt: time(minute),
-      updatedAt: time(minute),
-      ...fields,
-    } as unknown as OrchestrationV2TurnItem,
+const time = (minute: number) =>
+  DateTime.makeUnsafe(`2026-12-19T10:${String(minute).padStart(2, "0")}:00.000Z`);
+const row = (
+  id: string,
+  runId: string | null,
+  minute: number,
+  fields: Record<string, unknown>,
+) => ({
+  item: {
+    id,
+    runId,
+    ordinal: minute,
+    status: "completed",
+    providerTurnId: `turn-${runId}`,
+    nativeItemRef: null,
+    startedAt: time(minute),
+    updatedAt: time(minute),
+    ...fields,
+  } as unknown as OrchestrationV2TurnItem,
+});
+const prompt = (id: string, runId: string | null, minute: number) =>
+  row(id, runId, minute, {
+    type: "user_message",
+    createdBy: "user",
+    messageId: `message-${id}`,
+    text: "Go on.",
   });
-  const prompt = (id: string, runId: string, minute: number) =>
-    row(id, runId, minute, { type: "user_message", messageId: `message-${id}`, text: "Go on." });
-  const sent = (id: string, runId: string, minute: number, text: string, final = false) =>
-    row(id, runId, minute, {
-      type: "dynamic_tool",
-      toolName: "mcp__t3-code__send_message",
-      nativeItemRef: { driver: "claudeAgent", nativeId: `toolu_${id}`, strength: "strong" },
-      output: { sentMessage: text, emotion: { label: "thinking" }, final },
+const sent = (id: string, runId: string, minute: number, text: string, final = false) =>
+  row(id, runId, minute, {
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__send_message",
+    nativeItemRef: { driver: "claudeAgent", nativeId: `toolu_${id}`, strength: "strong" },
+    output: { sentMessage: text, emotion: { label: "thinking" }, final },
+  });
+const reply = (id: string, runId: string | null, minute: number, text: string) =>
+  row(id, runId, minute, { type: "assistant_message", messageId: `message-${id}`, text });
+
+describe("botTodoMessageStep", () => {
+  const command = (id: string, runId: string, minute: number, input: string) =>
+    row(id, runId, minute, { type: "command_execution", input });
+  const adds = (id: string, runId: string, minute: number, todoId: string) =>
+    command(id, runId, minute, `node hooks.mjs todo '{"op":"add","id":"${todoId}","text":"…"}'`);
+  const todoOf = (title: string, reviewedMinute: number | null, messageToolUseId?: string) => {
+    const [parsed] = parseBotTodoTree(
+      JSON.stringify([
+        {
+          id: "todo-sort",
+          parentId: null,
+          title,
+          text: "…",
+          status: reviewedMinute === null ? "doing" : "review",
+          dueAt: null,
+          ...(reviewedMinute === null
+            ? {}
+            : { reviewedAt: DateTime.formatIso(time(reviewedMinute)) }),
+          ...(messageToolUseId === undefined ? {} : { messageToolUseId }),
+        },
+      ]),
+    )!.activeRoots;
+    return parsed!;
+  };
+  const step = (
+    todo: ReturnType<typeof todoOf>,
+    list: Parameters<typeof botTodoMessageStep>[0]["rows"],
+    history: Parameters<typeof botTodoMessageStep>[0]["history"] = { hasMoreHistory: false },
+  ) => botTodoMessageStep({ todo, rows: list, history });
+  const rows = [
+    prompt("ask", "run-1", 0),
+    adds("add", "run-1", 1, "todo-sort"),
+    sent("started", "run-1", 2, "할 일 목록 정렬을 시작했어요."),
+    prompt("other-ask", "run-2", 10),
+    command("review", "run-2", 12, "node hooks.mjs todo '{…}'"),
+    sent("login", "run-2", 13, "로그인 오류를 고쳤어요."),
+    sent("sorted", "run-2", 14, "할 일 목록이 이제 최신순으로 정렬돼요."),
+    sent("rest", "run-2", 15, "남은 일은 내일 이어서 할게요.", true),
+    reply("rest-copy", "run-2", 15, "남은 일은 내일 이어서 할게요."),
+    prompt("later-ask", "run-3", 20),
+    sent("later", "run-3", 21, "할 일 목록 정렬은 지난번에 끝났어요."),
+  ];
+
+  it("finds the message that told the result in the turn the to-do went to review in", () => {
+    const sorting = todoOf("할 일 목록 정렬 바꾸기", 12);
+    expect(step(sorting, rows)).toMatchObject({ _tag: "found", item: { id: "sorted" } });
+    // The only message of the turn needs no matching words.
+    const alone = rows.filter(({ item }) => item.id !== "login" && item.id !== "sorted");
+    expect(step(sorting, alone)).toMatchObject({ _tag: "found", item: { id: "rest-copy" } });
+    // A message queued during the turn is older than the review, but starts the next turn. A long
+    // turn shows no command.
+    const queued = [
+      ...rows.slice(0, 9).filter(({ item }) => item.id !== "review"),
+      row("queued", "run-3", 11, { type: "user_message", ordinal: 20 }),
+      rows[10]!,
+    ];
+    expect(step(sorting, queued)).toMatchObject({ _tag: "found", item: { id: "sorted" } });
+    const named = todoOf("할 일 목록 정렬 바꾸기", 12, "toolu_later");
+    expect(step(named, rows)).toMatchObject({ _tag: "found", item: { id: "later" } });
+  });
+
+  it("without such a message, finds the user's message of the turn the to-do was added in", () => {
+    expect(step(todoOf("청구서 보내기", 12), rows)).toMatchObject({
+      _tag: "found",
+      item: { id: "ask" },
     });
-  const reply = (id: string, runId: string, minute: number, text: string) =>
-    row(id, runId, minute, { type: "assistant_message", messageId: `message-${id}`, text });
+    expect(step(todoOf("청구서 보내기", null), rows)).toMatchObject({
+      _tag: "found",
+      item: { id: "ask" },
+    });
+    // No person asked for a to-do that a scheduled task added.
+    const scheduled = [
+      row("routine", "run-1", 0, {
+        type: "user_message",
+        createdBy: "user",
+        scheduledTaskId: "task-1",
+      }),
+      ...rows.slice(1),
+    ];
+    expect(step(todoOf("청구서 보내기", null), scheduled)).toMatchObject({
+      _tag: "found",
+      item: { id: "started" },
+    });
+  });
+
+  it("takes no other turn's message when the review was in none of the turns", () => {
+    const synced = [prompt("synced-ask", null, 30), reply("synced-reply", null, 32, "끝났어요.")];
+    const after = [
+      prompt("last-ask", "run-4", 40),
+      sent("last", "run-4", 41, "더 할 일은 없어요."),
+    ];
+    for (const list of [
+      [...rows.slice(3), ...synced],
+      [...rows.slice(3), ...synced, ...after],
+    ]) {
+      expect(step(todoOf("할 일 목록 정렬 바꾸기", 31), list)).toEqual({ _tag: "missing" });
+    }
+  });
+
+  it("loads the turn first, from a gap or older history, before the message is missing", () => {
+    const invoice = todoOf("청구서 보내기", 12);
+    const older = { hasMoreHistory: true };
+    expect(step(invoice, rows.slice(9), older)).toEqual({ _tag: "load" });
+    // The turn it went to review in is loaded only from its last message on.
+    const sorting = todoOf("할 일 목록 정렬 바꾸기", 15);
+    expect(step(sorting, rows.slice(7), older)).toEqual({ _tag: "load" });
+    expect(step(sorting, rows)).toMatchObject({ _tag: "found", item: { id: "sorted" } });
+    // The turn that added it is loaded only from its command on.
+    expect(step(invoice, rows.slice(1), older)).toEqual({ _tag: "load" });
+    const cut = { seamItemId: "add", ordinal: 1, afterOrdinal: 0 };
+    expect(
+      step(todoOf("청구서 보내기", null), [reply("old", "run-0", 0, "…"), ...rows.slice(1)], {
+        hasMoreHistory: false,
+        gaps: [cut],
+      }),
+    ).toEqual({ _tag: "load", gapSeamItemId: "add" });
+    const gap = { seamItemId: "later-ask", ordinal: 20, afterOrdinal: 2 };
+    expect(
+      step(invoice, [...rows.slice(0, 3), ...rows.slice(9)], { hasMoreHistory: true, gaps: [gap] }),
+    ).toEqual({ _tag: "load", gapSeamItemId: "later-ask" });
+    expect(step(invoice, rows.slice(3))).toEqual({ _tag: "missing" });
+  });
+
+  it("pages through the history until the message is loaded", async () => {
+    const search = (pages: ReadonlyArray<typeof rows>) => {
+      const registry = AtomRegistry.make();
+      const rowsAtom = Atom.make(pages[0]!).pipe(Atom.keepAlive);
+      const historyAtom = Atom.make({ hasMoreHistory: pages.length > 1, loading: false }).pipe(
+        Atom.keepAlive,
+      );
+      let page = 0;
+      return findBotTodoMessage({
+        registry,
+        details: {
+          timelineVisibleTurnItemsAtom: () => rowsAtom,
+          historyAtom: () => historyAtom,
+        } as never,
+        loadEarlier: {
+          label: "load",
+          run: () => {
+            page += 1;
+            registry.set(rowsAtom, [...pages[page]!, ...registry.get(rowsAtom)]);
+            registry.set(historyAtom, { hasMoreHistory: page + 1 < pages.length, loading: false });
+            return Effect.succeed({ _tag: "loaded" });
+          },
+        } as never,
+        thread: { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("bot") },
+        todo: todoOf("청구서 보내기", 12),
+      });
+    };
+    expect(await search([rows.slice(9), rows.slice(3, 9), rows.slice(0, 3)])).toMatchObject({
+      _tag: "found",
+      item: { id: "ask" },
+    });
+    expect(await search([rows.slice(9), rows.slice(3, 9)])).toEqual({
+      _tag: "failed",
+      reason: "missing",
+    });
+    // Neither a conversation that is not loaded yet nor the page limit says that it is missing.
+    expect(await search([[]])).toEqual({ _tag: "failed", reason: "load-failed" });
+    expect(await search([rows.slice(9), ...Array.from({ length: 21 }, () => [])])).toEqual({
+      _tag: "failed",
+      reason: "load-failed",
+    });
+  });
+});
+
+describe("botQuestionMessageStep", () => {
   const question = (
     askedMinute: number,
     fields: { readonly messageToolUseId?: string; readonly resolvedMinute?: number } = {},

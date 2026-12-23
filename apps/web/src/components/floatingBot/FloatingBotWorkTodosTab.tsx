@@ -39,7 +39,6 @@ import {
   CornerDownRightIcon,
   EllipsisIcon,
   EyeIcon,
-  Trash2Icon,
 } from "lucide-react";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "react";
 
@@ -47,11 +46,13 @@ import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextM
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { botBubbleId } from "../../botMessageJump";
 import { cn } from "../../lib/utils";
 import { useEnvironmentScope } from "../../state/session";
 import { BotReviewTodos, BotTodoCloseError } from "../botWork/BotReviewTodos";
 import { mentionWebBotTodo, useWebBotTodoClose, type useBotTodos } from "../botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "../botWork/BotTodoDelete";
+import { useBotTodoMessageLinks } from "../botWork/BotTodoMessage";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "../botWork/BotTodoSwipeRow";
 import { Spinner } from "../ui/spinner";
 import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
@@ -123,14 +124,18 @@ export function FloatingBotWorkTodosTab({
   todoState,
   layoutMode,
   onCloseSidebar,
+  onJumpToMessage,
   onFocusComposer,
+  onError,
 }: {
   readonly botRef: ScopedThreadRef;
   readonly botShell: EnvironmentThreadShell | null;
   readonly todoState: ReturnType<typeof useBotTodos>;
   readonly layoutMode?: "wide" | "narrow";
   readonly onCloseSidebar?: () => void;
+  readonly onJumpToMessage: (itemId: string) => void;
   readonly onFocusComposer?: (() => void) | undefined;
+  readonly onError: (message: string) => void;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -210,6 +215,12 @@ export function FloatingBotWorkTodosTab({
     onFocusComposer?.();
   };
 
+  const messageLinks = useBotTodoMessageLinks({
+    botRef,
+    onFound: (item) => onJumpToMessage(botBubbleId(item)),
+    onFailed: onError,
+  });
+
   const formatClosedTime = (closedAt: string | null): string | null => {
     if (closedAt === null) return null;
     const parts = formatBotMessageTimestamp(closedAt, {
@@ -233,6 +244,7 @@ export function FloatingBotWorkTodosTab({
         canDelete: canOperateTodos,
         canMention: canOperateTodos,
         onMention: closeable ? handleMentionTodo : undefined,
+        messageLinks,
         canClose: canCloseTodos,
         onClose: closeable ? closeNow : undefined,
         position: { x: event.clientX, y: event.clientY },
@@ -289,8 +301,7 @@ export function FloatingBotWorkTodosTab({
         closedTime={closedTime}
         collapsed={isCollapsed}
         onToggle={onToggleRow}
-        canOperateMenu={canOperateTodos}
-        hasMentionAction={closeable}
+        locating={messageLinks.locatingId === todo.id}
         onContextMenu={makeContextHandler(todo)}
         canClose={canCloseTodos}
         onClose={closeable ? () => void closeNow(todo) : undefined}
@@ -370,6 +381,7 @@ export function FloatingBotWorkTodosTab({
             onToggle={toggleTodo}
             onToggleCompleted={toggleExpandedClosedTodos}
             onMention={handleMentionTodo}
+            messageLinks={messageLinks}
             renderClosed={(closed) => renderTodoTrees(closed)}
           />
         ) : null}
@@ -491,8 +503,7 @@ function TodoRow({
   closedTime,
   collapsed,
   onToggle,
-  canOperateMenu,
-  hasMentionAction,
+  locating,
   onContextMenu,
   canClose,
   onClose,
@@ -503,8 +514,7 @@ function TodoRow({
   readonly closedTime: string | null;
   readonly collapsed: boolean | null;
   readonly onToggle: () => void;
-  readonly canOperateMenu: boolean;
-  readonly hasMentionAction: boolean;
+  readonly locating: boolean;
   readonly onContextMenu?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
   readonly canClose: boolean;
   readonly onClose?: (() => void) | undefined;
@@ -525,6 +535,11 @@ function TodoRow({
           hour: "numeric",
           minute: "2-digit",
         });
+  const statusIcon = locating ? (
+    <Spinner size="sm" tone="muted" />
+  ) : (
+    <TodoStatusIcon status={todo.status} small={closed} />
+  );
   const showContent = todo.content !== null && (!closed || textOpen);
   const showDue = due !== null && (!closed || textOpen);
   const showUnder = under !== null && (!closed || textOpen);
@@ -555,9 +570,7 @@ function TodoRow({
       {collapsed === null ? (
         <span className="flex h-4.5 shrink-0 items-center gap-1 pr-1.5">
           <span className="w-4" aria-hidden />
-          <span className="flex w-3.5 justify-center">
-            <TodoStatusIcon status={todo.status} small={closed} />
-          </span>
+          <span className="flex w-3.5 justify-center">{statusIcon}</span>
         </span>
       ) : (
         <button
@@ -578,9 +591,7 @@ function TodoRow({
               )}
             />
           </span>
-          <span className="flex w-3.5 justify-center">
-            <TodoStatusIcon status={todo.status} small={closed} />
-          </span>
+          <span className="flex w-3.5 justify-center">{statusIcon}</span>
         </button>
       )}
 
@@ -653,29 +664,16 @@ function TodoRow({
         ) : null}
       </button>
 
-      {onContextMenu !== undefined && canOperateMenu ? (
+      {onContextMenu === undefined ? null : (
         <button
           type="button"
-          aria-label={
-            hasMentionAction
-              ? gt({ context: "button label, open to-do actions menu" })`More actions`
-              : gt({ context: "verb, delete the to-do" })`Delete`
-          }
+          aria-label={gt({ context: "button label, open to-do actions menu" })`More actions`}
           onClick={onContextMenu}
-          className={cn(
-            "ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/todo:opacity-100 focus-visible:opacity-100",
-            hasMentionAction
-              ? "hover:bg-foreground/10 hover:text-foreground"
-              : "hover:bg-destructive/15 hover:text-destructive-foreground",
-          )}
+          className="ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/todo:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100"
         >
-          {hasMentionAction ? (
-            <EllipsisIcon aria-hidden className="size-3" />
-          ) : (
-            <Trash2Icon aria-hidden className="size-3" />
-          )}
+          <EllipsisIcon aria-hidden className="size-3" />
         </button>
-      ) : null}
+      )}
 
       {onClose === undefined ? null : (
         <button
