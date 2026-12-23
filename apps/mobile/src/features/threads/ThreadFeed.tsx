@@ -2409,7 +2409,6 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
                   : itemId
               }
               reactions={reactions}
-              labelled={cleanView}
               tintColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
@@ -2509,12 +2508,11 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
   if (!botMessage) return null;
   const reactionChips = <MessageReactionChips reactions={entry.reactions} itemId={entry.itemId} />;
   // The settled text takes a final message's place when its turn ends, so that takes the reaction.
-  const reactButton = (labelled: boolean, onReacted?: () => void) =>
+  const reactButton = (onReacted?: () => void) =>
     botMessage.final ? null : (
       <ReactToMessageButton
         itemId={entry.itemId}
         reactions={entry.reactions}
-        labelled={labelled}
         tintColor={props.iconSubtleColor}
         buttonSize={props.replyActionSize.button}
         iconSize={props.replyActionSize.icon}
@@ -2578,7 +2576,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
               iconSize={props.replyActionSize.icon}
               onStarted={props.onToggleActionRow}
             />
-            {reactButton(true, props.onToggleActionRow)}
+            {reactButton(props.onToggleActionRow)}
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={entry.text}
@@ -2631,7 +2629,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
-          {reactButton(false)}
+          {reactButton()}
         </View>
       </View>
     );
@@ -3006,7 +3004,6 @@ function renderFeedEntry(
             <ReactToMessageButton
               itemId={entry.itemId}
               reactions={entry.reactions}
-              labelled={cleanSent}
               tintColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}

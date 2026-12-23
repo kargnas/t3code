@@ -86,8 +86,6 @@ export function ReactToMessageButton(props: {
   /** Absent on a message that takes no reaction yet. */
   readonly itemId: TurnItemId | undefined;
   readonly reactions: Reactions;
-  /** Shows the words beside the icon, in the row a long press opens. */
-  readonly labelled: boolean;
   readonly tintColor: ColorValue;
   readonly buttonSize: number;
   readonly iconSize: number;
@@ -126,16 +124,8 @@ export function ReactToMessageButton(props: {
         accessibilityRole="button"
         accessibilityLabel={label}
         hitSlop={10}
-        className={
-          props.labelled
-            ? "mr-1 flex-row items-center gap-1.5 rounded-full border border-foreground-muted/50 px-3 py-1.5"
-            : "items-center justify-center"
-        }
-        style={
-          props.labelled
-            ? { minHeight: props.buttonSize }
-            : { width: props.buttonSize, height: props.buttonSize }
-        }
+        className="items-center justify-center"
+        style={{ width: props.buttonSize, height: props.buttonSize }}
       >
         <SymbolView
           name="face.smiling"
@@ -143,9 +133,6 @@ export function ReactToMessageButton(props: {
           tintColor={props.tintColor}
           type="monochrome"
         />
-        {props.labelled ? (
-          <Text className="shrink font-t3-medium text-xs text-foreground">{label}</Text>
-        ) : null}
       </View>
     </Menu>
   );
