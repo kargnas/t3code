@@ -4425,7 +4425,9 @@ export default function Sidebar({
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      const rowVariant = outline
+                      // Settled lists a group's threads as its own one-line rows, which end with the time.
+                      const outlineRow = outline !== undefined && section !== "settled";
+                      const rowVariant = outlineRow
                         ? "outline"
                         : folderRow
                           ? folderRowsMultiline
@@ -4446,6 +4448,7 @@ export default function Sidebar({
                           }
                           thread={thread}
                           variant={rowVariant}
+                          inGroup={outline !== undefined}
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
