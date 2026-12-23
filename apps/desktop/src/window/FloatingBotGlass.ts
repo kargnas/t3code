@@ -1437,8 +1437,10 @@ const NS_WINDOW_BELOW = -1;
 const NS_VIEW_TOP_PINNED = 8n;
 const NS_VIEW_WIDTH_SIZABLE_TOP_PINNED = 2n | 8n;
 const NS_VIEW_WIDTH_AND_HEIGHT_SIZABLE = 2n | 16n;
-// IgnoresCycle | FullScreenAuxiliary.
-const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 64n | 256n;
+// Managed | IgnoresCycle | FullScreenAuxiliary. AppKit lets a window above the normal level follow
+// the active app to another Space unless it is managed, and Chromium adds that bit on each level
+// change, so without it here only the panel's window whose level changes would stay.
+const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 4n | 64n | 256n;
 const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE = 2n;
 
 /**
@@ -1875,6 +1877,21 @@ export async function attachFloatingBotNativeGlass(
     attachLayerGlass(historyWindow, platform, "history", loadRuntime),
     attachLayerGlass(dockWindow, platform, "dock", loadRuntime, historyWindow),
   ]);
+  // Mission Control shows two windows, and a drag there moves only one to another Space. The one on
+  // the Space in view brings the other to it.
+  const reunite = () => {
+    if (historyWindow.isDestroyed() || dockWindow.isDestroyed()) return;
+    if (!historyWindow.isVisible() || !dockWindow.isVisible()) return;
+    const historyHere = history.isOnActiveSpace();
+    const dockHere = dock.isOnActiveSpace();
+    if (historyHere && dockHere === false) dockWindow.showInactive();
+    if (dockHere && historyHere === false) historyWindow.showInactive();
+  };
+  for (const window of [historyWindow, dockWindow]) {
+    window.on("show", reunite);
+    window.on("hide", reunite);
+    window.on("focus", reunite);
+  }
   return {
     ...history,
     canBridgeTopResize: history.canBridgeTopResize && dock.canBridgeTopResize,

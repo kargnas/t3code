@@ -46,6 +46,7 @@ import {
   shiftFloatingBotGlassFrame,
   shouldRenderFloatingBotNativeGlass,
   toAppKitViewRect,
+  wrapElectronFloatingBotWindow,
   type FloatingBotCursorSample,
   type FloatingBotNativeGlass,
   type FloatingBotPanelWindowLike,
@@ -56,9 +57,11 @@ import {
 
 type FakeObject = Record<string, unknown>;
 
-/** Just enough AppKit for cursors and views: an object answers the selectors it has, else nil. */
+/** Just enough AppKit for cursors, views and Spaces: an object answers the selectors it has, else nil. */
 function fakeAppKit({ glass = false } = {}) {
   const shown: string[] = [];
+  let activeSpace = 1;
+  const windows: Array<{ space: number; managed: boolean }> = [];
   const cursor = (name: string) => ({ set: () => shown.push(name) });
   const classes: Record<string, FakeObject> = {
     NSCursor: {
@@ -115,7 +118,13 @@ function fakeAppKit({ glass = false } = {}) {
     msgSendAddSubview: send,
   } as unknown as MacObjcRuntime;
   const layer = (focused: boolean) => {
-    const state = { ignoresMouse: false, pageCursor: null as ReturnType<typeof cursor> | null };
+    const state = {
+      ignoresMouse: false,
+      pageCursor: null as ReturnType<typeof cursor> | null,
+      space: activeSpace,
+      managed: false,
+    };
+    windows.push(state);
     type View = {
       readonly hidden: boolean;
       readonly width: number;
@@ -125,22 +134,40 @@ function fakeAppKit({ glass = false } = {}) {
     const viewsUnderPage: View[] = [];
     const contentWidth = 444;
     const contentView = {
-      window: () => ({ ignoresMouseEvents: () => state.ignoresMouse }),
+      window: () => ({
+        ignoresMouseEvents: () => state.ignoresMouse,
+        isOnActiveSpace: () => state.space === activeSpace,
+        "setCollectionBehavior:": (behavior: bigint) => (state.managed = (behavior & 4n) !== 0n),
+      }),
       "addSubview:": (view: View) => viewsOverPage.push(view),
       "addSubview:positioned:relativeTo:": (view: View) => viewsUnderPage.push(view),
     };
     const listeners = new Map<string, Array<(event: unknown, payload: unknown) => void>>();
     const emit = (name: string, payload: unknown) =>
       listeners.get(name)?.forEach((listener) => listener({}, payload));
+    const windowListeners = new Map<string, Array<() => void>>();
+    const moveToSpace = (space: number) => {
+      state.space = space;
+      windowListeners
+        .get(space === activeSpace ? "show" : "hide")
+        ?.forEach((listener) => listener());
+    };
     return {
       state,
+      moveToSpace,
       window: {
         getContentSize: () => [contentWidth, 249],
         getNativeWindowHandle: () => contentView,
         isDestroyed: () => false,
         isFocused: () => focused,
         isVisible: () => true,
-        on: () => {},
+        focus: () => {},
+        show: () => moveToSpace(activeSpace),
+        showInactive: () => moveToSpace(activeSpace),
+        // Chromium marks a window as managed each time it sets the window's level.
+        setAlwaysOnTop: () => (state.managed = true),
+        on: (name: string, listener: () => void) =>
+          windowListeners.set(name, [...(windowListeners.get(name) ?? []), listener]),
         once: () => {},
         webContents: {
           on: (name: string, listener: (event: unknown, payload: unknown) => void) =>
@@ -169,7 +196,12 @@ function fakeAppKit({ glass = false } = {}) {
         ),
     };
   };
-  return { runtime, layer, shown };
+  /** The app stays active, and AppKit takes along each window above the normal level it may move. */
+  const switchSpace = (space: number) => {
+    activeSpace = space;
+    for (const window of windows) if (!window.managed) window.space = space;
+  };
+  return { runtime, layer, shown, switchSpace };
 }
 
 describe("FloatingBotGlass", () => {
@@ -1045,6 +1077,24 @@ describe("FloatingBotGlass", () => {
       expect(behavior & fullScreenAuxiliary).toBe(fullScreenAuxiliary);
       // Electron's own panel setter adds CanJoinAllSpaces, and AppKit throws on both bits together.
       expect((behavior & moveToActiveSpace) !== 0n).toBe(plainSetter);
+    }
+  });
+
+  it("keeps the composer and the conversation on the same Space", async () => {
+    const { runtime, layer, switchSpace } = fakeAppKit({ glass: true });
+    const history = layer(false);
+    const dock = layer(true);
+    await attachFloatingBotNativeGlass(history.window, dock.window, "darwin", async () => runtime);
+    wrapElectronFloatingBotWindow(history.window, dock.window, "darwin").show();
+
+    switchSpace(2);
+    expect([history.state.space, dock.state.space]).toEqual([1, 1]);
+
+    // Mission Control shows the panel as two windows, and a hand can move one of them.
+    switchSpace(1);
+    for (const moved of [history, dock]) {
+      moved.moveToSpace(2);
+      expect([history.state.space, dock.state.space]).toEqual([1, 1]);
     }
   });
 
