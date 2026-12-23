@@ -4,9 +4,11 @@ import {
   FLOATING_BOT_MIN_CONTENT_SIZE,
   type FloatingBotGlassFrame,
 } from "@t3tools/contracts";
+import type * as Electron from "electron";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  attachFloatingBotNativeGlass,
   clampFloatingBotPosition,
   computeFloatingBotDraggedPosition,
   computeFloatingBotEdgeResizedBounds,
@@ -49,7 +51,91 @@ import {
   type FloatingBotPanelWindowLike,
   type FloatingBotRect,
   type FloatingBotRevealWindowLike,
+  type MacObjcRuntime,
 } from "./FloatingBotGlass.ts";
+
+type FakeObject = Record<string, unknown>;
+
+/** Just enough AppKit for cursors: an object answers the selectors it has, and the rest is nil. */
+function fakeCursorAppKit() {
+  const shown: string[] = [];
+  const cursor = (name: string) => ({ set: () => shown.push(name) });
+  const classes: Record<string, FakeObject> = {
+    NSCursor: {
+      arrowCursor: () => cursor("arrow"),
+      "respondsToSelector:": () => true,
+      "frameResizeCursorFromPosition:inDirections:": () => cursor("resize"),
+    },
+    NSView: {
+      alloc: () => ({
+        "initWithFrame:": () => {
+          const view = { hidden: false, "setHidden:": (hidden: boolean) => (view.hidden = hidden) };
+          return view;
+        },
+      }),
+    },
+  };
+  const send = (target: FakeObject | null, selector: string, ...args: unknown[]) => {
+    const method = target?.[selector];
+    return typeof method === "function" ? method(...args) : null;
+  };
+  const runtime = {
+    objcGetClass: (name: string) => classes[name] ?? null,
+    sel: (name: string) => name,
+    decodeViewPointer: (handle: unknown) => handle,
+    setCursorInBackground: () => {},
+    usePlainCollectionBehaviorSetter: () => false,
+    msgSendPtr: send,
+    msgSendPtrRect: send,
+    msgSendPtrUInt64UInt64: send,
+    msgSendBool: send,
+    msgSendBoolPtr: send,
+    msgSendVoid: send,
+    msgSendVoidBool: send,
+    msgSendVoidPtr: send,
+    msgSendVoidUInt64: send,
+  } as unknown as MacObjcRuntime;
+  const layer = (focused: boolean) => {
+    const state = { ignoresMouse: false, pageCursor: null as ReturnType<typeof cursor> | null };
+    const viewsOverPage: Array<{ readonly hidden: boolean }> = [];
+    const contentView = {
+      window: () => ({ ignoresMouseEvents: () => state.ignoresMouse }),
+      "addSubview:": (view: { readonly hidden: boolean }) => viewsOverPage.push(view),
+    };
+    const listeners = new Map<string, Array<(event: unknown, payload: unknown) => void>>();
+    const emit = (name: string, payload: unknown) =>
+      listeners.get(name)?.forEach((listener) => listener({}, payload));
+    return {
+      state,
+      window: {
+        getContentSize: () => [444, 249],
+        getNativeWindowHandle: () => contentView,
+        isDestroyed: () => false,
+        isFocused: () => focused,
+        isVisible: () => true,
+        on: () => {},
+        once: () => {},
+        webContents: {
+          on: (name: string, listener: (event: unknown, payload: unknown) => void) =>
+            listeners.set(name, [...(listeners.get(name) ?? []), listener]),
+        },
+      } as unknown as Electron.BrowserWindow,
+      /** Chromium's `mouseEvent:`: the key window's cursor comes back, unless a view lies over it. */
+      move: () => {
+        if (focused) state.pageCursor?.set();
+        const covered = viewsOverPage.some((view) => !view.hidden);
+        if (covered) state.pageCursor = null;
+        emit("before-mouse-event", { type: covered ? "mouseLeave" : "mouseMove" });
+      },
+      pageAsksFor: (type: string, name: string) => {
+        state.pageCursor = cursor(name);
+        if (focused) state.pageCursor.set();
+        emit("cursor-changed", type);
+      },
+    };
+  };
+  return { runtime, layer, shown };
+}
 
 describe("FloatingBotGlass", () => {
   const insets = FLOATING_BOT_CONTENT_INSETS;
@@ -1366,6 +1452,37 @@ describe("FloatingBotGlass", () => {
     );
     expect(isFloatingBotCloseShortcutInput({ ...base, meta: true }, "win32")).toBe(false);
     expect(isFloatingBotCloseShortcutInput({ ...base, control: true }, "linux")).toBe(true);
+  });
+
+  it("shows one cursor over the conversation while the composer's window has the keys", async () => {
+    const { runtime, layer, shown } = fakeCursorAppKit();
+    const history = layer(false);
+    const dock = layer(true);
+    await attachFloatingBotNativeGlass(history.window, dock.window, "darwin", async () => runtime);
+    // AppKit hands the key window each move over the history, although it ignores the mouse there.
+    const moveOverHistory = () => {
+      history.move();
+      dock.move();
+    };
+
+    // The pointer leaves the composer for a corner, whose resize handle lies in the history.
+    dock.state.ignoresMouse = true;
+    dock.pageAsksFor("pointer", "arrow");
+    history.pageAsksFor("nwse-resize", "resize");
+    moveOverHistory();
+    shown.length = 0;
+    moveOverHistory();
+    moveOverHistory();
+    expect(shown).toEqual(["resize", "resize"]);
+
+    // Back over the composer, its window hears the moves and shows its own cursor again.
+    dock.state.ignoresMouse = false;
+    history.move();
+    dock.pageAsksFor("text", "text");
+    shown.length = 0;
+    dock.move();
+    dock.move();
+    expect(shown).toEqual(["text", "text"]);
   });
 
   it("suppresses native macOS glass layers when Reduce Transparency or Increase Contrast is active", () => {
