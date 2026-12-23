@@ -1,7 +1,11 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { botMessageSourceId } from "@t3tools/client-runtime/state/bot-work";
+import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
-/** A message the bot's conversation scrolls to and rings, asked for by a question or a reply. */
+import { revealThreadPopout } from "./threadPopoutStore";
+
+/** A message the bot's conversation scrolls to and rings, asked for by a question, a to-do or a reply. */
 export interface BotMessageJump {
   readonly threadKey: string;
   /** The id the messages-only view keys the message's bubble by. */
@@ -18,8 +22,16 @@ export const useBotMessageJumpStore = create<{ readonly jump: BotMessageJump | n
   jump: null,
 }));
 
-export function jumpToBotMessage(jump: BotMessageJump): void {
-  useBotMessageJumpStore.setState({ jump });
+/** Goes to a loaded message of the bot's conversation, in the window that shows it. */
+export function jumpToBotMessage(thread: ScopedThreadRef, item: OrchestrationV2TurnItem): void {
+  revealThreadPopout(thread);
+  useBotMessageJumpStore.setState({
+    jump: {
+      threadKey: scopedThreadKey(thread),
+      itemId: botBubbleId(item),
+      sourceId: botMessageSourceId(item),
+    },
+  });
 }
 
 export function finishBotMessageJump(jump: BotMessageJump): void {

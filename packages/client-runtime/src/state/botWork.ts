@@ -24,6 +24,15 @@ import { msg, type M } from "gt-i18n";
 import { errorDisplayMessage, type Marked } from "../errors/index.ts";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
+import {
+  botHistoryGapAfter,
+  foundBotMessage,
+  searchBotHistory,
+  type BotHistory,
+  type BotHistorySource,
+  type BotMessageStep,
+  type BotRows,
+} from "./botHistorySearch.ts";
 import { threadKey } from "./entities.ts";
 import {
   delegatedChildIsWorking,
@@ -32,14 +41,10 @@ import {
 } from "./models.ts";
 import {
   isAtomCommandInterrupted,
-  runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "./runtime.ts";
-import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
-import type { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
 import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
-import { botReplyAssistantItemIdBySentItemId } from "./turnItemPresentation.ts";
 
 // The bot folder's hooks own these files. T3 reads them (and closes review to-dos directly via
 // `bot.closeTodos`), so a format it does not know shows as unreadable (to-dos, questions) or as no
@@ -1680,26 +1685,20 @@ export function createBotTodoDeleteBatcher(deps: BotTodoDeleteBatcherDeps) {
 const itemTime = (item: OrchestrationV2TurnItem) =>
   DateTime.toEpochMillis(item.startedAt ?? item.updatedAt);
 
-const isSentMessage = (item: OrchestrationV2TurnItem) =>
-  item.type === "dynamic_tool" &&
-  item.status === "completed" &&
-  sentMessageFromToolItem(item) !== undefined;
+/** What a completed message tool call told the user, or undefined for any other item. */
+const sentMessageText = (item: OrchestrationV2TurnItem) =>
+  item.type === "dynamic_tool" && item.status === "completed"
+    ? sentMessageFromToolItem(item)
+    : undefined;
 
-export type BotQuestionMessageStep =
-  | { readonly _tag: "found"; readonly item: OrchestrationV2TurnItem }
-  | { readonly _tag: "load"; readonly gapSeamItemId?: string }
-  | { readonly _tag: "missing" };
+const isSentMessage = (item: OrchestrationV2TurnItem) => sentMessageText(item) !== undefined;
 
-type BotHistory = {
-  readonly hasMoreHistory: boolean;
-  readonly gaps?:
-    | ReadonlyArray<{
-        readonly seamItemId: string;
-        readonly ordinal: number;
-        readonly afterOrdinal: number;
-      }>
-    | undefined;
-};
+/** The sent message a record of the bot folder names by its `tool_use_id`. */
+const namedSentMessage = (rows: BotRows, toolUseId: string | null | undefined) =>
+  toolUseId == null
+    ? undefined
+    : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
+        ?.item;
 
 // The bot's hook lets a message ask only within two minutes of adding a question, or when it cites
 // the question's number. Only `질문 25` counts as a citation here: the bot writes pull requests as `#25`.
@@ -1715,33 +1714,18 @@ const citesQuestion = (text: string, question: BotQuestion) =>
  */
 export function botQuestionMessageStep(input: {
   readonly question: BotQuestion;
-  readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
+  readonly rows: BotRows;
   readonly history: BotHistory;
-}): BotQuestionMessageStep {
+}): BotMessageStep {
   const { question, rows } = input;
   const askedAt = Date.parse(question.askedAt);
   const closedAt = question.resolvedAt === null ? Infinity : Date.parse(question.resolvedAt);
-  const toolUseId = question.messageToolUseId;
-  const named =
-    toolUseId == null
-      ? undefined
-      : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
-          ?.item;
+  const named = namedSentMessage(rows, question.messageToolUseId);
   const askedIndex = rows.findLastIndex(({ item }) => itemTime(item) <= askedAt);
-  const asked = rows[askedIndex]?.item;
-  const afterAsked = rows[askedIndex + 1]?.item;
-  const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || asked !== undefined;
+  const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || askedIndex !== -1;
   if (named === undefined && !reached) return { _tag: "load" };
-  const gaps = input.history.gaps ?? [];
   // Only a gap that opens right after the last row before the ask can hold an earlier pick.
-  const hiding =
-    asked === undefined
-      ? undefined
-      : gaps.find(
-          (gap) =>
-            gap.afterOrdinal >= asked.ordinal &&
-            (afterAsked === undefined || gap.afterOrdinal < afterAsked.ordinal),
-        );
+  const hiding = botHistoryGapAfter(rows, askedIndex, input.history);
   const asking = rows.find(({ item }) => {
     if (item.type !== "dynamic_tool" || !isSentMessage(item)) return false;
     const at = itemTime(item);
@@ -1755,16 +1739,12 @@ export function botQuestionMessageStep(input: {
   const before = rows.findLast(({ item }) => isSentMessage(item) && itemTime(item) <= askedAt);
   const sent = named ?? (hiding ? undefined : (asking ?? before?.item));
   if (sent === undefined) {
-    const gap = hiding ?? gaps[0];
+    const gap = hiding ?? input.history.gaps?.[0];
     return gap === undefined
       ? { _tag: "missing" }
       : { _tag: "load", gapSeamItemId: gap.seamItemId };
   }
-  const settledId = botReplyAssistantItemIdBySentItemId(rows).get(sent.id);
-  return {
-    _tag: "found",
-    item: rows.find(({ item }) => item.id === settledId)?.item ?? sent,
-  };
+  return foundBotMessage(rows, sent);
 }
 
 /**
@@ -1774,7 +1754,7 @@ export function botQuestionMessageStep(input: {
  */
 export function botQuestionsByMessage(input: {
   readonly questions: ReadonlyArray<BotQuestion>;
-  readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
+  readonly rows: BotRows;
   readonly history: BotHistory;
 }): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
   const byMessage = new Map<string, BotQuestion[]>();
@@ -1788,43 +1768,19 @@ export function botQuestionsByMessage(input: {
   return byMessage;
 }
 
-// ponytail: pages one older history page at a time; a question far back stops at this cap.
-const MAX_QUESTION_HISTORY_PAGES = 20;
+// ponytail: pages one older history page at a time; a message far back stops at this cap.
+const MAX_MESSAGE_HISTORY_PAGES = 20;
 
 /** Loads the bot's history until the message a question shows under is in it, or null. */
-export async function findBotQuestionMessage(input: {
-  readonly registry: AtomRegistry.AtomRegistry;
-  readonly details: Pick<
-    ReturnType<typeof createEnvironmentThreadDetailAtoms>,
-    "timelineVisibleTurnItemsAtom" | "historyAtom"
-  >;
-  readonly loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"];
-  readonly thread: ScopedThreadRef;
-  readonly question: BotQuestion;
-}): Promise<OrchestrationV2TurnItem | null> {
-  const { registry, details, thread } = input;
-  for (let page = 0; ; page += 1) {
-    const step = botQuestionMessageStep({
-      question: input.question,
-      rows: registry.get(details.timelineVisibleTurnItemsAtom(thread)),
-      history: registry.get(details.historyAtom(thread)),
-    });
-    if (step._tag === "found") return step.item;
-    if (step._tag === "missing" || page === MAX_QUESTION_HISTORY_PAGES) return null;
-    const result = await runAtomCommand(
-      registry,
-      input.loadEarlier,
-      {
-        environmentId: thread.environmentId,
-        input: {
-          threadId: thread.threadId,
-          ...(step.gapSeamItemId === undefined ? {} : { gapSeamItemId: step.gapSeamItemId }),
-        },
-      },
-      { label: "load bot question history", reportFailure: false },
-    );
-    if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
-  }
+export async function findBotQuestionMessage(
+  input: BotHistorySource & { readonly question: BotQuestion },
+): Promise<OrchestrationV2TurnItem | null> {
+  const search = await searchBotHistory(
+    input,
+    (rows, history) => botQuestionMessageStep({ question: input.question, rows, history }),
+    MAX_MESSAGE_HISTORY_PAGES,
+  );
+  return search._tag === "found" ? search.item : null;
 }
 
 /** The id a conversation row uses for a message: its message id, or a sent message's item id. */
