@@ -14,6 +14,7 @@ import {
   botQuestionsFileRevision,
   botQuestionsWaiting,
   botTodoFileRevisionAtom,
+  droppedBotAnswerKeys,
   isDeclinedBotQuestion,
   pendingBotQuestionDrafts,
   sendBotQuestionAnswers,
@@ -41,7 +42,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useContext, useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -160,11 +161,21 @@ export function useBotQuestionsByMessage(
   botRef: ScopedThreadRef | null,
 ): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
   const botShell = useQuietThreadShell(botRef);
-  const { groups } = useBotQuestionGroups(botRef?.environmentId ?? null, botShell);
+  const { groups, drafts } = useBotQuestionGroups(botRef?.environmentId ?? null, botShell);
   const rows = useTimelineVisibleTurnItems(botRef);
   const history = useAtomValue(
     botRef === null ? EMPTY_THREAD_HISTORY_ATOM : environmentThreadDetails.historyAtom(botRef),
   );
+  const setDrafts = useAtomSet(
+    botRef === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(botRef.environmentId),
+  );
+  const dropped = droppedBotAnswerKeys(drafts, rows).join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop makes the server cancel an answer the bot had not read; the drafts every view shares follow the thread.
+  useEffect(() => {
+    if (dropped !== "") {
+      setDrafts((current) => withoutBotAnswersSent(current, dropped.split("\n")));
+    }
+  }, [dropped, setDrafts]);
   return useMemo(() => {
     if (groups === null) return NO_QUESTIONS_BY_MESSAGE;
     return botQuestionsByMessage({

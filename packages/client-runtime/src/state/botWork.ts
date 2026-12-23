@@ -974,6 +974,8 @@ export interface BotQuestionDraft {
   readonly skipped?: boolean;
   /** A sent answer, or null for a decline, until the bot records it. */
   readonly sent?: string | null;
+  /** The message that carries the sent answer. */
+  readonly sentMessageId?: MessageId;
 }
 
 export type BotAnswerBatch = ReadonlyArray<
@@ -981,11 +983,19 @@ export type BotAnswerBatch = ReadonlyArray<
 >;
 
 /** Locks a batch as sent and keeps each question's picks, so a failed send can give them back. */
-export function withBotAnswersSent(drafts: BotQuestionDrafts, batch: BotAnswerBatch) {
+export function withBotAnswersSent(
+  drafts: BotQuestionDrafts,
+  batch: BotAnswerBatch,
+  messageId: MessageId,
+) {
   const next = new Map(drafts);
   for (const item of batch) {
     const key = botQuestionKey(item.question);
-    next.set(key, { ...next.get(key), sent: "answer" in item ? item.answer : null });
+    next.set(key, {
+      ...next.get(key),
+      sent: "answer" in item ? item.answer : null,
+      sentMessageId: messageId,
+    });
   }
   return next;
 }
@@ -994,13 +1004,37 @@ export function withBotAnswersSent(drafts: BotQuestionDrafts, batch: BotAnswerBa
 export function withoutBotAnswersSent(drafts: BotQuestionDrafts, keys: Iterable<string>) {
   const next = new Map(drafts);
   for (const key of keys) {
-    const { sent: _sent, ...picks } = next.get(key) ?? {};
+    const { sent: _sent, sentMessageId: _sentMessageId, ...picks } = next.get(key) ?? {};
     next.set(key, picks);
   }
   return next;
 }
 
 export type BotQuestionDrafts = ReadonlyMap<string, BotQuestionDraft>;
+
+/**
+ * The questions whose sent answer the bot will never read. When the owner stops the bot, the
+ * server cancels a message the provider had not yet taken into the turn.
+ */
+export function droppedBotAnswerKeys(
+  drafts: BotQuestionDrafts,
+  rows: BotRows,
+): ReadonlyArray<string> {
+  const sent = new Set<string>();
+  for (const draft of drafts.values()) {
+    if (draft.sentMessageId !== undefined) sent.add(draft.sentMessageId);
+  }
+  if (sent.size === 0) return [];
+  const cancelled = new Set<string>();
+  for (const { item } of rows) {
+    if (item.type === "user_message" && item.status === "cancelled" && sent.has(item.messageId)) {
+      cancelled.add(item.messageId);
+    }
+  }
+  return [...drafts].flatMap(([key, draft]) =>
+    draft.sentMessageId !== undefined && cancelled.has(draft.sentMessageId) ? [key] : [],
+  );
+}
 
 export function pendingBotQuestionDrafts(
   drafts: BotQuestionDrafts,
@@ -1079,7 +1113,7 @@ export async function sendBotQuestionAnswers(input: {
   if (keys.some((key) => current.get(key)?.sent !== undefined)) return null;
 
   registry.set(sending, true);
-  registry.set(drafts, withBotAnswersSent(current, batch));
+  registry.set(drafts, withBotAnswersSent(current, batch, messageId));
   let delivered = false;
   try {
     const result = await input.startTurn({

@@ -13,6 +13,7 @@ import {
   botQuestionsFileRevision,
   botQuestionsWaiting,
   botTodoFileRevisionAtom,
+  droppedBotAnswerKeys,
   findBotQuestionMessage,
   isDeclinedBotQuestion,
   pendingBotQuestionDrafts,
@@ -44,7 +45,7 @@ import {
   MessageSquareTextIcon,
   SendIcon,
 } from "lucide-react";
-import { useContext, useId, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 
 import { jumpToBotMessage } from "../../botMessageJump";
 import { cn, newMessageId } from "../../lib/utils";
@@ -137,7 +138,7 @@ function useBotQuestionGroups(botRef: ScopedThreadRef | null) {
   const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
   const awaits = botAnswersAwaitRecord(groups, drafts);
   if (awaits !== awaitsRecord) setAwaitsRecord(awaits);
-  return { file, groups };
+  return { file, groups, drafts };
 }
 
 export function useBotQuestions(botRef: ScopedThreadRef) {
@@ -150,9 +151,19 @@ export function useBotQuestions(botRef: ScopedThreadRef) {
 export function useBotQuestionsByMessage(
   botRef: ScopedThreadRef | null,
 ): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
-  const { groups } = useBotQuestionGroups(botRef);
+  const { groups, drafts } = useBotQuestionGroups(botRef);
   const rows = useTimelineVisibleTurnItems(botRef);
   const history = useThreadHistory(botRef);
+  const setDrafts = useAtomSet(
+    botRef === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(botRef.environmentId),
+  );
+  const dropped = droppedBotAnswerKeys(drafts, rows).join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop makes the server cancel an answer the bot had not read; the drafts every view shares follow the thread.
+  useEffect(() => {
+    if (dropped !== "") {
+      setDrafts((current) => withoutBotAnswersSent(current, dropped.split("\n")));
+    }
+  }, [dropped, setDrafts]);
   if (groups === null) return NO_QUESTIONS_BY_MESSAGE;
   return botQuestionsByMessage({
     questions: orderBotQuestionsForTimeline(groups),

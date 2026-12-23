@@ -66,6 +66,7 @@ import {
   createBotTodoCloser,
   createBotTodoDeleteBatcher,
   deriveBotReviewSection,
+  droppedBotAnswerKeys,
   findBotTodoMessage,
   findReviewBotTodo,
   formatBotDeletedTodos,
@@ -1305,9 +1306,15 @@ describe("withBotAnswersSent", () => {
       ["1", { choice: "morning" }],
       ["2", { custom: "at noon" }],
     ]);
-    const locked = withBotAnswersSent(drafts, [{ question: first, answer: "morning" }]);
+    const sentId = MessageId.make("answers-1");
+    const locked = withBotAnswersSent(drafts, [{ question: first, answer: "morning" }], sentId);
     expect(botQuestionAnswer(first, locked.get("1"))).toBeNull();
     expect(botQuestionAnswer(second, locked.get("2"))).toBe("at noon");
+    // Stop cancels a message the bot had not read, which gives that question back.
+    const sentRow = (status: string) =>
+      [{ item: { type: "user_message", messageId: sentId, status } }] as never;
+    expect(droppedBotAnswerKeys(locked, sentRow("pending"))).toEqual([]);
+    expect(droppedBotAnswerKeys(locked, sentRow("cancelled"))).toEqual(["1"]);
     const unlocked = withoutBotAnswersSent(locked, ["1"]);
     expect(unlocked.get("1")).toEqual({ choice: "morning" });
   });
