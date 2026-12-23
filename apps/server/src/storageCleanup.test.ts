@@ -1940,6 +1940,74 @@ it.live("keeps nested submodule files protected by the current keep rule", () =>
   ),
 );
 
+it.live("removes a worktree whose submodules lost their work tree when the repository moved", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, child, command } = yield* submoduleCleanupFixture();
+      // Each submodule stores its work tree relative to the repository, at its old depth.
+      const volume = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-moved-" })}/volume`;
+      const moved = `${volume}/repo`;
+      yield* fs.makeDirectory(volume);
+      yield* fs.rename(repo, moved);
+      yield* fs.symlink(moved, repo);
+      expect((yield* Effect.exit(command(worktree, ["status", "--porcelain"])))._tag).toBe(
+        "Failure",
+      );
+
+      yield* fs.writeFileString(`${child}/tracked.txt`, "local edit\n");
+      expect(
+        (yield* service.runNow).entries.find((entry) => entry.path === worktree),
+      ).toMatchObject({ outcome: "kept", reason: expect.stringContaining("uncommitted changes") });
+      expect(yield* fs.readFileString(`${child}/tracked.txt`)).toBe("local edit\n");
+
+      yield* fs.writeFileString(`${child}/tracked.txt`, "original\n");
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(report.counts).toEqual({ removed: 1, kept: 0, failed: 0 });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
+it.live("removes a worktree whose folder Git says another account owns", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      let foreign = false;
+      const { service, fs, worktree, command } = yield* cleanupFixture().pipe(
+        Effect.provideService(GitVcsDriver.GitVcsDriver, {
+          ...git,
+          // Git's own test switch: a repository it finds from the folder has another owner.
+          execute: (input) =>
+            git.execute(
+              foreign && input.cwd.endsWith("/worktrees/feature")
+                ? { ...input, env: { ...input.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" } }
+                : input,
+            ),
+        }),
+      );
+      foreign = true;
+      // Trusting the folder would run the commands of whatever repository its `.git` file names.
+      const registered = yield* fs.readFileString(`${worktree}/.git`);
+      const other = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-other-" });
+      yield* command(other, ["init", "-b", "main"]);
+      yield* fs.writeFileString(`${worktree}/.git`, `gitdir: ${other}/.git\n`);
+      expect(
+        (yield* service.runNow).entries.find((entry) => entry.path === worktree),
+      ).toMatchObject({ outcome: "failed", reason: expect.stringContaining("dubious ownership") });
+
+      yield* fs.writeFileString(`${worktree}/.git`, registered);
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
 it.live("keeps unpushed submodule history after checkout and deinitialization", () =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -3857,7 +3925,7 @@ describe("storage cleanup reports and local file policies", () => {
   it.live("reports git failures without aborting the remaining categories", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, worktree, command, enableFiles } = yield* cleanupFixture();
+        const { service, fs, worktree, command, enableFiles, setPolicy } = yield* cleanupFixture();
         enableFiles();
         yield* command(worktree, ["worktree", "lock", worktree]);
         const report = yield* service.runNow;
@@ -3868,6 +3936,26 @@ describe("storage cleanup reports and local file policies", () => {
           "browser-artifacts",
           "logs",
         ]);
+
+        // The reason is the one Git or the file system gave, not only that something failed.
+        yield* command(worktree, ["worktree", "unlock", worktree]);
+        setPolicy("tracked-changes");
+        const held = `${worktree}/dist`;
+        yield* fs.makeDirectory(held);
+        yield* fs.writeFileString(`${held}/build.js`, "built\n");
+        yield* fs.chmod(held, 0o555);
+        yield* Effect.addFinalizer(() => fs.chmod(held, 0o755).pipe(Effect.ignore));
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "failed",
+          reason: expect.stringMatching(/failed to delete '.+': Error: EACCES/),
+        });
+        yield* fs.chmod(held, 0o755);
+        const index = `${(yield* command(worktree, ["rev-parse", "--absolute-git-dir"])).stdout.trim()}/index`;
+        yield* fs.writeFileString(index, "not an index".repeat(8));
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "failed",
+          reason: expect.stringContaining("index file corrupt"),
+        });
       }),
     ),
   );

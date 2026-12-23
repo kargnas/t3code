@@ -88,9 +88,11 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
     [child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
     { concurrency: 2 },
   );
-  return exitCode === 0
-    ? undefined
-    : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
+  if (exitCode === 0) return undefined;
+  const output = stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
+  // Node prints an uncaught error as `Error: <message>`, ahead of a stack that can fill the tail.
+  const thrown = /^\w*Error: .+/m.exec(stderr)?.[0].trim().slice(0, 1000);
+  return { why: thrown ?? `exited with code ${exitCode}`, output };
 }, Effect.scoped);
 
 /**
@@ -306,7 +308,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
-  if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
+  if (folderFailure !== undefined)
+    return yield* refuse(
+      `failed to delete '${worktreePath}': ${folderFailure.why}`,
+      folderFailure.output,
+    );
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.

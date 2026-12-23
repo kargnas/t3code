@@ -1501,8 +1501,10 @@ const NS_WINDOW_BELOW = -1;
 const NS_VIEW_TOP_PINNED = 8n;
 const NS_VIEW_WIDTH_SIZABLE_TOP_PINNED = 2n | 8n;
 const NS_VIEW_WIDTH_AND_HEIGHT_SIZABLE = 2n | 16n;
-// IgnoresCycle | FullScreenAuxiliary.
-const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 64n | 256n;
+// Managed | IgnoresCycle | FullScreenAuxiliary. AppKit lets a window above the normal level follow
+// the active app to another Space unless it is managed, and Chromium adds that bit on each level
+// change, so without it here only the panel's window whose level changes would stay.
+const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 4n | 64n | 256n;
 const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE = 2n;
 
 /**
@@ -1939,6 +1941,21 @@ export async function attachFloatingBotNativeGlass(
     attachLayerGlass(historyWindow, platform, "history", loadRuntime),
     attachLayerGlass(dockWindow, platform, "dock", loadRuntime, historyWindow),
   ]);
+  // Mission Control shows two windows, and a drag there moves only one to another Space. The one on
+  // the Space in view brings the other to it.
+  const reunite = () => {
+    if (historyWindow.isDestroyed() || dockWindow.isDestroyed()) return;
+    if (!historyWindow.isVisible() || !dockWindow.isVisible()) return;
+    const historyHere = history.isOnActiveSpace();
+    const dockHere = dock.isOnActiveSpace();
+    if (historyHere && dockHere === false) dockWindow.showInactive();
+    if (dockHere && historyHere === false) historyWindow.showInactive();
+  };
+  for (const window of [historyWindow, dockWindow]) {
+    window.on("show", reunite);
+    window.on("hide", reunite);
+    window.on("focus", reunite);
+  }
   return {
     ...history,
     canBridgeTopResize: history.canBridgeTopResize && dock.canBridgeTopResize,
@@ -2018,6 +2035,14 @@ async function attachLayerGlass(
     // Electron's `type: "panel"` already sets NSWindowStyleMaskNonactivatingPanel; mutating
     // styleMask after creation trips Electron's NativeWidgetNSWindowBridge check.
     rt.msgSendVoidBool(nsWindow, rt.sel("setHidesOnDeactivate:"), false);
+    // Electron's panel is no NSPanel, whose init also tells the window server that a press does not
+    // activate the app. Untold, it announces an activation with each one, and meanwhile AppKit finds
+    // no window to take the keys from. After a press on the conversation the composer then still
+    // counts as having them, and AppKit never gives them back to it.
+    const preventsActivation = rt.sel("_setPreventsActivation:");
+    if (rt.msgSendBoolPtr(nsWindow, rt.sel("respondsToSelector:"), preventsActivation)) {
+      rt.msgSendVoidBool(nsWindow, preventsActivation, true);
+    }
     rt.msgSendVoidBool(nsWindow, rt.sel("setOpaque:"), false);
     rt.msgSendVoidBool(nsWindow, rt.sel("setHasShadow:"), false);
     rt.msgSendVoidUInt64(
