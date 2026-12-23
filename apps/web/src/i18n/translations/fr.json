@@ -1373,6 +1373,26 @@
       }
     ]
   ],
+  "265b5d1a41a90571": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Réaction à ", ["count"], " message"],
+        "other": ["Réaction à ", ["count"], " messages"]
+      }
+    ]
+  ],
+  "3415a7e759e0fd1e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de réaction à ", ["count"], " message"],
+        "other": ["Tentative de réaction à ", ["count"], " messages"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -10242,6 +10262,8 @@
   ],
   "9bbecec926c3b695": "Réessayer",
   "de5331276861cb54": "Copier le message",
+  "09d23c747a71d5ff": "Impossible d’enregistrer la réaction",
+  "83cdb30f624db7c0": "Plus",
   "936c4ae43772d524": "Répondre à ce message",
   "aec637a3754272ed": "Le message d’origine n’est plus disponible.",
   "340292788a21259a": "Impossible de charger le message d’origine",
@@ -14794,6 +14816,9 @@
   "b6ab66822bbf16ae": "Impossible d’enregistrer la réaction",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Ajouter une réaction",
+  "c8c4fcb48bc304c3": ["Vous avez réagi avec ", ["emoji"], ". Appuyez pour retirer la réaction."],
+  "676a7ddff1603600": ["Vous avez réagi avec ", ["emoji"]],
+  "832df0d5dc8a9c6e": ["Le bot a réagi avec ", ["emoji"]],
   "0a1e46afca4b6be6": "Rouvrir",
   "fa70d2a49fb3a393": "Résoudre",
   "704006c1c712ddb9": "Abandonner ce commentaire",

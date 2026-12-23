@@ -60,6 +60,7 @@ import {
 } from "@t3tools/shared/t3McpToolPresentation";
 import { resolveT3McpToolPresentation } from "@t3tools/shared/t3McpToolPresentationCopy";
 import type {
+  BotMessageReaction,
   ChatAttachment,
   EnvironmentId,
   MessageId,
@@ -228,6 +229,7 @@ type RawThreadFeedEntry = (
       readonly itemId: TurnItemId;
       readonly text: string;
       readonly botMessage?: BotSentMessageMeta | undefined;
+      readonly reactions?: ReadonlyArray<BotMessageReaction> | undefined;
     }
   | {
       readonly type: "mcp-app";
@@ -3793,6 +3795,7 @@ export function buildThreadFeed(
         itemId: item.id,
         text: sentMessage,
         ...(botMessage !== undefined ? { botMessage } : {}),
+        ...(item.reactions !== undefined ? { reactions: item.reactions } : {}),
       };
       projectedEntriesCache.set(row, {
         attemptId,

@@ -6,7 +6,12 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { isBotThreadId, MessageId, TurnItemId } from "@t3tools/contracts";
+import {
+  isBotThreadId,
+  MessageId,
+  type OrchestrationV2TurnItem,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
@@ -26,6 +31,7 @@ import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { MessageReactButton, MessageReactionChips, useReactToBotMessage } from "./MessageReactions";
 import { MessageReplyButton, useTimelineMessageReply } from "./MessageReply";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -53,7 +59,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
-  const { menu } = useTimelineMessageReply(
+  const reactions = row.projectedItem?.item.reactions;
+  const { menu, react } = useTimelineMessageReply(
     row.projectedItem && !row.message.streaming
       ? {
           author: "assistant",
@@ -63,6 +70,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         }
       : null,
     text,
+    row.projectedItem?.item.status === "completed" ? { current: reactions } : null,
   );
 
   return (
@@ -128,6 +136,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        <MessageReactionChips
+          reactions={reactions}
+          onReact={react?.onReact ?? null}
+          className="mt-1.5"
+        />
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (
@@ -180,14 +193,25 @@ export function SentMessageTimelineRow({
   const ctx = use(TimelineRowCtx);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const botMessage = row.botMessage;
-  const { reply, menu } = useTimelineMessageReply(
+  // The settled text takes a final message's place when its turn ends, so that takes the reaction.
+  const settles = botMessage?.final === true && use(TimelineRowActivityCtx).isWorking;
+  const { reply, menu, react } = useTimelineMessageReply(
     { author: "assistant", itemId: TurnItemId.make(row.id), messageId: row.id, text: row.text },
     row.text,
+    settles ? null : { current: row.reactions },
   );
-  const replyButton = reply && (
+  const replyButton = (reply || react) && (
     <span className="flex opacity-0 transition-opacity duration-200 group-hover/sent:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
-      <MessageReplyButton onReply={reply} />
+      {reply && <MessageReplyButton onReply={reply} />}
+      {react && <MessageReactButton reactions={react.current} onReact={react.onReact} />}
     </span>
+  );
+  const reactionChips = (
+    <MessageReactionChips
+      reactions={row.reactions}
+      onReact={react?.onReact ?? null}
+      className="mt-1.5"
+    />
   );
 
   if (botMessage && !botMessage.final) {
@@ -224,6 +248,7 @@ export function SentMessageTimelineRow({
                 onImageExpand={ctx.onImageExpand}
               />
             </AssistantCitationSource>
+            {reactionChips}
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </div>
           {replyButton}
@@ -261,6 +286,7 @@ export function SentMessageTimelineRow({
           onImageExpand={ctx.onImageExpand}
         />
       </AssistantCitationSource>
+      {reactionChips}
       {botMessage ? (
         <div className="mt-1.5">
           <div className="flex items-center gap-2 text-xs tabular-nums">
@@ -415,6 +441,11 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {projectedItem?.item.type === "assistant_message" &&
+      projectedItem.item.status === "completed" &&
+      !projectedItem.item.streaming ? (
+        <AssistantReactButton item={projectedItem.item} />
+      ) : null}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton
           id={`${ctx.routeThreadKey}:${message.id}`}
@@ -453,6 +484,20 @@ function AssistantMessageMeta({
       </div>
       {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
     </div>
+  );
+}
+
+function AssistantReactButton({
+  item,
+}: {
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>;
+}) {
+  const reactToMessage = useReactToBotMessage(use(TimelineRowCtx).threadRef);
+  return reactToMessage === null ? null : (
+    <MessageReactButton
+      reactions={item.reactions}
+      onReact={(emoji, removed) => reactToMessage(item.id, emoji, removed)}
+    />
   );
 }
 

@@ -1557,6 +1557,30 @@
       }
     ]
   ],
+  "265b5d1a41a90571": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zareagowano na ", ["count"], " wiadomości"],
+        "many": ["Zareagowano na ", ["count"], " wiadomości"],
+        "one": ["Zareagowano na ", ["count"], " wiadomość"],
+        "other": ["Zareagowano na ", ["count"], " wiadomości"]
+      }
+    ]
+  ],
+  "3415a7e759e0fd1e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zareagować na ", ["count"], " wiadomości"],
+        "many": ["Próbowano zareagować na ", ["count"], " wiadomości"],
+        "one": ["Próbowano zareagować na ", ["count"], " wiadomość"],
+        "other": ["Próbowano zareagować na ", ["count"], " wiadomości"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -11185,6 +11209,8 @@
   ],
   "9bbecec926c3b695": "Ponów",
   "de5331276861cb54": "Kopiuj wiadomość",
+  "09d23c747a71d5ff": "Nie udało się zapisać reakcji",
+  "83cdb30f624db7c0": "Więcej",
   "936c4ae43772d524": "Odpowiedz na tę wiadomość",
   "aec637a3754272ed": "Oryginalna wiadomość nie jest już dostępna.",
   "340292788a21259a": "Nie udało się wczytać oryginalnej wiadomości",
@@ -15954,6 +15980,9 @@
   "b6ab66822bbf16ae": "Nie udało się zapisać reakcji",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Dodaj reakcję",
+  "c8c4fcb48bc304c3": ["Twoja reakcja: ", ["emoji"], ". Naciśnij, aby ją usunąć."],
+  "676a7ddff1603600": ["Twoja reakcja: ", ["emoji"]],
+  "832df0d5dc8a9c6e": ["Reakcja bota: ", ["emoji"]],
   "0a1e46afca4b6be6": "Cofnij rozwiązanie",
   "fa70d2a49fb3a393": "Rozwiąż",
   "704006c1c712ddb9": "Odrzuć ten komentarz",

@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  type BotMessageReaction,
   hasAnyThreadDeliveryStatus,
   type MessageId,
   type OrchestrationMessageContext,
@@ -58,6 +59,8 @@ export type FloatingBotBubble =
       readonly attachments: ReadonlyArray<ChatAttachment>;
       /** The records the text's references name, such as an attached image or file. */
       readonly context?: OrchestrationMessageContext;
+      /** What the bot put on the message. */
+      readonly reactions?: ReadonlyArray<BotMessageReaction>;
       readonly pending: boolean;
       readonly createdAt: string;
     }
@@ -69,6 +72,10 @@ export type FloatingBotBubble =
       readonly text: string;
       readonly streaming: boolean;
       readonly botMessage?: BotSentMessageMeta;
+      /** What the user put on the message. */
+      readonly reactions?: ReadonlyArray<BotMessageReaction>;
+      /** The stored message a reaction of the user goes on; absent on what takes none. */
+      readonly reactionItemId?: TurnItemId;
       readonly mediaSizes?: OrchestrationV2MessageMediaSizes;
       readonly createdAt: string;
     }
@@ -191,6 +198,7 @@ export function deriveFloatingBotBubbles(input: {
           text: presentation.text,
           attachments: item.attachments ?? [],
           ...(item.context !== undefined ? { context: item.context } : {}),
+          ...(item.reactions !== undefined ? { reactions: item.reactions } : {}),
           pending: false,
           createdAt,
         })),
@@ -211,6 +219,8 @@ export function deriveFloatingBotBubbles(input: {
           text: item.text,
           streaming: false,
           botMessage: meta,
+          ...(item.reactions !== undefined ? { reactions: item.reactions } : {}),
+          ...(item.status === "completed" && !item.streaming ? { reactionItemId: item.id } : {}),
           ...(item.mediaSizes !== undefined ? { mediaSizes: item.mediaSizes } : {}),
           createdAt: DateTime.formatIso(item.updatedAt),
         })),
@@ -239,6 +249,8 @@ export function deriveFloatingBotBubbles(input: {
             ...(botSent !== undefined
               ? { botMessage: { emotion: botSent.emotion?.label, final: botSent.final } }
               : {}),
+            ...(item.reactions !== undefined ? { reactions: item.reactions } : {}),
+            reactionItemId: item.id,
             createdAt,
           };
         }),

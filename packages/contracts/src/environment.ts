@@ -278,6 +278,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadBulkArchiveBatches: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.getBotTokenUsage`, the bot room's token usage by source. */
   botTokenUsage: Schema.optionalKey(Schema.Boolean),
+  /** Serves `bot.setMessageReaction` and keeps emoji reactions on the bot conversation's messages. */
+  botMessageReactions: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.refreshThreadDeliveryStatus`, which classifies a thread's status labels again. */
   threadDeliveryStatusRefresh: Schema.optionalKey(Schema.Boolean),
   /** Follows the relay's signed mint key manifests; older servers trust only the key pinned at link. */

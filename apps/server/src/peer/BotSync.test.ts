@@ -21,6 +21,8 @@ import {
   TurnItemId,
   botThreadId,
   EventId,
+  type BotMessageReaction,
+  type BotSyncResult,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
   type ResponseContextRecord,
@@ -44,6 +46,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as BotMessageReactions from "../orchestration-v2/BotMessageReactions.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -856,6 +859,87 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
     expect(pendingRuns[0]!.text).toBe("Continue deployment checklist");
     expect(Option.isSome(Option.some(pendingRuns[0]!.key))).toBe(true);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("carries reactions on synced messages to the other device, removals included", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const left = yield* open(
+      yield* fs.realPath(yield* fs.makeTempDirectoryScoped()),
+      a.environmentId,
+      () => Effect.die("unused"),
+    );
+    const right = yield* open(
+      yield* fs.realPath(yield* fs.makeTempDirectoryScoped()),
+      b.environmentId,
+      () => Effect.die("unused"),
+      false,
+    );
+    yield* left.say(1, "Deploy it");
+    yield* left.say(2, "Deployed.", "assistant");
+    const compare = (to: typeof left, from: typeof left, reactions?: BotSyncResult["reactions"]) =>
+      to.replica.receive({
+        type: "compare",
+        from: from === left ? a.environmentId : b.environmentId,
+        to: to === left ? a.environmentId : b.environmentId,
+        known: [],
+        files: [],
+        ...(reactions === undefined ? {} : { reactions }),
+      });
+    yield* right.replica.append(a.environmentId, (yield* compare(left, right)).messages);
+
+    const react = Effect.fn("test.react")(function* (
+      device: typeof left,
+      text: string,
+      reaction: Omit<BotMessageReaction, "at">,
+    ) {
+      const store = Context.get(device.context, ProjectionStore.ProjectionStoreV2);
+      const threadId = botThreadId(device === left ? a.environmentId : b.environmentId);
+      const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"]);
+      const item = turnItems.find((entry) => "text" in entry && entry.text === text)!;
+      yield* BotMessageReactions.mergeIntoMessages(
+        {
+          store,
+          sink: Context.get(device.context, EventSink.EventSinkV2),
+          commands: Context.get(device.context, ThreadCommandExecutor.ThreadCommandExecutor),
+        },
+        {
+          threadId,
+          strict: true,
+          entries: [
+            {
+              itemId: item.id,
+              reactions: [{ ...reaction, at: DateTime.formatIso(yield* DateTime.now) }],
+            },
+          ],
+        },
+      );
+    });
+    const shown = (device: typeof left) =>
+      Context.get(device.context, ProjectionStore.ProjectionStoreV2)
+        .getThreadRecords(botThreadId(device === left ? a.environmentId : b.environmentId), [
+          "turnItems",
+        ])
+        .pipe(
+          Effect.map(({ turnItems }) =>
+            turnItems.flatMap((item) =>
+              (item.reactions ?? []).flatMap(({ emoji, by, removed }) =>
+                removed === true ? [] : [`${"text" in item ? item.text : ""}: ${by} ${emoji}`],
+              ),
+            ),
+          ),
+        );
+
+    yield* react(left, "Deploy it", { emoji: "👌", by: "bot" });
+    yield* react(left, "Deployed.", { emoji: "👍", by: "user" });
+    yield* compare(right, left, (yield* compare(left, right)).reactions);
+    expect(yield* shown(right)).toEqual(["Deploy it: bot 👌", "Deployed.: user 👍"]);
+
+    // The user takes the reaction off on the other device; the removal travels back.
+    yield* react(right, "Deployed.", { emoji: "👍", by: "user", removed: true });
+    yield* compare(left, right, (yield* compare(right, left)).reactions);
+    expect(yield* shown(left)).toEqual(["Deploy it: bot 👌"]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it("resolves leadership by monotonic epoch and prevents false promotion after standby sleep", () => {

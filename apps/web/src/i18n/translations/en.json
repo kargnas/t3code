@@ -1338,6 +1338,26 @@
       }
     ]
   ],
+  "265b5d1a41a90571": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reacted to ", ["count"], " message"],
+        "other": ["Reacted to ", ["count"], " messages"]
+      }
+    ]
+  ],
+  "3415a7e759e0fd1e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to react to ", ["count"], " message"],
+        "other": ["Tried to react to ", ["count"], " messages"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -10018,6 +10038,8 @@
   ],
   "9bbecec926c3b695": "Retry",
   "de5331276861cb54": "Copy message",
+  "09d23c747a71d5ff": "Could not save the reaction",
+  "83cdb30f624db7c0": "More",
   "936c4ae43772d524": "Reply to this message",
   "aec637a3754272ed": "The original message is no longer available.",
   "340292788a21259a": "Could not load the original message",
@@ -14531,6 +14553,9 @@
   "b6ab66822bbf16ae": "The reaction could not be saved",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Add a reaction",
+  "c8c4fcb48bc304c3": ["You reacted with ", ["emoji"], ". Press to remove it."],
+  "676a7ddff1603600": ["You reacted with ", ["emoji"]],
+  "832df0d5dc8a9c6e": ["The bot reacted with ", ["emoji"]],
   "0a1e46afca4b6be6": "Unresolve",
   "fa70d2a49fb3a393": "Resolve",
   "704006c1c712ddb9": "Discard this comment",

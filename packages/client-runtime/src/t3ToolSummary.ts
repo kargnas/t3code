@@ -1159,6 +1159,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "send-reaction": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Reacted to ${{ count }} message`,
+                other: part`Reacted to ${{ count }} messages`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to react to ${{ count }} message`,
+                other: part`Tried to react to ${{ count }} messages`,
+              },
+            )}`,
+          );
+      break;
+    }
     // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
     case "feedback": {
       const count = selected.length;

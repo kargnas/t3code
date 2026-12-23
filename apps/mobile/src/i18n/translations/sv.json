@@ -5857,6 +5857,26 @@
       }
     ]
   ],
+  "265b5d1a41a90571": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reagerade på ", ["count"], " meddelande"],
+        "other": ["Reagerade på ", ["count"], " meddelanden"]
+      }
+    ]
+  ],
+  "3415a7e759e0fd1e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte reagera på ", ["count"], " meddelande"],
+        "other": ["Försökte reagera på ", ["count"], " meddelanden"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -12702,6 +12722,10 @@
   ],
   "22061afc7cad5f74": "Adressen till sidan som webbläsaren öppnade",
   "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
+  "676a7ddff1603600": ["Du reagerade med ", ["emoji"]],
+  "832df0d5dc8a9c6e": ["Boten reagerade med ", ["emoji"]],
+  "22a06bfdd4b7d7fc": "Tar bort din reaktion",
+  "83cdb30f624db7c0": "Fler",
   "936c4ae43772d524": "Svara på det här meddelandet",
   "800b2c4ff37131b5": "Svar på ditt meddelande",
   "802c43db88012ef2": "Svar till boten",
@@ -14796,6 +14820,7 @@
   ],
   "99f2e82d703c209d": [["label"], ", arbetar"],
   "8d7f717587d4fea0": "Öppna boten",
+  "09d23c747a71d5ff": "Det gick inte att spara reaktionen",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Välj botens dator",
   "5dbdbf91e2cddabd": "Kunde inte starta boten",

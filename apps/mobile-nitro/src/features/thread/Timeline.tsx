@@ -48,6 +48,7 @@ import {
 import {
   type AssistantCitation,
   type BotEmotionLabel,
+  type BotMessageReaction,
   type ChatAttachment,
   type EnvironmentId,
   isThreadMoveMessage,
@@ -58,6 +59,7 @@ import {
   type ScopedThreadRef,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
+import { shownBotMessageReactions } from "@t3tools/shared/botMessageReactions";
 import { formatBotMessageInspectorText, type BotSentMessageMeta } from "@t3tools/shared/toolOutput";
 import {
   assistantCitationLabel,
@@ -882,6 +884,7 @@ const UserMessage = memo(function UserMessage(props: {
             modelSwitch={modelSwitch}
           />
         ) : null}
+        <MessageReactions reactions={message.projectedItem?.item.reactions} end />
         <View layout={USER_META_LAYOUT}>
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
@@ -952,6 +955,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           />
         ),
       )}
+      <MessageReactions reactions={message.projectedItem?.item.reactions} />
       {props.showMeta ? (
         <View>
           <View layout={ASSISTANT_META_LAYOUT}>
@@ -2159,6 +2163,40 @@ function BotEmotionDot(props: {
   );
 }
 
+const REACTIONS_LAYOUT = { flexDirection: "row", flexWrap: "wrap", gap: 4 } as const;
+const REACTIONS_END_LAYOUT = { ...REACTIONS_LAYOUT, justifyContent: "flex-end" } as const;
+const REACTION_CHIP_LAYOUT = {
+  minWidth: 34,
+  height: 26,
+  paddingHorizontal: 7,
+  alignItems: "center",
+  justifyContent: "center",
+  borderWidth: 1,
+} as const;
+
+/** The emoji on a message of the bot's conversation; this client only shows them. */
+function MessageReactions(props: {
+  readonly reactions: ReadonlyArray<BotMessageReaction> | undefined;
+  readonly end?: boolean;
+}) {
+  const theme = useTheme();
+  const shown = shownBotMessageReactions(props.reactions);
+  if (shown.length === 0) return null;
+  return (
+    <View layout={props.end ? REACTIONS_END_LAYOUT : REACTIONS_LAYOUT}>
+      {shown.map((reaction) => (
+        <View
+          key={`${reaction.by}:${reaction.emoji}`}
+          layout={REACTION_CHIP_LAYOUT}
+          style={{ borderColor: theme.border, cornerRadius: 999 }}
+        >
+          <Text fontSize={13}>{reaction.emoji}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function BotEmotionInspector(props: { readonly meta: BotSentMessageMeta }) {
   const theme = useTheme();
   return (
@@ -2206,6 +2244,7 @@ function SentMessageEntry(props: {
                 text={entry.text}
               />
             </View>
+            <MessageReactions reactions={entry.reactions} />
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </View>
         </View>
@@ -2222,6 +2261,7 @@ function SentMessageEntry(props: {
         onCite={onCite}
         text={entry.text}
       />
+      <MessageReactions reactions={entry.reactions} />
       {botMessage || hasText ? (
         <View>
           <View layout={ASSISTANT_META_LAYOUT}>

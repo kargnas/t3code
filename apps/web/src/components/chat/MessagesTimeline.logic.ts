@@ -65,6 +65,7 @@ import {
 } from "../../session-logic";
 import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../../types";
 import {
+  type BotMessageReaction,
   idleCompactionOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
@@ -757,6 +758,7 @@ type MessagesTimelineRowContent =
       runId?: RunId | null;
       text: string;
       botMessage?: BotSentMessageMeta | undefined;
+      reactions?: ReadonlyArray<BotMessageReaction> | undefined;
       followsBotUpdate?: boolean;
     }
   | {
@@ -2759,6 +2761,7 @@ export function deriveMessagesTimelineRows(
         runId: timelineEntry.runId,
         text: timelineEntry.text,
         ...(timelineEntry.botMessage !== undefined ? { botMessage: timelineEntry.botMessage } : {}),
+        ...(timelineEntry.reactions !== undefined ? { reactions: timelineEntry.reactions } : {}),
       });
       continue;
     }
@@ -3449,6 +3452,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.runId === bs.runId &&
         a.text === bs.text &&
         sameBotSentMessageMeta(a.botMessage, bs.botMessage) &&
+        a.reactions === bs.reactions &&
         a.followsBotUpdate === bs.followsBotUpdate
       );
     }

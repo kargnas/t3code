@@ -1,4 +1,5 @@
 import { BotEmotionLabel, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { SEND_REACTION_TOOL_NAME } from "@t3tools/shared/botMessageReactions";
 import {
   SEND_MESSAGE_TOOL_NAME,
   SEND_TO_USER_MAX_LENGTH,
@@ -7,6 +8,7 @@ import {
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as BotMessageReactions from "../../../orchestration-v2/BotMessageReactions.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -78,4 +80,42 @@ const SendMessageTool = Tool.make(SEND_MESSAGE_TOOL_NAME, {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.botMainThreadOnly)
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
-export const MessageToolkit = Toolkit.make(SendToUserTool, SendMessageTool);
+const SendReactionTool = Tool.make(SEND_REACTION_TOOL_NAME, {
+  description:
+    "Put one emoji on a message the user wrote in this bot conversation. They see it under their message. Use it where an emoji says it all, such as 👌 for a task you have taken on or ✅ for one you finished. A turn may end with a reaction alone: after the call succeeds, end your turn without `send_message` unless you also have something to tell the user. The same emoji on the same message stays one.",
+  parameters: Schema.Struct({
+    emoji: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32)).annotate({
+      description: "One emoji, such as 👌, 👍, ✅, 👀, 🙏 or ❤️.",
+    }),
+    target: Schema.optional(Schema.Literals(["turn_start", "latest", "latest_unreacted"])).annotate(
+      {
+        description:
+          "Which message of the user. `turn_start` (default) is the one that started this turn. `latest` is the newest one, such as a message that arrived while you worked. `latest_unreacted` is the newest one of this turn you have not reacted to, so repeated calls reach each message that arrived.",
+      },
+    ),
+  }),
+  success: Schema.Struct({
+    reaction: Schema.Struct({
+      emoji: Schema.String,
+      /** The opening of the user's message, so the bot can tell which one it reached. */
+      onMessage: Schema.String,
+    }),
+    message: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    BotMessageReactions.BotMessageReactions,
+  ],
+})
+  .annotate(Tool.Title, "React to a user message")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botMainThreadOnly)
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
+
+export const MessageToolkit = Toolkit.make(SendToUserTool, SendMessageTool, SendReactionTool);

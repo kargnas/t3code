@@ -1373,6 +1373,26 @@
       }
     ]
   ],
+  "265b5d1a41a90571": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Auf ", ["count"], " Nachricht reagiert"],
+        "other": ["Auf ", ["count"], " Nachrichten reagiert"]
+      }
+    ]
+  ],
+  "3415a7e759e0fd1e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, auf ", ["count"], " Nachricht zu reagieren"],
+        "other": ["Versucht, auf ", ["count"], " Nachrichten zu reagieren"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -10264,6 +10284,8 @@
   ],
   "9bbecec926c3b695": "Wiederholen",
   "de5331276861cb54": "Nachricht kopieren",
+  "09d23c747a71d5ff": "Die Reaktion konnte nicht gespeichert werden",
+  "83cdb30f624db7c0": "Mehr",
   "936c4ae43772d524": "Auf diese Nachricht antworten",
   "aec637a3754272ed": "Die ursprüngliche Nachricht ist nicht mehr verfügbar.",
   "340292788a21259a": "Die ursprüngliche Nachricht konnte nicht geladen werden",
@@ -14803,6 +14825,13 @@
   "b6ab66822bbf16ae": "Die Reaktion konnte nicht gespeichert werden",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Reaktion hinzufügen",
+  "c8c4fcb48bc304c3": [
+    "Du hast mit ",
+    ["emoji"],
+    " reagiert. Drücken, um die Reaktion zu entfernen."
+  ],
+  "676a7ddff1603600": ["Du hast mit ", ["emoji"], " reagiert"],
+  "832df0d5dc8a9c6e": ["Der Bot hat mit ", ["emoji"], " reagiert"],
   "0a1e46afca4b6be6": "Wieder öffnen",
   "fa70d2a49fb3a393": "Auflösen",
   "704006c1c712ddb9": "Diesen Kommentar verwerfen",

@@ -73,6 +73,7 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { MessageReactionChips } from "./MessageReactions";
 import { BotReplyQuote, MessageReplyButton, useTimelineMessageReply } from "./MessageReply";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -1443,6 +1444,7 @@ function UserTimelineRow({
           </div>
         ) : null}
       </div>
+      <MessageReactionChips reactions={sentItem?.reactions} onReact={null} className="me-1" />
       <UserMessageProjectedStatus row={row} />
       {note ? (
         <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">

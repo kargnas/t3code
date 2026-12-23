@@ -537,7 +537,13 @@ import {
   SourceControlSignInPrompt,
   SourceControlSignInResult,
 } from "./sourceControl.ts";
-import { BotCloseTodosError, BotCloseTodosInput, BotCloseTodosResult } from "./botSync.ts";
+import {
+  BotCloseTodosError,
+  BotCloseTodosInput,
+  BotCloseTodosResult,
+  BotMessageReactionError,
+  BotSetMessageReactionInput,
+} from "./botSync.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
@@ -554,6 +560,7 @@ export const WS_METHODS = {
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
   botCloseTodos: "bot.closeTodos",
+  botSetMessageReaction: "bot.setMessageReaction",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1900,6 +1907,11 @@ const WsBotCloseTodosRpc = Rpc.make(WS_METHODS.botCloseTodos, {
   error: Schema.Union([BotCloseTodosError, EnvironmentAuthorizationError]),
 });
 
+const WsBotSetMessageReactionRpc = Rpc.make(WS_METHODS.botSetMessageReaction, {
+  payload: BotSetMessageReactionInput,
+  error: Schema.Union([BotMessageReactionError, EnvironmentAuthorizationError]),
+});
+
 const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   payload: LaunchEditorInput,
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
@@ -2993,6 +3005,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsBotCloseTodosRpc,
+  WsBotSetMessageReactionRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

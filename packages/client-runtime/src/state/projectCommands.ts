@@ -305,6 +305,11 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: fileScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    setBotMessageReaction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bot:set-message-reaction",
+      tag: WS_METHODS.botSetMessageReaction,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,

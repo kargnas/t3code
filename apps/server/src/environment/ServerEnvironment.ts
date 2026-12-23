@@ -333,6 +333,7 @@ export const make = Effect.gen(function* () {
       threadBulkArchiveOlder: true,
       threadBulkArchiveBatches: true,
       botTokenUsage: true,
+      botMessageReactions: true,
       threadDeliveryStatusRefresh: true,
       htmlPreviewTheme: true,
       agentFeedback: true,

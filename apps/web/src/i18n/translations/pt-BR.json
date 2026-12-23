@@ -1368,6 +1368,26 @@
       }
     ]
   ],
+  "265b5d1a41a90571": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reagiu a ", ["count"], " mensagem"],
+        "other": ["Reagiu a ", ["count"], " mensagens"]
+      }
+    ]
+  ],
+  "3415a7e759e0fd1e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou reagir a ", ["count"], " mensagem"],
+        "other": ["Tentou reagir a ", ["count"], " mensagens"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -10212,6 +10232,8 @@
   ],
   "9bbecec926c3b695": "Tentar novamente",
   "de5331276861cb54": "Copiar mensagem",
+  "09d23c747a71d5ff": "Não foi possível salvar a reação",
+  "83cdb30f624db7c0": "Mais",
   "936c4ae43772d524": "Responder a esta mensagem",
   "aec637a3754272ed": "A mensagem original não está mais disponível.",
   "340292788a21259a": "Não foi possível carregar a mensagem original",
@@ -14762,6 +14784,9 @@
   "b6ab66822bbf16ae": "Não foi possível salvar a reação",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Adicionar uma reação",
+  "c8c4fcb48bc304c3": ["Você reagiu com ", ["emoji"], ". Pressione para remover a reação."],
+  "676a7ddff1603600": ["Você reagiu com ", ["emoji"]],
+  "832df0d5dc8a9c6e": ["O bot reagiu com ", ["emoji"]],
   "0a1e46afca4b6be6": "Marcar como não resolvida",
   "fa70d2a49fb3a393": "Resolver",
   "704006c1c712ddb9": "Descartar este comentário",
