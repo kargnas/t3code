@@ -2392,7 +2392,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               messageId={message.id}
               itemId={itemId}
               author="assistant"
-              readText={() => renderedText}
+              readText={() => userMessageReplyText({ text: renderedText, attachments })}
               labelled={cleanView}
               tintColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}

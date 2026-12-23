@@ -250,7 +250,8 @@ export function composerContentWithReply(
   );
   return {
     text: withReplyReference(text, replyTo),
-    context: { version: 1, records: [...records, replyTo] },
+    // A pasted or restored reply can still be a chip in the text; the message shows the first one.
+    context: { version: 1, records: [replyTo, ...records] },
   };
 }
 

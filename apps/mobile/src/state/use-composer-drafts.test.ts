@@ -1,5 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { responseContextRecord } from "@t3tools/client-runtime/message-reply";
+import { responseContextRecord, splitMessageReply } from "@t3tools/client-runtime/message-reply";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -918,6 +918,8 @@ describe("mobile composer drafts", () => {
       sent,
     )[draftKey];
     expect(kept).toMatchObject({ text: sent.text, replyTo: newer, context: sent.context });
+    const resent = composerContentWithReply(kept!.text, kept!.context, kept!.replyTo);
+    expect(splitMessageReply(resent.text, resent.context!.records).reply).toEqual(newer);
   });
 
   it("keeps one photo when its cut chip is pasted back into the draft", () => {

@@ -1859,6 +1859,7 @@ export function moveComposerDraftContent(from: string, to: string): void {
       text: source.text,
       attachments: source.attachments,
       ...(source.context === undefined ? {} : { context: source.context }),
+      ...(source.replyTo === undefined ? {} : { replyTo: source.replyTo }),
     });
     return clearComposerDraftContentState(moved, from);
   });

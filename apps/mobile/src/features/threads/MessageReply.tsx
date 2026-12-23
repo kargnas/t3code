@@ -57,7 +57,10 @@ export function ReplyToMessageButton(props: {
   if (startReply === null || itemId === undefined) return null;
   const label = m(msg("Reply to this message"));
   const onPress = () => {
-    const opening = messageReplyOpening(assistantCitationPlainText(props.readText(), m));
+    const text = props.readText();
+    // A message of only an image or a diagram has no words of its own, so its source stands in.
+    const opening =
+      messageReplyOpening(assistantCitationPlainText(text, m)) ?? messageReplyOpening(text);
     if (opening === null) return;
     void Haptics.selectionAsync();
     startReply(
@@ -255,6 +258,7 @@ export function ComposerReplyPreview(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={m(msg("Cancel reply"))}
+          hitSlop={6}
           disabled={props.disabled}
           onPress={props.onCancel}
           className="size-11 items-center justify-center active:opacity-60 disabled:opacity-40"

@@ -2,7 +2,11 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ResponseContextRecord, ScopedThreadRef } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 
-import { getQueuedRunEdit, queuedEditDraftKey } from "../../state/queued-run-edit";
+import {
+  getQueuedRunEdit,
+  isQueuedRunEditSaving,
+  queuedEditDraftKey,
+} from "../../state/queued-run-edit";
 import { requestComposerDraftFocus, setComposerDraftReply } from "../../state/use-composer-drafts";
 import { StartReplyContext } from "../threads/MessageReply";
 
@@ -13,7 +17,8 @@ export function BotMessageReplies(props: {
 }) {
   const threadKey = scopedThreadKey(props.botRef);
   const startReply = (reply: ResponseContextRecord) => {
-    const edit = getQueuedRunEdit(threadKey);
+    // A save in flight clears its draft, so a reply picked meanwhile is for the next message.
+    const edit = isQueuedRunEditSaving(threadKey) ? null : getQueuedRunEdit(threadKey);
     const draftKey = edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
     setComposerDraftReply(draftKey, reply);
     requestComposerDraftFocus(draftKey);
