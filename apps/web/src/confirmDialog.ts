@@ -1,6 +1,6 @@
 import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
 
-import { useThreadPopoutStore } from "./threadPopoutStore";
+import { focusedFloatingWindow, useThreadPopoutStore } from "./threadPopoutStore";
 
 type Confirmation = {
   readonly message: string;
@@ -85,6 +85,9 @@ export function confirmDialogsFor(view: Window) {
 }
 
 function workingWindow() {
+  const floating = focusedFloatingWindow();
+  // The composer's window lies over the conversation's and would cover a dialog there.
+  if (floating) return (floating.dock ?? floating).window;
   const { popouts, workingKey } = useThreadPopoutStore.getState();
   return popouts.find((popout) => popout.key === workingKey)?.window ?? globalThis.window;
 }
@@ -96,6 +99,8 @@ export function requestConfirmDialog(
   view = workingWindow(),
 ): Promise<boolean> | undefined {
   if (view?.closed) return undefined;
+  const dock = focusedFloatingWindow()?.dock;
+  if (dock && dock.window === view) void window.desktopBridge?.showFloatingBot?.();
   return confirmDialogsFor(view).request(message, options);
 }
 

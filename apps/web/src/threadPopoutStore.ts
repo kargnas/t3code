@@ -110,14 +110,31 @@ export function focusedThreadPopout(): ThreadPopout | undefined {
     .popouts.find((popout) => popout.window.document.hasFocus());
 }
 
-let focusedFloatingWindow: () => Window | undefined = () => undefined;
+/** One of the floating bot's windows. */
+export interface FloatingWindow {
+  readonly window: Window;
+  /** Holds `root` and `popups`. What is fixed inside is placed from its corner, not the window's. */
+  readonly box: HTMLElement;
+  readonly root: HTMLElement;
+  /** Where the window's menus, popovers, tooltips and dialogs mount. */
+  readonly popups: HTMLElement;
+  /** The composer's window, which lies over this one. */
+  readonly dock?: FloatingWindow;
+}
+
+let readFocusedFloatingWindow: () => FloatingWindow | undefined = () => undefined;
 
 /**
- * The floating bot store registers its window here. Importing that store from this one would put
+ * The floating bot store registers its windows here. Importing that store from this one would put
  * the bot state under every toast and pop-out user.
  */
-export function setFocusedFloatingWindow(read: () => Window | undefined): void {
-  focusedFloatingWindow = read;
+export function setFocusedFloatingWindow(read: () => FloatingWindow | undefined): void {
+  readFocusedFloatingWindow = read;
+}
+
+/** The floating bot's window that has the keyboard, if one does. */
+export function focusedFloatingWindow(): FloatingWindow | undefined {
+  return readFocusedFloatingWindow();
 }
 
 /**
@@ -127,7 +144,7 @@ export function setFocusedFloatingWindow(read: () => Window | undefined): void {
 export function focusedClipboard(): Clipboard {
   return (
     focusedThreadPopout()?.window.navigator ??
-    focusedFloatingWindow()?.navigator ??
+    focusedFloatingWindow()?.window.navigator ??
     navigator
   ).clipboard;
 }

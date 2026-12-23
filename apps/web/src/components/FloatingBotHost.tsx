@@ -65,6 +65,7 @@ import {
   computeFloatingBotOpenVisuals,
   computeFloatingBotStashVisuals,
   emptyFloatingBotGlassFrame,
+  FLOATING_BOT_DOCK_SELECTOR,
   FLOATING_BOT_SIDEBAR_GAP,
   FLOATING_BOT_WIDE_CONTENT_WIDTH,
   floatingBotFitWaitMs,
@@ -106,7 +107,6 @@ import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { FloatingBotComposer } from "./floatingBot/FloatingBotComposer";
 import {
-  FLOATING_BOT_DOCK_SELECTOR,
   FloatingBotCloseButton,
   FloatingBotDockBar,
   FloatingBotMenu,
