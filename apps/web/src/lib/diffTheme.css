@@ -128,3 +128,8 @@
     light-dark(var(--info-foreground), var(--diffs-modified-base))
   ) !important;
 }
+
+/* The viewer's size containers. index.css says what this rule prevents. */
+[data-code]::scroll-button(*) {
+  content: none;
+}
