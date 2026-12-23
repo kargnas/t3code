@@ -286,7 +286,7 @@ export async function apply(root: string, dir: string, changes: readonly BotChan
       throw new Error("Bot document changed during transfer");
     }
     if (current !== null) {
-      const backups = NodePath.join(dir, "bot-backups");
+      const backups = backupsDirectory(dir);
       await NodeFSP.mkdir(backups, { recursive: true, mode: 0o700 });
       const backup = NodePath.join(backups, `${digest(path)}-${NodeCrypto.randomUUID()}.bak`);
       await checkDirectory(backups);
@@ -300,6 +300,48 @@ export async function apply(root: string, dir: string, changes: readonly BotChan
       }
     }
     if (text !== null) await install(target, text, wantExec);
+  }
+}
+
+export const backupsDirectory = (stateDir: string) => NodePath.join(stateDir, "bot-backups");
+
+const BACKUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+// `<sha256 of the file's path>-<uuid>`: `.bak` for a document, `.sqlite` for the database.
+const BACKUP_NAME =
+  /^(?:diverged-)?([0-9a-f]{64})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(?:bak|sqlite)$/;
+
+/** Backups made more than seven days before `now`, without the newest backup of each file. */
+export function expiredBackups(
+  backups: ReadonlyArray<{ readonly name: string; readonly madeAt: number }>,
+  now: number,
+): string[] {
+  const byFile = Map.groupBy(backups, (backup) => BACKUP_NAME.exec(backup.name)?.[1]);
+  byFile.delete(undefined);
+  return [...byFile.values()].flatMap((ofFile) =>
+    ofFile
+      .toSorted((a, b) => a.madeAt - b.madeAt || (a.name < b.name ? -1 : 1))
+      .slice(0, -1)
+      .filter((backup) => backup.madeAt < now - BACKUP_RETENTION_MS)
+      .map((backup) => backup.name),
+  );
+}
+
+/** Deletes the expired backups of `stateDir`. A delete that fails is left for the next call. */
+export async function pruneBackups(stateDir: string, now: number): Promise<void> {
+  const dir = backupsDirectory(stateDir);
+  const safe = await checkDirectory(dir).then(
+    () => true,
+    () => false,
+  );
+  if (!safe) return;
+  const backups: Array<{ readonly name: string; readonly madeAt: number }> = [];
+  for (const name of await NodeFSP.readdir(dir).catch(() => [])) {
+    const stat = await NodeFSP.lstat(NodePath.join(dir, name)).catch(() => null);
+    // A document's backup is the renamed document, so only ctime tells when the backup was made.
+    if (stat?.isFile()) backups.push({ name, madeAt: stat.ctimeMs });
+  }
+  for (const name of expiredBackups(backups, now)) {
+    await NodeFSP.unlink(NodePath.join(dir, name)).catch(() => undefined);
   }
 }
 
