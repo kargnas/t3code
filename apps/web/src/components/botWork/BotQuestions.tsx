@@ -1,10 +1,8 @@
 import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-agents";
 import {
   BOT_QUESTIONS_FILE,
-  botMessageSourceId,
   botQuestionAnswersSendingAtom,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
@@ -59,7 +57,6 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { revealThreadPopout } from "../../threadPopoutStore";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -248,12 +245,7 @@ export function useBotQuestionMessageLinks(botRef: ScopedThreadRef, beforeJump?:
       return;
     }
     beforeJump?.();
-    revealThreadPopout(botRef);
-    jumpToBotMessage({
-      threadKey: scopedThreadKey(botRef),
-      itemId: item.id,
-      sourceId: botMessageSourceId(item),
-    });
+    jumpToBotMessage(botRef, item);
   };
   return (question: BotQuestion): QuestionMessageLink => ({
     locating: locating === botQuestionKey(question),

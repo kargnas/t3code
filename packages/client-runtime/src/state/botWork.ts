@@ -24,6 +24,16 @@ import { msg, type M } from "gt-i18n";
 import { errorDisplayMessage, type Marked } from "../errors/index.ts";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
+import {
+  botHistoryGapBetween,
+  foundBotMessage,
+  searchBotHistory,
+  type BotHistory,
+  type BotHistorySource,
+  type BotMessageSearch,
+  type BotMessageStep,
+  type BotRows,
+} from "./botHistorySearch.ts";
 import { threadKey } from "./entities.ts";
 import {
   delegatedChildIsWorking,
@@ -32,14 +42,10 @@ import {
 } from "./models.ts";
 import {
   isAtomCommandInterrupted,
-  runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "./runtime.ts";
-import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
-import type { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
 import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
-import { botReplyAssistantItemIdBySentItemId } from "./turnItemPresentation.ts";
 
 // The bot folder's hooks own these files. T3 reads them (and closes review to-dos directly via
 // `bot.closeTodos`), so a format it does not know shows as unreadable (to-dos, questions) or as no
@@ -82,6 +88,10 @@ const BotTodoRecord = Schema.Struct({
   autoCloseReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** Whether this parent summarizes related review to-dos. */
   reviewGroup: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  /** When a review to-do went to review. */
+  reviewedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The `send_message` call that told the user the result, by its `tool_use_id`. */
+  messageToolUseId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 type BotTodoRecord = typeof BotTodoRecord.Type;
 
@@ -104,6 +114,10 @@ export interface BotTodo {
   readonly autoCloseReason: string | null;
   /** True for a group of related review to-dos. */
   readonly reviewGroup: boolean;
+  /** When it went to review, or null when it did not or that is unrecorded. */
+  readonly reviewedAt: string | null;
+  /** The `send_message` call that told the user the result, or null when unrecorded. */
+  readonly messageToolUseId: string | null;
   /** A read-only ancestor shown to locate review items from another section. */
   readonly contextOnly?: true;
   /** The last added first. */
@@ -248,6 +262,8 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
         autoClosed: todoAutoClosed(record),
         autoCloseReason: todoAutoCloseReason(record),
         reviewGroup: record.reviewGroup === true,
+        reviewedAt: validTimestamp(record.reviewedAt),
+        messageToolUseId: record.messageToolUseId ?? null,
         children: (childrenOf.get(record.id) ?? []).flatMap(place).reverse(),
       },
     ];
@@ -1680,26 +1696,20 @@ export function createBotTodoDeleteBatcher(deps: BotTodoDeleteBatcherDeps) {
 const itemTime = (item: OrchestrationV2TurnItem) =>
   DateTime.toEpochMillis(item.startedAt ?? item.updatedAt);
 
-const isSentMessage = (item: OrchestrationV2TurnItem) =>
-  item.type === "dynamic_tool" &&
-  item.status === "completed" &&
-  sentMessageFromToolItem(item) !== undefined;
+/** What a completed message tool call told the user, or undefined for any other item. */
+const sentMessageText = (item: OrchestrationV2TurnItem) =>
+  item.type === "dynamic_tool" && item.status === "completed"
+    ? sentMessageFromToolItem(item)
+    : undefined;
 
-export type BotQuestionMessageStep =
-  | { readonly _tag: "found"; readonly item: OrchestrationV2TurnItem }
-  | { readonly _tag: "load"; readonly gapSeamItemId?: string }
-  | { readonly _tag: "missing" };
+const isSentMessage = (item: OrchestrationV2TurnItem) => sentMessageText(item) !== undefined;
 
-type BotHistory = {
-  readonly hasMoreHistory: boolean;
-  readonly gaps?:
-    | ReadonlyArray<{
-        readonly seamItemId: string;
-        readonly ordinal: number;
-        readonly afterOrdinal: number;
-      }>
-    | undefined;
-};
+/** The sent message a record of the bot folder names by its `tool_use_id`. */
+const namedSentMessage = (rows: BotRows, toolUseId: string | null | undefined) =>
+  toolUseId == null
+    ? undefined
+    : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
+        ?.item;
 
 // The bot's hook lets a message ask only within two minutes of adding a question, or when it cites
 // the question's number. Only `질문 25` counts as a citation here: the bot writes pull requests as `#25`.
@@ -1715,33 +1725,19 @@ const citesQuestion = (text: string, question: BotQuestion) =>
  */
 export function botQuestionMessageStep(input: {
   readonly question: BotQuestion;
-  readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
+  readonly rows: BotRows;
   readonly history: BotHistory;
-}): BotQuestionMessageStep {
+}): BotMessageStep {
   const { question, rows } = input;
   const askedAt = Date.parse(question.askedAt);
   const closedAt = question.resolvedAt === null ? Infinity : Date.parse(question.resolvedAt);
-  const toolUseId = question.messageToolUseId;
-  const named =
-    toolUseId == null
-      ? undefined
-      : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
-          ?.item;
+  const named = namedSentMessage(rows, question.messageToolUseId);
   const askedIndex = rows.findLastIndex(({ item }) => itemTime(item) <= askedAt);
-  const asked = rows[askedIndex]?.item;
-  const afterAsked = rows[askedIndex + 1]?.item;
-  const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || asked !== undefined;
+  const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || askedIndex !== -1;
   if (named === undefined && !reached) return { _tag: "load" };
-  const gaps = input.history.gaps ?? [];
   // Only a gap that opens right after the last row before the ask can hold an earlier pick.
-  const hiding =
-    asked === undefined
-      ? undefined
-      : gaps.find(
-          (gap) =>
-            gap.afterOrdinal >= asked.ordinal &&
-            (afterAsked === undefined || gap.afterOrdinal < afterAsked.ordinal),
-        );
+  const asked = rows[askedIndex]?.item;
+  const hiding = asked && botHistoryGapBetween(input.history, asked, rows[askedIndex + 1]?.item);
   const asking = rows.find(({ item }) => {
     if (item.type !== "dynamic_tool" || !isSentMessage(item)) return false;
     const at = itemTime(item);
@@ -1755,16 +1751,12 @@ export function botQuestionMessageStep(input: {
   const before = rows.findLast(({ item }) => isSentMessage(item) && itemTime(item) <= askedAt);
   const sent = named ?? (hiding ? undefined : (asking ?? before?.item));
   if (sent === undefined) {
-    const gap = hiding ?? gaps[0];
+    const gap = hiding ?? input.history.gaps?.[0];
     return gap === undefined
       ? { _tag: "missing" }
       : { _tag: "load", gapSeamItemId: gap.seamItemId };
   }
-  const settledId = botReplyAssistantItemIdBySentItemId(rows).get(sent.id);
-  return {
-    _tag: "found",
-    item: rows.find(({ item }) => item.id === settledId)?.item ?? sent,
-  };
+  return foundBotMessage(rows, sent);
 }
 
 /**
@@ -1774,7 +1766,7 @@ export function botQuestionMessageStep(input: {
  */
 export function botQuestionsByMessage(input: {
   readonly questions: ReadonlyArray<BotQuestion>;
-  readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
+  readonly rows: BotRows;
   readonly history: BotHistory;
 }): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
   const byMessage = new Map<string, BotQuestion[]>();
@@ -1788,44 +1780,145 @@ export function botQuestionsByMessage(input: {
   return byMessage;
 }
 
-// ponytail: pages one older history page at a time; a question far back stops at this cap.
-const MAX_QUESTION_HISTORY_PAGES = 20;
+// ponytail: pages one older history page at a time; a message far back stops at this cap.
+const MAX_MESSAGE_HISTORY_PAGES = 20;
 
 /** Loads the bot's history until the message a question shows under is in it, or null. */
-export async function findBotQuestionMessage(input: {
-  readonly registry: AtomRegistry.AtomRegistry;
-  readonly details: Pick<
-    ReturnType<typeof createEnvironmentThreadDetailAtoms>,
-    "timelineVisibleTurnItemsAtom" | "historyAtom"
-  >;
-  readonly loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"];
-  readonly thread: ScopedThreadRef;
-  readonly question: BotQuestion;
-}): Promise<OrchestrationV2TurnItem | null> {
-  const { registry, details, thread } = input;
-  for (let page = 0; ; page += 1) {
-    const step = botQuestionMessageStep({
-      question: input.question,
-      rows: registry.get(details.timelineVisibleTurnItemsAtom(thread)),
-      history: registry.get(details.historyAtom(thread)),
-    });
-    if (step._tag === "found") return step.item;
-    if (step._tag === "missing" || page === MAX_QUESTION_HISTORY_PAGES) return null;
-    const result = await runAtomCommand(
-      registry,
-      input.loadEarlier,
-      {
-        environmentId: thread.environmentId,
-        input: {
-          threadId: thread.threadId,
-          ...(step.gapSeamItemId === undefined ? {} : { gapSeamItemId: step.gapSeamItemId }),
-        },
-      },
-      { label: "load bot question history", reportFailure: false },
-    );
-    if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
-  }
+export async function findBotQuestionMessage(
+  input: BotHistorySource & { readonly question: BotQuestion },
+): Promise<OrchestrationV2TurnItem | null> {
+  const search = await searchBotHistory(
+    input,
+    (rows, history) => botQuestionMessageStep({ question: input.question, rows, history }),
+    MAX_MESSAGE_HISTORY_PAGES,
+  );
+  return search._tag === "found" ? search.item : null;
 }
+
+const JOINED_WORDS = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
+/** A text's words. Where a word also holds particles or a whole phrase, its pairs of letters. */
+const comparableWords = (text: string): ReadonlySet<string> =>
+  new Set(
+    (text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).flatMap((word) =>
+      JOINED_WORDS.test(word)
+        ? Array.from({ length: word.length - 1 }, (_, at) => word.slice(at, at + 2))
+        : [word],
+    ),
+  );
+
+// Measured on real turns: messages about the to-do repeat 0.43 of its title or more, others 0.25 at most.
+const TOLD_TITLE_SHARE = 1 / 3;
+
+const botTurnOf = (rows: BotRows, { runId }: OrchestrationV2TurnItem): BotRows =>
+  rows.filter(({ item }) => item.runId === runId);
+
+/** The turn of the first thing the bot did from `time` on. */
+function botTurnFrom(rows: BotRows, time: number): BotRows | undefined {
+  let next: OrchestrationV2TurnItem | undefined;
+  for (const { item } of rows) {
+    // Rows synced from another device name no run, and a user's message can wait for a later turn.
+    if (item.runId === null || item.type === "user_message" || itemTime(item) < time) continue;
+    if (next === undefined || itemTime(item) < itemTime(next)) next = item;
+  }
+  return next && botTurnOf(rows, next);
+}
+
+/** What to load before all of a turn is in `rows`: a gap in it or beside it, or what is before it. */
+function botTurnLoad(
+  rows: BotRows,
+  turn: BotRows,
+  history: BotHistory,
+): BotMessageStep | undefined {
+  const before = rows[rows.indexOf(turn[0]!) - 1]?.item;
+  const after = rows[rows.indexOf(turn.at(-1)!) + 1]?.item;
+  const gap = botHistoryGapBetween(history, before, after);
+  if (gap !== undefined) return { _tag: "load", gapSeamItemId: gap.seamItemId };
+  return before === undefined && history.hasMoreHistory ? { _tag: "load" } : undefined;
+}
+
+/** What a turn told the user about a to-do: its only message, or the one closest to the title. */
+function messageToldIn(turn: BotRows, title: string) {
+  const sent = turn.flatMap(({ item }) => {
+    const text = sentMessageText(item);
+    return text === undefined ? [] : [{ item, text }];
+  });
+  if (sent.length === 1) return sent[0]?.item;
+  const titleWords = comparableWords(title);
+  let closest: { readonly item: OrchestrationV2TurnItem; readonly share: number } | undefined;
+  for (const { item, text } of sent) {
+    const words = comparableWords(text);
+    const share = [...titleWords].filter((word) => words.has(word)).length / titleWords.size;
+    if (share >= (closest?.share ?? TOLD_TITLE_SHARE)) closest = { item, share };
+  }
+  return closest?.item;
+}
+
+/**
+ * The message a to-do is about: the one its `messageToolUseId` names, else the one that told its
+ * result in the turn it went to review in, else the user's message of the turn it was added in.
+ * History and gaps load before the message is missing.
+ */
+export function botTodoMessageStep(input: {
+  readonly todo: Pick<BotTodo, "id" | "title" | "reviewedAt" | "messageToolUseId">;
+  readonly rows: BotRows;
+  readonly history: BotHistory;
+}): BotMessageStep {
+  const { todo, rows, history } = input;
+  const named = namedSentMessage(rows, todo.messageToolUseId);
+  if (named !== undefined) return foundBotMessage(rows, named);
+
+  if (todo.reviewedAt !== null) {
+    const reviewedAt = Date.parse(todo.reviewedAt);
+    const turn = botTurnFrom(rows, reviewedAt);
+    const load = turn && botTurnLoad(rows, turn, history);
+    if (load !== undefined) return load;
+    // A turn that began later is not the one the to-do went to review in.
+    const begun = turn?.some(({ item }) => itemTime(item) <= reviewedAt);
+    const told = turn && begun ? messageToldIn(turn, todo.title) : undefined;
+    if (told !== undefined) return foundBotMessage(rows, told);
+  }
+
+  // ponytail: a long turn folds its commands, so a to-do added there counts as missing; expand its
+  // `deferredWork` if that comes up.
+  const added = rows.find(
+    ({ item }) =>
+      item.type === "command_execution" && item.input.includes(`"op":"add","id":"${todo.id}"`),
+  );
+  if (added !== undefined) {
+    const turn = botTurnOf(rows, added.item);
+    const request = turn
+      .slice(0, turn.indexOf(added))
+      .findLast(
+        ({ item }) =>
+          item.type === "user_message" &&
+          item.createdBy === "user" &&
+          item.scheduledTaskId === undefined,
+      )?.item;
+    if (request !== undefined) return foundBotMessage(rows, request);
+    const load = botTurnLoad(rows, turn, history);
+    if (load !== undefined) return load;
+    const told = messageToldIn(turn, todo.title);
+    return told === undefined ? { _tag: "missing" } : foundBotMessage(rows, told);
+  }
+  const gap = history.gaps?.[0];
+  if (gap !== undefined) return { _tag: "load", gapSeamItemId: gap.seamItemId };
+  return { _tag: history.hasMoreHistory ? "load" : "missing" };
+}
+
+/** Whether the whole conversation is loaded and holds no message about the to-do. */
+export const botTodoLacksMessage = (input: Parameters<typeof botTodoMessageStep>[0]): boolean =>
+  input.rows.length > 0 && botTodoMessageStep(input)._tag === "missing";
+
+/** Loads the bot's history until the message a to-do is about is in it. */
+export const findBotTodoMessage = (
+  input: BotHistorySource & { readonly todo: BotTodo },
+): Promise<BotMessageSearch> =>
+  searchBotHistory(
+    input,
+    (rows, history) => botTodoMessageStep({ todo: input.todo, rows, history }),
+    MAX_MESSAGE_HISTORY_PAGES,
+  );
 
 /** The id a conversation row uses for a message: its message id, or a sent message's item id. */
 export const botMessageSourceId = (item: OrchestrationV2TurnItem): string =>

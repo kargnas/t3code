@@ -91,6 +91,7 @@ import {
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { create } from "zustand";
 
+import { jumpToBotMessage } from "../botMessageJump";
 import { closeBotPane, useBotPaneStore } from "../botPane";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
 import { isElectron } from "../env";
@@ -137,6 +138,7 @@ import { BotReviewTodos, BotTodoCloseError } from "./botWork/BotReviewTodos";
 import { BotTokenUsageTab } from "./botWork/BotTokenUsageTab";
 import { mentionWebBotTodo, useBotTodos, useWebBotTodoClose } from "./botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "./botWork/BotTodoDelete";
+import { useBotTodoMessageLinks } from "./botWork/BotTodoMessage";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "./botWork/BotTodoSwipeRow";
 import {
   formatBotMessageTimestamp,
@@ -154,6 +156,7 @@ import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import { ScrollArea } from "./ui/scroll-area";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
+import { toastManager } from "./ui/toast";
 import { Toggle } from "./ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 
@@ -435,6 +438,14 @@ function BotWorkBoard({
     if (narrow) onClose();
     requestWorkspaceFocus({ area: "composer" });
   };
+  const messageLinks = useBotTodoMessageLinks({
+    botRef,
+    onFound: (item) => {
+      if (narrow) onClose();
+      jumpToBotMessage(botRef, item);
+    },
+    onFailed: (title) => toastManager.add({ type: "warning", title }),
+  });
   const [collapsedTodoIds, setCollapsedTodoIds] = useLocalStorage(
     `${COLLAPSED_TODOS_STORAGE_KEY}:${target.environmentId}`,
     [],
@@ -559,6 +570,7 @@ function BotWorkBoard({
           canDelete: canOperateTodos,
           canMention: canOperateTodos,
           onMention: canCloseBotTodo(targetTodo) ? handleMentionTodo : undefined,
+          messageLinks,
           canClose: canCloseTodos,
           onClose: canCloseBotTodo(targetTodo) ? closeNow : undefined,
           position,
@@ -568,6 +580,7 @@ function BotWorkBoard({
       canClose={canCloseTodos}
       onCloseTodo={closeNow}
       closeErrors={closeErrors}
+      locatingId={messageLinks.locatingId}
       runs={runs}
     />
   );
@@ -782,6 +795,7 @@ function BotWorkBoard({
                 onToggle={toggleTodo}
                 onToggleCompleted={toggleExpandedClosedTodos}
                 onMention={handleMentionTodo}
+                messageLinks={messageLinks}
                 renderClosed={(closed) => (
                   <ul className="m-0 list-none p-0">{closed.map(renderTodoTree)}</ul>
                 )}
@@ -1729,6 +1743,8 @@ function TodoTree(props: {
   readonly canClose: boolean;
   readonly onCloseTodo: (todo: BotTodo) => void;
   readonly closeErrors: ReadonlyMap<string | null, BotTodoCloseFailure>;
+  /** The to-do whose message is being looked for, or null. */
+  readonly locatingId: string | null;
   /** What open to-dos look their agents up in, or null while the bot folder is unknown. */
   readonly runs: Omit<ComponentProps<typeof TodoRuns>, "todoId"> | null;
 }) {
@@ -1746,6 +1762,7 @@ function TodoTree(props: {
     canClose,
     onCloseTodo,
     closeErrors,
+    locatingId,
     runs,
   } = props;
   const hasChildren = todo.children.length > 0;
@@ -1791,6 +1808,7 @@ function TodoTree(props: {
         onContextMenu={handleContextMenu}
         canClose={canClose}
         onClose={closeable ? () => onCloseTodo(todo) : undefined}
+        locating={locatingId === todo.id}
         toggle={
           hasChildren ? (
             <Button
@@ -1925,12 +1943,13 @@ function TodoRow(props: {
   readonly summary: BotTodoCounts | null;
   readonly canClose: boolean;
   readonly onClose?: (() => void) | undefined;
+  readonly locating: boolean;
   readonly onContextMenu?:
     | ((position: { readonly x: number; readonly y: number }, source: ContextMenuSource) => void)
     | undefined;
   readonly children: ReactNode;
 }) {
-  const { todo, under, summary, canClose, onClose, onContextMenu } = props;
+  const { todo, under, summary, canClose, onClose, locating, onContextMenu } = props;
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [textOpen, setTextOpen] = useState(false);
@@ -1956,7 +1975,14 @@ function TodoRow(props: {
     >
       <span className="flex size-5 shrink-0 items-center justify-center">{props.toggle}</span>
       <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
-        <TodoStatusIcon status={todo.status} className={cn(closed ? "size-3" : "size-3.5", tone)} />
+        {locating ? (
+          <Spinner size="sm" tone="muted" />
+        ) : (
+          <TodoStatusIcon
+            status={todo.status}
+            className={cn(closed ? "size-3" : "size-3.5", tone)}
+          />
+        )}
       </span>
       <span className={cn("flex min-w-0 flex-1 flex-col ps-1", closed ? "gap-0.5" : "gap-1")}>
         <div className="flex min-w-0 items-start gap-1.5">
