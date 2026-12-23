@@ -1,9 +1,11 @@
+import { splitMessageReply } from "@t3tools/client-runtime/message-reply";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import type {
   ChatAttachment,
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
+  ResponseContextRecord,
   RunId,
   UploadChatAttachment,
 } from "@t3tools/contracts";
@@ -26,7 +28,11 @@ import {
   type QueuedRunsAtom,
 } from "@t3tools/client-runtime/queued-run-edit";
 
-import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
+import {
+  composerContentWithReply,
+  referencedComposerContext,
+  uploadedComposerContext,
+} from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import { abortComposerDraftOperations } from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
@@ -37,6 +43,7 @@ import {
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
   setComposerDraftContext,
+  setComposerDraftReply,
   setComposerDraftText,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
@@ -47,6 +54,8 @@ export interface QueuedRunEdit {
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
+  /** Set from the message's text when the edit begins, which then shows it above the composer. */
+  readonly originalReplyTo?: ResponseContextRecord;
   /** Includes files whose chips the user deleted; read `keptQueuedEditAttachments` instead. */
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext;
@@ -124,6 +133,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
     editChanged:
       modelChanged ||
       editDraft.text !== edit.originalText ||
+      editDraft.replyTo?.contextId !== edit.originalReplyTo?.contextId ||
       editDraft.attachments.length > 0 ||
       edit.removedExistingAttachment === true,
     // A cleared edit has nothing to put back, so it can only be discarded.
@@ -137,9 +147,8 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       updateComposerDraftSettings(threadKey, { modelSelection: editDraft.modelSelection });
     // The merge publishes the draft before writing it, so a failed write only delays persistence to the next one.
     mergeComposerDraftContent(threadKey, {
-      text: recoveredText,
+      ...composerContentWithReply(recoveredText, editDraft.context, editDraft.replyTo),
       attachments: editDraft.attachments,
-      ...(editDraft.context ? { context: editDraft.context } : {}),
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });
@@ -168,7 +177,10 @@ export function beginQueuedRunEdit(
   // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
   abortComposerDraftOperations(threadKey);
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const draftText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
+  const { reply, text: draftText } = splitMessageReply(
+    stripAttachmentOnlyBootstrapPrompt(edit.originalText),
+    edit.context?.records ?? [],
+  );
   const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
   const originalText = restoreTrailingTokenSpace(withoutVoice, (text) => [
     ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
@@ -180,13 +192,14 @@ export function beginQueuedRunEdit(
     updateComposerDraftSettings(draftKey, { modelSelection: edit.modelSelection });
   setComposerDraftContext(
     draftKey,
-    withoutVoice === draftText
+    withoutVoice === draftText && reply === null
       ? edit.context
       : referencedComposerContext(originalText, edit.context),
   );
+  if (reply) setComposerDraftReply(draftKey, reply);
   queuedRunEdits.begin(
     threadKey,
-    { ...edit, originalText },
+    { ...edit, originalText, ...(reply ? { originalReplyTo: reply } : {}) },
     { runs, onRunLeftQueue: exitQueuedRunEdit },
   );
 }
