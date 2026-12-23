@@ -47,6 +47,15 @@ describe("message replies", () => {
     // An older server drops the record, and the text keeps its readable link.
     expect(splitMessageReply(sent, [])).toEqual({ reply: null, text: sent });
   });
+
+  it("keeps the reference and the text's own Markdown from breaking each other", () => {
+    const reply = replyTo("m1", "Run `vp test --watch` and wait for $5 to clear `twice`", "user");
+    expect(reply.label).not.toMatch(/[`$]/);
+    const list = "1. first\n2. second";
+    const sent = withReplyReference(list, reply);
+    expect(sent.endsWith(`)\n\n${list}`)).toBe(true);
+    expect(splitMessageReply(sent, [reply])).toEqual({ reply, text: list });
+  });
 });
 
 describe("userMessageReplyText", () => {
@@ -73,10 +82,14 @@ describe("findBotReplySource", () => {
   });
   type Loaded = { readonly _tag: "loaded" | "noop" | "error" };
 
-  function conversation(pages: ReadonlyArray<ReadonlyArray<string>>, end: Loaded) {
+  function conversation(
+    pages: ReadonlyArray<ReadonlyArray<string>>,
+    end: Loaded,
+    hasMoreHistory = false,
+  ) {
     const registry = AtomRegistry.make();
     const rowsAtom = Atom.make([row("newest")]).pipe(Atom.keepAlive);
-    const historyAtom = Atom.make({ hasMoreHistory: true, loading: false }).pipe(Atom.keepAlive);
+    const historyAtom = Atom.make({ hasMoreHistory, loading: false }).pipe(Atom.keepAlive);
     let page = 0;
     const find = (reply = replyTo("old", "old text")) =>
       findBotReplySource({
@@ -111,6 +124,11 @@ describe("findBotReplySource", () => {
       reason: "missing",
     });
     expect(await conversation([], { _tag: "error" }).find()).toEqual({
+      _tag: "failed",
+      reason: "load-failed",
+    });
+    // A noop while older history remains is a replaced snapshot, never proof the message is gone.
+    expect(await conversation([], { _tag: "noop" }, true).find()).toEqual({
       _tag: "failed",
       reason: "load-failed",
     });

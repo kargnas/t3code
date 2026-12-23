@@ -9,6 +9,7 @@ import {
   type ComposerContextRecord,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  isBotThreadId,
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
@@ -16,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { userMessageReplyText } from "@t3tools/client-runtime/message-reply";
 import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -71,6 +73,7 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { BotReplyQuote, MessageReplyButton, useTimelineMessageReply } from "./MessageReply";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
@@ -546,6 +549,7 @@ export function UserMessageContextReference({
   audioFiles,
   annotationImages,
   environmentId,
+  threadId,
   onImageExpand,
   onFileOpen,
   onCopySnapshot,
@@ -559,11 +563,24 @@ export function UserMessageContextReference({
   readonly audioFiles: ReadonlyArray<ChatFileAttachment>;
   readonly annotationImages: ReadonlyMap<string, ChatImageAttachment>;
   readonly environmentId: EnvironmentId;
+  /** The thread the message shows in. A fork of the bot's conversation is not the bot's. */
+  readonly threadId: ThreadId | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (attachment: ChatFileAttachment) => void;
   readonly onCopySnapshot?: ((id: string) => Promise<void>) | undefined;
 }) {
   const record = asKnownContextRecord(recordsById.get(reference.contextId));
+  if (record?.kind === "response" && threadId !== undefined && isBotThreadId(threadId)) {
+    return (
+      <BotReplyQuote
+        reply={record}
+        environmentId={environmentId}
+        copyMarkdown={formatComposerContextReference(record)}
+        leading={reference.leading ?? false}
+        trailing={reference.trailing ?? false}
+      />
+    );
+  }
   if (record?.kind === "file" && audioFiles.some((file) => file.id === record.attachmentId))
     return null;
   const annotationImage =
@@ -1082,6 +1099,7 @@ function UserTimelineRow({
       audioFiles={userAudio}
       annotationImages={annotationImages}
       environmentId={ctx.activeThreadEnvironmentId}
+      threadId={ctx.threadRef?.threadId}
       onImageExpand={onImageExpand}
       onFileOpen={onFileOpen}
       onCopySnapshot={copySnapshot}
@@ -1103,6 +1121,17 @@ function UserTimelineRow({
   // Touch shows actions all the time, and narrow lanes have no room beside the
   // bubble, so both keep the actions on their own line.
   const floatActions = row.groupedWithNext === true && !coarsePointer;
+  const sentItem = row.projectedItem?.item;
+  const replyText =
+    userMessage.attribution === null
+      ? userMessageReplyText({ ...row.message, text: userMessage.text })
+      : "";
+  const { reply, menu } = useTimelineMessageReply(
+    sentItem?.type === "user_message"
+      ? { author: "user", itemId: sentItem.id, messageId: row.message.id, text: replyText }
+      : null,
+    replyText,
+  );
   const messageActions = (
     <div
       className={cn(
@@ -1147,6 +1176,7 @@ function UserTimelineRow({
             variant="ghost"
           />
         )}
+        {reply && <MessageReplyButton onReply={reply} />}
         {promptLink !== null && (
           <MessageCopyButton
             text={promptLink}
@@ -1231,6 +1261,7 @@ function UserTimelineRow({
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
+        {...menu}
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText || filesAboveText ? null : (

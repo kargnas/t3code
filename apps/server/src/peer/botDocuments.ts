@@ -9,7 +9,10 @@ import type {
   OrchestrationMessageContext,
   ResponseContextRecord,
 } from "@t3tools/contracts";
-import { referencedReply } from "@t3tools/shared/composerContextReferences";
+import {
+  referencedReply,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 
 export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
@@ -31,13 +34,26 @@ const proseSecret =
 export const sensitive = (text: string) =>
   hardSecret.test(text) || bearer.test(text) || proseSecret.test(text);
 
-/** The reply a message carries to a peer, unless its quote holds a secret. */
-export function sendableReply(message: {
+const sensitiveReply = ({ citation }: ResponseContextRecord) =>
+  sensitive(`${citation.prefix}${citation.text}${citation.suffix}`);
+
+/**
+ * What a peer gets of a message, or null when its own words hold a secret. A quote that holds one
+ * goes, together with its opening in the text's reference, and the message stays.
+ */
+export function sendableMessage(message: {
   readonly text: string;
   readonly context?: OrchestrationMessageContext | undefined;
-}): ResponseContextRecord | undefined {
+}): { readonly text: string; readonly reply?: ResponseContextRecord } | null {
   const reply = referencedReply(message.text, message.context?.records ?? []);
-  return reply && !sensitive(reply.citation.text) ? reply : undefined;
+  if (!sensitive(message.text) && (reply === undefined || !sensitiveReply(reply))) {
+    return { text: message.text, ...(reply === undefined ? {} : { reply }) };
+  }
+  if (reply === undefined) return null;
+  const text = replaceComposerContextReferences(message.text, (reference) =>
+    reference.contextId === reply.contextId ? "" : reference.source,
+  ).trimStart();
+  return text === "" || sensitive(text) ? null : { text };
 }
 
 const CODE_OR_CONFIG_EXT = /\.(?:json|jsonc|yml|yaml|mjs|js|cjs|ts|mts|sh)$/i;

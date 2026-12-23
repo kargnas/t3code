@@ -380,11 +380,14 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         (item.runId && excluded.has(item.runId)) ||
         (item.type === "assistant_message" &&
           (item.streaming || /(?:%3A|:)thinking(?:%3A|:)/i.test(item.id))) ||
-        !item.text ||
-        Documents.sensitive(item.text)
+        !item.text
       ) {
         return [];
       }
+      const sendable = Documents.sendableMessage(
+        item.type === "user_message" ? item : { text: item.text },
+      );
+      if (sendable === null) return [];
       const role = item.type === "user_message" ? "user" : "assistant";
       const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
       const sourceId = item.messageId.startsWith(threadId + ":")
@@ -393,14 +396,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       const key = item.id.startsWith("bot-sync:")
         ? item.id.slice(-64)
         : Documents.digest(JSON.stringify([sourceId, role, createdAt, item.text]));
-      const reply = item.type === "user_message" ? Documents.sendableReply(item) : undefined;
       return [
         {
           key,
           role,
           createdAt,
-          text: item.text,
-          ...(reply === undefined ? {} : { reply }),
+          ...sendable,
           ...(item.id.startsWith("bot-sync:handoff:") ? { handoff: true as const } : {}),
         },
       ];
@@ -428,6 +429,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         const events = rows.flatMap((message, index) => {
           if (existing.has(message.key)) return [];
           existing.add(message.key);
+          const context = message.reply && { version: 1 as const, records: [message.reply] };
+          const sendable = Documents.sendableMessage({ text: message.text, context });
+          if (sendable === null) return [];
           return importedMessageEvents({
             prefix: `bot-sync:${message.handoff ? "handoff:" : ""}${botThreadId(from)}`,
             threadId,
@@ -435,9 +439,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
             stableKey: message.key,
             message: {
               ...message,
-              ...(message.reply && !Documents.sensitive(message.reply.citation.text)
-                ? { context: { version: 1, records: [message.reply] } }
-                : {}),
+              text: sendable.text,
+              ...(sendable.reply ? { context } : {}),
             },
           });
         });

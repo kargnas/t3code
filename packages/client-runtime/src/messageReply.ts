@@ -32,6 +32,7 @@ import type { createEnvironmentThreadDetailAtoms } from "./state/threadDetail.ts
 import { botReplyAssistantItemIdBySentItemId } from "./state/turnItemPresentation.ts";
 
 const REPLY_LABEL_MAX_CHARS = 64;
+const MAX_STALE_LOADS = 3;
 /** How much of a message a reply carries: enough to recognise it, not to resend it. */
 const REPLY_OPENING_LENGTH = 300;
 
@@ -67,7 +68,11 @@ export function responseContextRecord(
     version: 1,
     kind: "response",
     contextId: toKindScopedComposerContextId("response", citation.messageId),
-    label: sanitizeComposerContextLabel(citation.text.slice(0, labelEnd), "response"),
+    // A code span or a formula the cut left open would swallow the reference it labels.
+    label: sanitizeComposerContextLabel(
+      citation.text.slice(0, labelEnd).replace(/[`$]/g, ""),
+      "response",
+    ),
     citation,
     itemId,
     ...(author === "user" ? { author } : {}),
@@ -82,14 +87,17 @@ export function responseContextRecord(
   };
 }
 
+const OPENS_MARKDOWN_BLOCK = /^(?:```|~~~|[-*+] |\d+[.)] |#{1,6} |>|\||\$\$| {4}|\t)/;
+
 /**
  * The reply leads the message, so its quote sits above the text it is about. Text that already
- * points at that message, from a pasted quote, keeps its one reference.
+ * points at that message, from a pasted quote, keeps its one reference. A list, a code block or
+ * another block starts on a line of its own, or it would read as plain text.
  */
 export function withReplyReference(prompt: string, replyTo: ResponseContextRecord | null): string {
-  return replyTo && !collectInlineContextIds(prompt).includes(replyTo.contextId)
-    ? `${formatInlineContextReference(replyTo)} ${prompt}`
-    : prompt;
+  if (!replyTo || collectInlineContextIds(prompt).includes(replyTo.contextId)) return prompt;
+  const separator = OPENS_MARKDOWN_BLOCK.test(prompt) ? "\n\n" : " ";
+  return `${formatInlineContextReference(replyTo)}${separator}${prompt}`;
 }
 
 /** Undoes `withReplyReference` for a message that is shown or edited with its reply apart. */
@@ -100,7 +108,10 @@ export function splitMessageReply(
   const reply = referencedReply(text, records);
   return reply === undefined
     ? { reply: null, text }
-    : { reply, text: removeInlineContextReference(text, reply.contextId).prompt };
+    : {
+        reply,
+        text: removeInlineContextReference(text, reply.contextId).prompt.replace(/^\n\n/, ""),
+      };
 }
 
 /**
@@ -148,6 +159,7 @@ export async function findBotReplySource(input: {
     return { _tag: "failed", reason: "other-device" };
   }
   const historyAtom = details.historyAtom(thread);
+  let staleLoads = 0;
   while (true) {
     const rows = registry.get(details.timelineVisibleTurnItemsAtom(thread));
     const source = rows.find(
@@ -177,7 +189,12 @@ export async function findBotReplySource(input: {
     if (result._tag !== "Success" || result.value._tag === "error") {
       return { _tag: "failed", reason: "load-failed" };
     }
-    if (result.value._tag === "noop") return { _tag: "failed", reason: "missing" };
+    if (result.value._tag === "noop") {
+      if (!registry.get(historyAtom).hasMoreHistory) return { _tag: "failed", reason: "missing" };
+      // A snapshot that replaced the conversation meanwhile makes the load a noop too.
+      staleLoads += 1;
+      if (staleLoads > MAX_STALE_LOADS) return { _tag: "failed", reason: "load-failed" };
+    }
     if (result.value._tag === "busy") {
       await new Promise<void>((resolve) => {
         const stop = registry.subscribe(historyAtom, (history) => {

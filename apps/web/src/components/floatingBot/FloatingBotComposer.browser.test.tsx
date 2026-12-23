@@ -1,6 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { botSendFailureAtom } from "@t3tools/client-runtime/state/bot";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  messageReplyOpening,
+  responseContextRecord,
+  splitMessageReply,
+} from "@t3tools/client-runtime/message-reply";
 import type {
   EnvironmentThreadShell,
   EnvironmentThreadStructure,
@@ -529,11 +534,21 @@ async function mountComposerTest(options: {
   };
 }
 
-it("steers when the floating bot just opened before thread detail hydrates", async () => {
+it("steers with the message it replies to when the floating bot just opened before thread detail hydrates", async () => {
   await using harness = await mountComposerTest({
     shell: makeBotShell({ status: "starting", activeRunId: ACTIVE_RUN_ID }),
     projection: null,
   });
+  const reply = responseContextRecord({
+    citation: {
+      version: 1,
+      ...BOT_THREAD_REF,
+      messageId: MessageId.make("message:plan"),
+      ...messageReplyOpening("Plan A or plan B?")!,
+    },
+    itemId: TurnItemId.make("item:plan"),
+  });
+  useComposerDraftStore.getState().setReplyTo(BOT_THREAD_REF, reply);
 
   await harness.editor.click();
   await userEvent.type(harness.editor, "switch to plan B{Enter}");
@@ -541,6 +556,14 @@ it("steers when the floating bot just opened before thread detail hydrates", asy
   await vi.waitFor(() => expect(harness.captured).toHaveLength(1));
   expect(harness.errors).toEqual([]);
   expect(harness.captured[0]?.dispatchMode).toBe("steer");
+  const { message } = harness.captured[0]!;
+  expect(splitMessageReply(message.text, message.context?.records ?? [])).toEqual({
+    reply,
+    text: "switch to plan B",
+  });
+  expect(useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.replyTo ?? null).toBe(
+    null,
+  );
 });
 
 it("steers a running bot whose list status is masked by a pending question or wait state", async () => {

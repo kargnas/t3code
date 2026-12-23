@@ -1827,9 +1827,9 @@ export async function findBotQuestionMessage(input: {
   }
 }
 
-/** The id a conversation row uses for a bot message: its message id, or a sent message's item id. */
+/** The id a conversation row uses for a message: its message id, or a sent message's item id. */
 export const botMessageSourceId = (item: OrchestrationV2TurnItem): string =>
-  item.type === "assistant_message" ? item.messageId : item.id;
+  "messageId" in item ? item.messageId : item.id;
 
 /** The bot's work panel shows the agents it started, its questions, its to-do list, or its token usage. */
 export const BotWorkTab = Schema.Literals(["coding", "questions", "todos", "tokens"]);

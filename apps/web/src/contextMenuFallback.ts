@@ -129,6 +129,10 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "path", attrs: { d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" } },
     { tag: "path", attrs: { d: "M8 16H3v5" } },
   ],
+  reply: [
+    { tag: "path", attrs: { d: "M20 18v-2a4 4 0 0 0-4-4H4" } },
+    { tag: "path", attrs: { d: "m9 17-5-5 5-5" } },
+  ],
   settings: [
     {
       tag: "path",

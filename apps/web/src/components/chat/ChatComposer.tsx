@@ -410,6 +410,7 @@ import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
+import { BotReplyDraftLink, BotReplyTitle } from "./MessageReply";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
@@ -3423,10 +3424,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           id: "reply-to",
           variant: "default",
           icon: <ReplyIcon />,
-          title: replyTo.subagents
-            ? gt`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`
-            : gt({ context: "banner title; the message being replied to follows" })`Replying to`,
-          description: (
+          title: isBotThreadId(replyTo.citation.threadId) ? (
+            <BotReplyTitle reply={replyTo} />
+          ) : replyTo.subagents ? (
+            gt`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`
+          ) : (
+            gt({ context: "banner title; the message being replied to follows" })`Replying to`
+          ),
+          // A narrow banner drops its description, and the bot's pane is often that narrow.
+          children: isBotThreadId(replyTo.citation.threadId) ? (
+            <BotReplyDraftLink
+              reply={replyTo}
+              environmentId={environmentId}
+              className="block max-w-full truncate ps-7 pe-2 pb-1.5 text-start text-muted-foreground"
+            />
+          ) : undefined,
+          description: isBotThreadId(replyTo.citation.threadId) ? undefined : (
             <button
               type="button"
               className="cursor-pointer hover:text-foreground"
@@ -3441,7 +3454,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               {assistantCitationLabel(replyTo.citation)}
             </button>
           ),
-          dismissLabel: gt`Cancel reply`,
+          dismissLabel: isBotThreadId(replyTo.citation.threadId)
+            ? gt({ context: "reply to a message of the bot's conversation" })`Cancel reply`
+            : gt`Cancel reply`,
           ...(!speechInput.freezesEditor && {
             onDismiss: () => setComposerDraftReplyTo(composerDraftTarget, null),
           }),

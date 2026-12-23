@@ -1,13 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { userMessageReplyText } from "@t3tools/client-runtime/message-reply";
 import { botSendFailureAtom } from "@t3tools/client-runtime/state/bot";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { type ResponseContextRecord, type ScopedThreadRef, TurnItemId } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
-import { AlertCircleIcon, ArrowDownIcon, CheckIcon, CopyIcon, RotateCwIcon } from "lucide-react";
+import {
+  AlertCircleIcon,
+  ArrowDownIcon,
+  CheckIcon,
+  CopyIcon,
+  ReplyIcon,
+  RotateCwIcon,
+} from "lucide-react";
 import {
   type ComponentProps,
   type CSSProperties,
@@ -25,7 +33,7 @@ import {
 } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
-import { flashBotMessage } from "../../botMessageJump";
+import { botBubbleId, flashBotMessage } from "../../botMessageJump";
 import { useAttachmentUploadProgress } from "../../hooks/useAttachmentUploadProgress";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -57,6 +65,7 @@ import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 import { BotQuestionCard, useBotQuestionsByMessage } from "../botWork/BotQuestions";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
+import { messageReplyRecord, REPLY_SOURCE_ATTRIBUTE, useMessageMenu } from "../chat/MessageReply";
 import { MessageDeliveryStatusLabels } from "../chat/ThreadDeliveryStatusRefresh";
 import { hasThreadDeliveryStatus } from "../ThreadDeliveryStatusBadge";
 import {
@@ -75,6 +84,7 @@ import {
 } from "../chat/TimelineUserMessageRow";
 import { UserMessageContextReferenceChip } from "../chat/UserMessageContextChips";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
 import { FloatingBotAutomationRow } from "./FloatingBotAutomationRow";
@@ -261,10 +271,14 @@ export function FloatingBotFeed({
   endInset = 0,
   jump = null,
   onJumped,
+  onReply,
 }: {
-  /** Pane only. A message to scroll to and ring once its bubble is drawn, then `onJumped`. */
+  /** A message to scroll to and ring once its bubble is drawn, then `onJumped`. */
   readonly jump?: { readonly itemId: string } | null;
-  readonly onJumped?: () => void;
+  /** `drawn` is false when the message is loaded but this feed hides it, as the bot's other text. */
+  readonly onJumped?: (drawn: boolean) => void;
+  /** Must be stable: the feed's rows are memoized. */
+  readonly onReply?: ((reply: ResponseContextRecord) => void) | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly open: boolean;
   readonly desktopPanel: boolean;
@@ -732,8 +746,12 @@ export function FloatingBotFeed({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to the message a question asked for once its bubble is drawn, and leaves the end so the feed stays there
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
-    const row = jump === null || scroller === null ? null : findRowElement(scroller, jump.itemId);
-    if (row === null || scroller === null) return;
+    if (jump === null || scroller === null) return;
+    const row = findRowElement(scroller, jump.itemId);
+    if (row === null) {
+      if (visibleTurnItems.some(({ item }) => botBubbleId(item) === jump.itemId)) onJumped?.(false);
+      return;
+    }
     stickToBottomRef.current = false;
     jumpingToLatestRef.current = false;
     pendingPlaceRef.current = null;
@@ -745,9 +763,9 @@ export function FloatingBotFeed({
     const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     scroller.scrollTop += offset - scroller.clientHeight / 4;
     flashBotMessage(row.querySelector<HTMLElement>("[data-floating-bubble-id]") ?? row);
-    onJumped?.();
+    onJumped?.(true);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a jump that arrives before its bubble is drawn lands when the bubbles change
-  }, [jump, feedLayoutKey, onJumped]);
+  }, [jump, feedLayoutKey, visibleTurnItems, onJumped]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves reader anchor across head prepends, gap loads, and loading-pill layout shifts
   useLayoutEffect(() => {
@@ -1026,6 +1044,7 @@ export function FloatingBotFeed({
                   timestampFormat={timestampFormat}
                   onExpandImage={onExpandImage}
                   onOpenFile={onOpenFile}
+                  onReply={onReply}
                 />
               )}
               {showWorking ? <FloatingBotWorkingBubble /> : null}
@@ -1089,6 +1108,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   timestampFormat,
   onExpandImage,
   onOpenFile,
+  onReply,
 }: {
   readonly bubbles: ReadonlyArray<FloatingBotBubble>;
   readonly deliveryStatus: ComponentProps<typeof MessageDeliveryStatusLabels>["status"] | null;
@@ -1099,6 +1119,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   readonly timestampFormat: TimestampFormat;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
+  readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
 }) {
   const questionsByMessage = useBotQuestionsByMessage(threadRef);
   return bubbles.map((bubble, index) => {
@@ -1113,6 +1134,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
         timestampFormat={timestampFormat}
         onExpandImage={onExpandImage}
         onOpenFile={onOpenFile}
+        onReply={onReply}
       />
     );
     return (
@@ -1124,7 +1146,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
           pane ? "gap-3" : "gap-1.5",
           // The clip margin keeps the shadow and the dot that reach past the row.
           index < bubbles.length - ALWAYS_LAID_OUT_ROWS &&
-            "[content-visibility:auto] [overflow-clip-margin:--spacing(8)]",
+            "[content-visibility:auto] [overflow-clip-margin:2rem]",
         )}
       >
         {bubbleDeliveryStatus === null ? (
@@ -1180,41 +1202,87 @@ function FeedBandBlurFilter({
   );
 }
 
+const BUBBLE_ACTIONS_CLASS_NAME =
+  "absolute flex items-center gap-0.5 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 focus-within:opacity-100";
+const BUBBLE_ACTION_CLASS_NAME =
+  "inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-popover/92 text-muted-foreground shadow-sm backdrop-blur-md hover:text-foreground";
+
+function BubbleReplyButton({ onReply }: { readonly onReply: (pressed: HTMLElement) => void }) {
+  const gt = useGT();
+  const label = gt`Reply to this message`;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          onClick={(event) => {
+            onReply(event.currentTarget);
+            // The focus goes on in the dock's own window, and the buttons would stay in view here.
+            event.currentTarget.blur();
+          }}
+          aria-label={label}
+          className={BUBBLE_ACTION_CLASS_NAME}
+        />
+      }
+      label={label}
+    >
+      <ReplyIcon className="size-3" />
+    </SharedTooltipTrigger>
+  );
+}
+
+// The time clears the bubble's buttons, and stacks over them where the room beside them is short.
+const TIMESTAMP_PLACES = {
+  left: [
+    { pane: "mr-2", floating: "mr-1.5", stacked: "" },
+    {
+      pane: "mr-7.5",
+      floating: "mr-7",
+      stacked: "@max-[3.25rem]/bot-time:-right-6 @max-[3.25rem]/bot-time:max-w-[calc(100%+1.5rem)]",
+    },
+    { pane: "", floating: "", stacked: "" },
+  ],
+  right: [
+    { pane: "ml-2", floating: "ml-1.5", stacked: "" },
+    {
+      pane: "ml-7.5",
+      floating: "ml-7",
+      stacked: "@max-[3.25rem]/bot-time:-left-6 @max-[3.25rem]/bot-time:max-w-[calc(100%+1.5rem)]",
+    },
+    {
+      pane: "ml-13",
+      floating: "ml-12.5",
+      stacked:
+        "@max-[3.25rem]/bot-time:-left-11.5 @max-[3.25rem]/bot-time:max-w-[calc(100%+2.875rem)]",
+    },
+  ],
+} as const;
+
 function BotBubbleTimestamp({
   createdAt,
   timestampFormat,
   pane,
   side,
-  afterCopyButton = false,
+  actions = 0,
 }: {
   readonly createdAt: string;
   readonly timestampFormat: TimestampFormat;
   readonly pane: boolean;
   readonly side: "left" | "right";
-  readonly afterCopyButton?: boolean;
+  /** How many buttons show between the bubble and the time. */
+  readonly actions?: 0 | 1 | 2;
 }) {
   const parts = formatBotMessageTimestamp(createdAt, {
     is24Hour: is24HourFromTimestampFormat(timestampFormat),
   });
   if (parts === null) return null;
-  const sideGapClass =
-    side === "left"
-      ? pane
-        ? "mr-2"
-        : "mr-1.5"
-      : afterCopyButton
-        ? pane
-          ? "ml-7.5"
-          : "ml-7"
-        : pane
-          ? "ml-2"
-          : "ml-1.5";
+  const place = TIMESTAMP_PLACES[side][actions];
   return (
     <div
       className={cn(
         "pointer-events-none relative min-w-0 flex-1 self-end opacity-0 transition-opacity duration-150 motion-reduce:transition-none peer-hover:opacity-100 peer-focus-within:opacity-100",
-        sideGapClass,
-        afterCopyButton && "@container/bot-time",
+        pane ? place.pane : place.floating,
+        actions > 0 && "@container/bot-time",
       )}
     >
       <time
@@ -1226,9 +1294,9 @@ function BotBubbleTimestamp({
             ? "bottom-2 text-2xs"
             : "bottom-1 rounded-md border border-border/60 bg-popover/88 px-1 py-0.5 text-3xs shadow-xs backdrop-blur-md",
           side === "left" ? "right-0 text-right" : "left-0 text-left",
-          afterCopyButton && [
-            "@max-[3.25rem]/bot-time:bottom-7 @max-[3.25rem]/bot-time:-left-6 @max-[3.25rem]/bot-time:max-w-[calc(100%+1.5rem)]",
-            "@max-[3.25rem]/bot-time:wrap-anywhere @max-[3.25rem]/bot-time:[&_span]:whitespace-normal",
+          actions > 0 && [
+            place.stacked,
+            "@max-[3.25rem]/bot-time:bottom-7 @max-[3.25rem]/bot-time:wrap-anywhere @max-[3.25rem]/bot-time:[&_span]:whitespace-normal",
           ],
         )}
       >
@@ -1253,6 +1321,7 @@ const FloatingBotBubbleRow = memo(function FloatingBotBubbleRow({
   timestampFormat,
   onExpandImage,
   onOpenFile,
+  onReply,
 }: {
   readonly bubble: FloatingBotBubble;
   readonly threadRef: ScopedThreadRef;
@@ -1261,6 +1330,7 @@ const FloatingBotBubbleRow = memo(function FloatingBotBubbleRow({
   readonly timestampFormat: TimestampFormat;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
+  readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
 }) {
   switch (bubble.kind) {
     case "user":
@@ -1273,6 +1343,7 @@ const FloatingBotBubbleRow = memo(function FloatingBotBubbleRow({
           timestampFormat={timestampFormat}
           onExpandImage={onExpandImage}
           onOpenFile={onOpenFile}
+          onReply={onReply}
         />
       );
     case "assistant":
@@ -1283,6 +1354,7 @@ const FloatingBotBubbleRow = memo(function FloatingBotBubbleRow({
           workspaceRoot={workspaceRoot}
           pane={pane}
           timestampFormat={timestampFormat}
+          onReply={onReply}
         />
       );
     case "error":
@@ -1383,6 +1455,7 @@ function FloatingBotUserBubble({
   timestampFormat,
   onExpandImage,
   onOpenFile,
+  onReply,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "user" }>;
   readonly threadRef: ScopedThreadRef;
@@ -1391,8 +1464,23 @@ function FloatingBotUserBubble({
   readonly timestampFormat: TimestampFormat;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
+  readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
 }) {
   const environmentId = threadRef.environmentId;
+  const { itemId } = bubble;
+  const quotedText = userMessageReplyText(bubble);
+  const reply =
+    onReply === undefined || itemId === undefined || quotedText.trim() === ""
+      ? null
+      : (pressed: HTMLElement) => {
+          const record = messageReplyRecord(
+            threadRef,
+            { author: "user", itemId, messageId: bubble.messageId, text: quotedText },
+            pressed,
+          );
+          if (record) onReply(record);
+        };
+  const menu = useMessageMenu({ onReply: reply, copyText: quotedText });
 
   const resources = selectMessageImageResources(bubble.attachments);
   const previewUrls = useAssetUrls(environmentId, resources);
@@ -1437,6 +1525,7 @@ function FloatingBotUserBubble({
       audioFiles={userAudio}
       annotationImages={annotationImages}
       environmentId={environmentId}
+      threadId={threadRef.threadId}
       onImageExpand={onExpandImage}
       onFileOpen={onOpenFile}
     />
@@ -1450,13 +1539,25 @@ function FloatingBotUserBubble({
         data-floating-glass-rect="bubble"
         data-floating-glass-radius="16"
         className={cn(
-          "floating-bot-glass-island floating-bot-bubble-user peer min-w-0 rounded-2xl *:last:mb-0",
+          "floating-bot-glass-island floating-bot-bubble-user peer group relative min-w-0 rounded-2xl *:last:mb-0",
           pane
             ? "max-w-[84%] px-3.5 py-2 text-sm leading-relaxed"
             : "max-w-[min(82%,calc(100%-4rem))] px-2.5 py-1.5 text-xs leading-snug",
           bubble.pending && "opacity-75",
         )}
+        {...menu}
       >
+        {reply === null ? null : (
+          <span
+            className={cn(
+              BUBBLE_ACTIONS_CLASS_NAME,
+              "right-full pr-1",
+              pane ? "bottom-1.5" : "bottom-1",
+            )}
+          >
+            <BubbleReplyButton onReply={reply} />
+          </span>
+        )}
         <UserMessageMediaGrid
           images={regularImages}
           videos={userVideos}
@@ -1532,6 +1633,7 @@ function FloatingBotUserBubble({
         timestampFormat={timestampFormat}
         pane={pane}
         side="left"
+        actions={reply === null ? 0 : 1}
       />
     </div>
   );
@@ -1543,16 +1645,36 @@ function FloatingBotAssistantBubble({
   workspaceRoot,
   pane,
   timestampFormat,
+  onReply,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "assistant" }>;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly pane: boolean;
   readonly timestampFormat: TimestampFormat;
+  readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
 }) {
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
   const text = bubble.text;
+  const showCopy = !bubble.streaming && text.length > 0;
+  const reply =
+    onReply === undefined || !showCopy
+      ? null
+      : (pressed: HTMLElement) => {
+          const record = messageReplyRecord(
+            threadRef,
+            {
+              author: "assistant",
+              itemId: TurnItemId.make(bubble.id),
+              messageId: bubble.messageId ?? bubble.id,
+              text,
+            },
+            pressed,
+          );
+          if (record) onReply(record);
+        };
+  const menu = useMessageMenu({ onReply: reply, copyText: text });
   const [copied, setCopied] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -1579,8 +1701,6 @@ function FloatingBotAssistantBubble({
 
   if (text.trim().length === 0 && !bubble.streaming) return null;
 
-  const showCopy = !bubble.streaming && text.length > 0;
-
   return (
     <div className="flex w-full flex-col items-start">
       <div className="flex w-full items-end justify-start">
@@ -1595,8 +1715,12 @@ function FloatingBotAssistantBubble({
               ? "max-w-[clamp(84%,calc(100%-5.5rem),86%)] px-3.5 py-2 text-sm leading-relaxed"
               : "max-w-[78%] px-2.5 py-1.5 text-xs leading-snug",
           )}
+          {...menu}
         >
-          <div className={cn("min-w-0", bubble.botMessage?.final === false && "opacity-80")}>
+          <div
+            {...{ [REPLY_SOURCE_ATTRIBUTE]: "" }}
+            className={cn("min-w-0", bubble.botMessage?.final === false && "opacity-80")}
+          >
             {text.length > 0 ? (
               <ChatMarkdown
                 text={text}
@@ -1625,7 +1749,8 @@ function FloatingBotAssistantBubble({
           {showCopy ? (
             <span
               className={cn(
-                "absolute left-full flex items-center pl-1 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 focus-within:opacity-100",
+                BUBBLE_ACTIONS_CLASS_NAME,
+                "left-full pl-1",
                 pane ? "bottom-1.5" : "bottom-1",
               )}
             >
@@ -1633,10 +1758,11 @@ function FloatingBotAssistantBubble({
                 type="button"
                 onClick={handleCopy}
                 aria-label={copied ? gt`Copied` : gt`Copy message`}
-                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-popover/92 text-muted-foreground shadow-sm backdrop-blur-md hover:text-foreground"
+                className={BUBBLE_ACTION_CLASS_NAME}
               >
                 {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
               </button>
+              {reply === null ? null : <BubbleReplyButton onReply={reply} />}
             </span>
           ) : null}
         </div>
@@ -1645,7 +1771,7 @@ function FloatingBotAssistantBubble({
           timestampFormat={timestampFormat}
           pane={pane}
           side="right"
-          afterCopyButton={showCopy}
+          actions={showCopy ? (reply === null ? 1 : 2) : 0}
         />
       </div>
       {bubble.botMessage !== undefined && inspectorOpen ? (
