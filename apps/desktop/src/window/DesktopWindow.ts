@@ -18,6 +18,7 @@ import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
   type FloatingBotContentSize,
+  type FloatingBotResizeRequest,
   type FloatingBotGesture,
   type FloatingBotNativeGlassKind,
   DEFAULT_CLIENT_SETTINGS,
@@ -215,7 +216,7 @@ export class DesktopWindow extends Context.Service<
     readonly allowFloatingBot: (name: string) => Effect.Effect<void>;
     readonly showFloatingBot: Effect.Effect<FloatingBotNativeGlassKind>;
     readonly hideFloatingBot: Effect.Effect<void>;
-    readonly resizeFloatingBot: (size: FloatingBotContentSize) => Effect.Effect<void>;
+    readonly resizeFloatingBot: (request: FloatingBotResizeRequest) => Effect.Effect<void>;
     readonly floatingBotContentSize: Effect.Effect<Option.Option<FloatingBotContentSize>>;
     readonly setFloatingBotShortcut: (accelerator: string | null) => Effect.Effect<boolean>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
@@ -2440,11 +2441,14 @@ export const make = Effect.gen(function* () {
         floatingBotPlacement.resetOnHide();
       });
     }).pipe(Effect.withSpan("desktop.window.hideFloatingBot")),
-    resizeFloatingBot: Effect.fn("desktop.window.resizeFloatingBot")(function* (size) {
+    resizeFloatingBot: Effect.fn("desktop.window.resizeFloatingBot")(function* ({
+      keepsDraggedHeight,
+      ...size
+    }) {
       yield* Effect.sync(() => {
         if (!Number.isFinite(size.width) || !Number.isFinite(size.height)) return;
         floatingBotTargetSize = size;
-        floatingBotPlacement.clearManualFitFloor();
+        if (keepsDraggedHeight !== true) floatingBotPlacement.clearManualFitFloor();
         const panel = floatingBotPanel;
         const box = floatingBotPlacement.getBox();
         if (!panel || panel.isDestroyed() || !panel.isVisible() || box === null) return;

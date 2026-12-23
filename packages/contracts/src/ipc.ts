@@ -95,6 +95,11 @@ export interface FloatingBotContentSize {
   readonly height: number;
 }
 
+export interface FloatingBotResizeRequest extends FloatingBotContentSize {
+  /** Whether the window stays at least as tall as the user dragged it, as when the sidebar toggles. */
+  readonly keepsDraggedHeight?: boolean | undefined;
+}
+
 export const FloatingBotResizeEdge = Schema.Literals(["n", "s", "e", "w", "ne", "nw", "se", "sw"]);
 export type FloatingBotResizeEdge = typeof FloatingBotResizeEdge.Type;
 
@@ -1254,7 +1259,7 @@ export interface DesktopBridge {
   allowFloatingBot?: (name: string) => Promise<void>;
   showFloatingBot?: () => Promise<FloatingBotNativeGlassKind>;
   hideFloatingBot?: () => Promise<void>;
-  resizeFloatingBot?: (size: FloatingBotContentSize) => Promise<void>;
+  resizeFloatingBot?: (request: FloatingBotResizeRequest) => Promise<void>;
   setFloatingBotFrame?: (frame: FloatingBotGlassFrame) => void;
   /**
    * What a layer's window takes the mouse on: all of it ("capture"), or only what it draws, with

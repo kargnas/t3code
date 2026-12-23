@@ -30,6 +30,7 @@ vi.mock("electron", async (importOriginal) => ({
       },
     ]),
     getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
+    getCursorScreenPoint: vi.fn(() => ({ x: 0, y: 0 })),
   },
 }));
 
@@ -50,6 +51,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   QUIT_SHORTCUT_CHANNEL,
   SET_FLOATING_BOT_FRAME_CHANNEL,
+  SET_FLOATING_BOT_GESTURE_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
@@ -678,6 +680,100 @@ describe("DesktopWindow", () => {
           assert.isTrue(ignoresMouseAt(34, 282), "outside the dock's rounded corner");
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("keeps a height the user dragged when the floating bot's sidebar toggles", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "darwin",
+      });
+      const workArea = { x: 0, y: 0, width: 1512, height: 944 };
+      const display = { id: 1, bounds: workArea, workArea } as Electron.Display;
+      const displayMatching = vi
+        .spyOn(Electron.screen, "getDisplayMatching")
+        .mockReturnValue(display);
+      const cursor = vi
+        .spyOn(Electron.screen, "getCursorScreenPoint")
+        .mockReturnValue({ x: 700, y: 860 });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const history = makeFakeBrowserWindow();
+        const dock = makeFakeBrowserWindow();
+        let bounds = { x: 500, y: 500, width: 444, height: 400 };
+        Object.assign(history.window, {
+          getBounds: () => bounds,
+          getContentSize: () => [bounds.width, bounds.height],
+          setBounds: (next: typeof bounds) => (bounds = next),
+          isResizable: () => true,
+          setResizable: () => {},
+        });
+        Object.assign(dock.window, { setResizable: () => {} });
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window")!;
+        didCreateWindow(history.window, { frameName: "t3-floating-bot:1" });
+        didCreateWindow(dock.window, { frameName: "t3-floating-bot:1:dock" });
+        const send = (channel: string, payload: unknown) =>
+          vi
+            .mocked(Electron.ipcMain.on)
+            .mock.calls.findLast(([name]) => name === channel)![1](
+              { sender: fakeWindow.window.webContents } as Electron.IpcMainEvent,
+              payload,
+            );
+        const showConversation = (fitHeight: number | null) =>
+          send(SET_FLOATING_BOT_FRAME_CHANNEL, {
+            historyInactive: false,
+            dockRect: null,
+            rects: [],
+            feedRects: [],
+            feedMask: null,
+            interactiveRect: { x: 32, y: 24, width: 380, height: 336 },
+            backdrop: null,
+            fitHeight,
+            composerOnlyHeight: null,
+            composerOnly: false,
+            openOpacity: 1,
+            isDark: false,
+          });
+
+        showConversation(158);
+        assert.equal(bounds.height, 222, "the window fits the short conversation");
+        send(SET_FLOATING_BOT_GESTURE_CHANNEL, "s");
+        cursor.mockReturnValue({ x: 700, y: 900 });
+        send(SET_FLOATING_BOT_GESTURE_CHANNEL, null);
+        const dragged = bounds.height;
+        assert.isAbove(dragged, 222);
+        const size = Option.getOrThrow(yield* desktopWindow.floatingBotContentSize);
+
+        yield* desktopWindow.resizeFloatingBot({
+          width: 721,
+          height: 480,
+          keepsDraggedHeight: true,
+        });
+        showConversation(null);
+        assert.equal(bounds.height, 544, "the sidebar takes the whole box");
+        yield* desktopWindow.resizeFloatingBot({ ...size, keepsDraggedHeight: true });
+        showConversation(158);
+        assert.equal(bounds.height, dragged);
+
+        // The height toggle ends it.
+        yield* desktopWindow.resizeFloatingBot(size);
+        showConversation(158);
+        assert.equal(bounds.height, 222);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(
+          Effect.sync(() => {
+            displayMatching.mockRestore();
+            cursor.mockRestore();
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect.each([

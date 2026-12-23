@@ -701,10 +701,13 @@ const FloatingBotContentSizeSchema = Schema.Struct({
 
 export const resizeFloatingBot = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.RESIZE_FLOATING_BOT_CHANNEL,
-  payload: FloatingBotContentSizeSchema,
+  payload: Schema.Struct({
+    ...FloatingBotContentSizeSchema.fields,
+    keepsDraggedHeight: Schema.optional(Schema.Boolean),
+  }),
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.resizeFloatingBot")(function* (size) {
-    yield* (yield* DesktopWindow.DesktopWindow).resizeFloatingBot(size);
+  handler: Effect.fn("desktop.ipc.window.resizeFloatingBot")(function* (request) {
+    yield* (yield* DesktopWindow.DesktopWindow).resizeFloatingBot(request);
   }),
 });
 
