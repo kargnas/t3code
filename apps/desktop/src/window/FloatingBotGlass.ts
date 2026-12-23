@@ -78,6 +78,8 @@ export interface FloatingBotNativeGlass {
   readonly endTopResizeBridge: () => void;
   readonly isPrimaryMouseButtonDown: () => boolean | null;
   readonly isOnActiveSpace: () => boolean | null;
+  /** Whether a click at the pointer reaches the conversation, which other apps' windows may cover. */
+  readonly isHistoryUnderPointer: () => boolean;
   readonly dispose: () => void;
 }
 
@@ -1303,7 +1305,7 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
   if (typeof value.isDark !== "boolean") return null;
-  if (typeof value.historyInactive !== "boolean") return null;
+  if (typeof value.historyBehind !== "boolean") return null;
   const dockRect = value.dockRect === null ? null : parseGlassRect(value.dockRect);
   if (value.dockRect !== null && !dockRect) return null;
   const rects = parseGlassRects(value.rects);
@@ -1349,7 +1351,7 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
   }
 
   return {
-    historyInactive: value.historyInactive,
+    historyBehind: value.historyBehind,
     dockRect,
     rects,
     feedRects,
@@ -1401,6 +1403,13 @@ export interface MacObjcRuntime {
     arg2: bigint,
   ) => unknown;
   readonly msgSendUInt64: (target: unknown, sel: unknown) => number | bigint;
+  readonly msgSendPoint: (target: unknown, sel: unknown) => FloatingBotPoint;
+  readonly msgSendInt64PointInt64: (
+    target: unknown,
+    sel: unknown,
+    point: FloatingBotPoint,
+    arg2: number,
+  ) => number | bigint;
   readonly msgSendVoid: (target: unknown, sel: unknown) => void;
   readonly msgSendVoidPtr: (target: unknown, sel: unknown, arg1: unknown) => void;
   readonly msgSendVoidBool: (target: unknown, sel: unknown, arg1: boolean) => void;
@@ -1596,6 +1605,10 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
           "void* objc_msgSend(void* target, void* sel, uint64_t arg1, uint64_t arg2)",
         ),
         msgSendUInt64: objc.func("uint64_t objc_msgSend(void* target, void* sel)"),
+        msgSendPoint: objc.func("T3FloatingBotCGPoint objc_msgSend(void* target, void* sel)"),
+        msgSendInt64PointInt64: objc.func(
+          "int64_t objc_msgSend(void* target, void* sel, T3FloatingBotCGPoint point, int64_t arg2)",
+        ),
         msgSendVoid: objc.func("void objc_msgSend(void* target, void* sel)"),
         msgSendVoidPtr: objc.func("void objc_msgSend(void* target, void* sel, void* arg1)"),
         msgSendVoidBool: objc.func("void objc_msgSend(void* target, void* sel, bool arg1)"),
@@ -1626,6 +1639,7 @@ function makeNoopGlass(kind: FloatingBotNativeGlassKind): FloatingBotNativeGlass
     endTopResizeBridge: () => {},
     isPrimaryMouseButtonDown: () => null,
     isOnActiveSpace: () => null,
+    isHistoryUnderPointer: () => false,
     dispose: () => {},
   };
 }
@@ -2473,6 +2487,17 @@ async function attachLayerGlass(
       },
       isOnActiveSpace: () =>
         disposed ? null : rt.msgSendBool(nsWindow, rt.sel("isOnActiveSpace")),
+      isHistoryUnderPointer: () =>
+        !disposed &&
+        Number(rt.msgSendUInt64(nsWindow, rt.sel("windowNumber"))) ===
+          Number(
+            rt.msgSendInt64PointInt64(
+              rt.objcGetClass("NSWindow"),
+              rt.sel("windowNumberAtPoint:belowWindowWithWindowNumber:"),
+              rt.msgSendPoint(nsEventClass, rt.sel("mouseLocation")),
+              0,
+            ),
+          ),
       dispose: () => {
         if (disposed) return;
         disposed = true;
@@ -2527,16 +2552,18 @@ export function wrapElectronFloatingBotWindow(
   platform: NodeJS.Platform,
 ) {
   let behind = false;
-  const setHistoryInactive = (inactive: boolean) => {
-    if (inactive === behind) return;
-    behind = inactive;
+  const setHistoryBehind = (requested: boolean) => {
+    // The page sees neither window focused for a moment while the keys pass between the two.
+    const next = requested && !panel.isFocused() && !dock.isFocused();
+    if (next === behind) return;
+    behind = next;
     if (platform === "darwin") {
       // One level below ordinary windows, or one below the floating input panel.
-      panel.setAlwaysOnTop(true, inactive ? "normal" : "floating", -1);
+      panel.setAlwaysOnTop(true, next ? "normal" : "floating", -1);
       return;
     }
-    panel.setAlwaysOnTop(!inactive, "floating");
-    if (!inactive) {
+    panel.setAlwaysOnTop(!next, "floating");
+    if (!next) {
       dock.moveTop();
     } else if (platform === "win32") {
       void loadWindowsMouseRuntime().then((runtime) => {
@@ -2551,7 +2578,8 @@ export function wrapElectronFloatingBotWindow(
       panel.showInactive();
       revealFloatingBotPanel(dock, platform);
     },
-    setHistoryInactive,
+    setHistoryBehind,
+    isHistoryBehind: () => behind,
     hide() {
       behind = false;
       panel.hide();
@@ -2587,7 +2615,8 @@ export function wrapElectronFloatingBotWindow(
   } satisfies FloatingBotPanelWindowLike & {
     show: () => void;
     hide: () => void;
-    setHistoryInactive: (inactive: boolean) => void;
+    setHistoryBehind: (behind: boolean) => void;
+    isHistoryBehind: () => boolean;
   };
 }
 

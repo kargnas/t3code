@@ -868,7 +868,7 @@ describe("FloatingBotGlass", () => {
     expect(parseFloatingBotGlassFrame(null)).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: "bad",
         feedRects: [],
@@ -877,7 +877,7 @@ describe("FloatingBotGlass", () => {
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [],
@@ -888,7 +888,7 @@ describe("FloatingBotGlass", () => {
     // Finite, but far outside any view: AppKit would throw on it.
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [{ x: 12, y: -1e300, width: 300, height: 1e300, cornerRadius: 16, opacity: 1 }],
@@ -898,7 +898,7 @@ describe("FloatingBotGlass", () => {
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [
           { x: 12, y: 6, width: 380, height: 26, cornerRadius: 13, opacity: 1.4 },
@@ -911,7 +911,7 @@ describe("FloatingBotGlass", () => {
         isDark: true,
       }),
     ).toEqual({
-      historyInactive: false,
+      historyBehind: false,
       dockRect: null,
       rects: [
         { x: 12, y: 6, width: 380, height: 26, cornerRadius: 13, opacity: 1 },
@@ -929,7 +929,7 @@ describe("FloatingBotGlass", () => {
     // The height the window shows must be a real one.
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [],
@@ -939,7 +939,7 @@ describe("FloatingBotGlass", () => {
     ).toBe(148);
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [],
@@ -949,7 +949,7 @@ describe("FloatingBotGlass", () => {
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [],
@@ -960,7 +960,7 @@ describe("FloatingBotGlass", () => {
     ).toMatchObject({ composerOnlyHeight: 120, composerOnly: true });
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [],
@@ -970,7 +970,7 @@ describe("FloatingBotGlass", () => {
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [],
@@ -981,7 +981,7 @@ describe("FloatingBotGlass", () => {
     // A frame without a backdrop leaves it out, and a broken one rejects the frame.
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [],
@@ -990,7 +990,7 @@ describe("FloatingBotGlass", () => {
     ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
-        historyInactive: false,
+        historyBehind: false,
         dockRect: null,
         rects: [],
         feedRects: [],
@@ -1086,7 +1086,7 @@ describe("FloatingBotGlass", () => {
     });
 
     const frame: FloatingBotGlassFrame = {
-      historyInactive: true,
+      historyBehind: true,
       rects: [],
       dockRect: { x: 32, y: 834, width: 490, height: 48, cornerRadius: 20, opacity: 1 },
       feedRects: [{ x: 32, y: 600, width: 300, height: 40, cornerRadius: 16, opacity: 1 }],
@@ -1171,6 +1171,7 @@ describe("FloatingBotGlass", () => {
         },
         isPrimaryMouseButtonDown: () => false,
         isOnActiveSpace: () => true,
+        isHistoryUnderPointer: () => false,
         dispose: () => {},
       };
 
@@ -1213,7 +1214,7 @@ describe("FloatingBotGlass", () => {
       fitHeight: number | null,
       options?: { composerOnlyHeight?: number | null; composerOnly?: boolean },
     ): FloatingBotGlassFrame => ({
-      historyInactive: false,
+      historyBehind: false,
       dockRect: null,
       rects: [],
       feedRects: [],
