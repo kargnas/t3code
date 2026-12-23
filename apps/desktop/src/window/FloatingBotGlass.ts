@@ -18,6 +18,7 @@ import {
   activateWindowsForegroundWithApi,
   loadWindowsForegroundApi,
 } from "../electron/WindowsForeground.ts";
+import { isFloatingBotStash } from "./floatingBotStash.ts";
 
 export const FLOATING_BOT_BOTTOM_MARGIN = 12;
 export const DEFAULT_FLOATING_BOT_ACCELERATOR = "Alt+`";
@@ -615,6 +616,22 @@ export function computeFloatingBotDraggedPosition(
   };
 }
 
+/** `box` moved to where its stash button is on `area`: against the held edges, inside on the others. */
+function stashedFloatingBotBox(
+  box: FloatingBotRect,
+  stash: FloatingBotStash,
+  area: FloatingBotRect,
+): FloatingBotRect {
+  const inside = clampFloatingBotPosition(box, box, area);
+  const right = roundScreenPoint(area.x + area.width - box.width);
+  const bottom = roundScreenPoint(area.y + area.height - box.height);
+  return {
+    ...box,
+    x: stash.x === null ? inside.x : stash.x === "left" ? area.x : right,
+    y: stash.y === null ? inside.y : stash.y === "top" ? area.y : bottom,
+  };
+}
+
 /** Whether the shown islands keep enough room inside some display's work area to be grabbed. */
 export function isFloatingBotBoxVisibleOnDisplays(
   box: FloatingBotRect,
@@ -641,7 +658,8 @@ export function isFloatingBotBoxVisibleOnDisplays(
 
 /**
  * Returns on-screen bounds on `nearestArea` if a display change left the visible panel out of
- * reach or larger than its display, or `null` when it can stay where it is.
+ * reach or larger than its display, or `null` when it can stay where it is. A stashed panel shows
+ * only its button, so it follows the edges of `nearestArea` instead.
  */
 export function recoverFloatingBotBoundsForDisplays(input: {
   readonly box: FloatingBotRect;
@@ -649,8 +667,19 @@ export function recoverFloatingBotBoundsForDisplays(input: {
   readonly nearestArea: FloatingBotRect;
   readonly allAreas: ReadonlyArray<FloatingBotRect>;
   readonly headroom?: number;
+  readonly stash?: FloatingBotStash | null;
 }): FloatingBotRect | null {
-  const { box, content, nearestArea, allAreas, headroom = 0 } = input;
+  const { box, content, nearestArea, allAreas, headroom = 0, stash = null } = input;
+  if (stash !== null) {
+    const size = floatingBotPanelSize(content, nearestArea);
+    const next = stashedFloatingBotBox({ ...box, ...size }, stash, nearestArea);
+    const stays =
+      next.x === box.x &&
+      next.y === box.y &&
+      next.width === box.width &&
+      next.height === box.height;
+    return stays ? null : next;
+  }
   const areas = allAreas.length > 0 ? allAreas : [nearestArea];
   const fitsDisplay = box.width <= nearestArea.width && box.height <= nearestArea.height;
   if (fitsDisplay && isFloatingBotBoxVisibleOnDisplays(box, areas, headroom)) return null;
@@ -924,6 +953,19 @@ function buildOvershootAxis(
   };
 }
 
+function retargetThrowAxis(
+  axis: FloatingBotThrowAxis,
+  to: number,
+  v0: number,
+  panelExtent: number,
+): FloatingBotThrowAxis {
+  if (axis.to === to) return axis;
+  // An axis that would take over a second to coast there creeps, so a spring pulls it.
+  return axis.kind === "overshoot" && Math.abs(to - axis.from) <= Math.abs(v0)
+    ? buildOvershootAxis(axis.from, to, v0, panelExtent)
+    : { kind: "spring", from: axis.from, to, v0 };
+}
+
 function evaluateThrowAxis(
   axis: FloatingBotThrowAxis,
   t: number,
@@ -1119,17 +1161,35 @@ export function planFloatingBotThrow(input: {
     "top",
     "bottom",
   );
-  const to = {
+  const landing = {
     ...box,
     ...clampFloatingBotInsideAreas({ x: plannedX.land, y: plannedY.land }, size, activeArea, areas),
   };
+  // Beside a taller display, the top or bottom that held it on another one does not hold it.
+  const further = { x: landing.x, y: landing.y + (plannedY.stashWall === "top" ? -1 : 1) };
+  const hasRoom = clampFloatingBotInsideAreas(further, size, activeArea, areas).y === further.y;
+  const landedStash = {
+    x: plannedX.stashWall,
+    y: plannedX.stashWall !== null && hasRoom ? null : plannedY.stashWall,
+  };
+  // Across a seam between displays of different heights, `landing` can put the button on neither.
+  const to = areas
+    .map((area) => stashedFloatingBotBox(landing, landedStash, area))
+    .reduce((nearest, next) =>
+      Math.hypot(next.x - landing.x, next.y - landing.y) <
+      Math.hypot(nearest.x - landing.x, nearest.y - landing.y)
+        ? next
+        : nearest,
+    );
+  const axisX = retargetThrowAxis(plannedX.axis, to.x, velocity.x, box.width);
+  const axisY = retargetThrowAxis(plannedY.axis, to.y, velocity.y, box.height);
   return {
     from: box,
     to,
-    stash: { x: plannedX.stashWall, y: plannedY.stashWall },
-    seconds: Math.max(throwAxisSeconds(plannedX.axis), throwAxisSeconds(plannedY.axis)),
-    axisX: plannedX.axis,
-    axisY: plannedY.axis,
+    stash: landedStash,
+    seconds: Math.max(throwAxisSeconds(axisX), throwAxisSeconds(axisY)),
+    axisX,
+    axisY,
   };
 }
 
@@ -1350,6 +1410,9 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
     composerOnly = value.composerOnly;
   }
 
+  const stash = value.stash ?? null;
+  if (stash !== null && !isFloatingBotStash(stash)) return null;
+
   return {
     historyBehind: value.historyBehind,
     dockRect,
@@ -1361,6 +1424,7 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
     fitHeight,
     composerOnlyHeight,
     composerOnly,
+    stash,
     isDark: value.isDark,
   };
 }

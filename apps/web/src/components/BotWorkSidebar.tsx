@@ -1508,15 +1508,12 @@ function ThreadAgentRow({
   const navigate = useNavigate();
   const agent = botThreadAgent(shell);
   const unread = hasUnseenCompletion(shell);
-  const topStatus =
-    agent.status === "connecting" || agent.status === "reconnecting" || agent.status === "offline"
-      ? { icon: "connection" as const, className: "text-muted-foreground" }
-      : resolveThreadStatusPresentation(gt, {
-          status: agent.status,
-          goal: shell.goal?.status === "active",
-          woke: false,
-          unread,
-        });
+  const topStatus = resolveThreadStatusPresentation(gt, {
+    status: agent.status,
+    goal: shell.goal?.status === "active",
+    woke: false,
+    unread,
+  });
   const pullRequest = resolveThreadCurrentPullRequestLink(shell.pullRequests);
   const working = agent.group === "running";
   return (

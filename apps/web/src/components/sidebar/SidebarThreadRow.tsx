@@ -743,6 +743,22 @@ export function resolveThreadStatusPresentation(
     readonly unread: boolean;
   },
 ) {
+  if (
+    input.status === "connecting" ||
+    input.status === "reconnecting" ||
+    input.status === "offline"
+  ) {
+    return {
+      label:
+        input.status === "connecting"
+          ? gt`Connecting`
+          : input.status === "reconnecting"
+            ? gt`Reconnecting`
+            : gt`Offline`,
+      icon: "connection" as const,
+      className: "text-muted-foreground",
+    };
+  }
   return input.status === "preparing" || input.status === "working"
     ? {
         label:
@@ -829,24 +845,12 @@ export function resolveSidebarThreadStatus(
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
-  const topStatus =
-    status === "connecting" || status === "reconnecting" || status === "offline"
-      ? {
-          label:
-            status === "connecting"
-              ? gt`Connecting`
-              : status === "reconnecting"
-                ? gt`Reconnecting`
-                : gt`Offline`,
-          icon: "connection" as const,
-          className: "text-muted-foreground",
-        }
-      : resolveThreadStatusPresentation(gt, {
-          status,
-          goal: thread.goal?.status === "active",
-          woke: isWoke,
-          unread: isUnread,
-        });
+  const topStatus = resolveThreadStatusPresentation(gt, {
+    status,
+    goal: thread.goal?.status === "active",
+    woke: isWoke,
+    unread: isUnread,
+  });
   return { status, topStatus, isWoke, isUnread };
 }
 

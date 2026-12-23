@@ -106,16 +106,16 @@ export interface BotTodo {
   readonly reviewGroup: boolean;
   /** A read-only ancestor shown to locate review items from another section. */
   readonly contextOnly?: true;
-  /** In the bot's order. */
+  /** The last added first. */
   readonly children: ReadonlyArray<BotTodo>;
 }
 
 export interface BotTodoTree {
   /** Unfinished trees before separating review items, used for pending changes. */
   readonly activeRoots: ReadonlyArray<BotTodo>;
-  /** Trees with open work left, in the bot's order. */
+  /** Trees with open work left, the last added first. */
   readonly open: ReadonlyArray<BotTodo>;
-  /** Trees finished by the bot and waiting for the user to check and close, in the bot's order. */
+  /** Trees finished by the bot and waiting for the user to check and close, the last added first. */
   readonly review: ReadonlyArray<BotTodo>;
   /** Trees whose to-dos are all done or cancelled, the last added first. */
   readonly closed: ReadonlyArray<BotTodo>;
@@ -206,7 +206,6 @@ function partitionBotTodoRoots(
     if (allBotTodosClosed(remaining)) closed.push(remaining);
     else open.push(remaining);
   }
-  closed.reverse();
   if (previousClosed.length > 0) {
     const placed = new Set(closed.map((todo) => todo.id));
     for (const todo of previousClosed) {
@@ -219,7 +218,8 @@ function partitionBotTodoRoots(
 /**
  * Null when the contents are not the to-do list this build knows. Unknown status strings stay in
  * Open to-dos so newer statuses never break the list. A to-do whose parent left the list becomes
- * a root, and a cycle is cut at its first to-do in the file, so each shows once.
+ * a root, and a cycle is cut at its first to-do in the file, so each shows once. The file lists the
+ * oldest to-do first, and the tree the last added.
  */
 export function parseBotTodoTree(contents: string): BotTodoTree | null {
   const records = Option.getOrNull(decodeTodos(contents));
@@ -248,11 +248,11 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
         autoClosed: todoAutoClosed(record),
         autoCloseReason: todoAutoCloseReason(record),
         reviewGroup: record.reviewGroup === true,
-        children: (childrenOf.get(record.id) ?? []).flatMap(place),
+        children: (childrenOf.get(record.id) ?? []).flatMap(place).reverse(),
       },
     ];
   };
-  const roots = [...records.filter(isRoot), ...records].flatMap(place);
+  const roots = [...records.filter(isRoot), ...records].flatMap(place).reverse();
   return partitionBotTodoRoots(roots);
 }
 
@@ -726,7 +726,7 @@ export type BotReviewNode =
     };
 
 export interface BotReviewSection {
-  /** Every to-do that waits for review and is not held, in the bot's order. */
+  /** Every to-do that waits for review and is not held, in the order of the tree. */
   readonly closeIds: ReadonlyArray<string>;
   /** Held closes without a row to stand in for: of the whole section, or of a row that has left it. */
   readonly heldAbove: ReadonlyArray<BotTodoHeldClose>;
