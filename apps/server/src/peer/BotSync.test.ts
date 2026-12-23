@@ -71,7 +71,7 @@ const decodePeerWorkResponse = Schema.decodeUnknownEffect(BotSyncPeerWorkRespons
 const a = descriptorOf("env-a", "Laptop");
 const b = descriptorOf("env-b", "Desktop");
 
-const replyRecord = (text: string): ResponseContextRecord => ({
+const replyRecord = (text: string, suffix = ""): ResponseContextRecord => ({
   version: 1,
   kind: "response",
   contextId: ComposerContextId.make("response_report"),
@@ -87,7 +87,7 @@ const replyRecord = (text: string): ResponseContextRecord => ({
     start: 0,
     end: text.length,
     prefix: "",
-    suffix: "",
+    suffix,
   },
 });
 const REPLY_LINK = "[Report](t3-context://v1/response/response_report)";
@@ -1116,7 +1116,20 @@ it.live(
         "test",
         replyRecord("Draft the quarterly report"),
       );
-      yield* hostA.say(3, `${REPLY_LINK} rotate it`, "user", "test", replyRecord("token=abc"));
+      yield* hostA.say(
+        3,
+        `${REPLY_LINK} rotate it`,
+        "user",
+        "test",
+        replyRecord("Here it is", " token=abc"),
+      );
+      yield* hostA.say(
+        4,
+        `${REPLY_LINK.replace("Report", "Token: 1,200 used")} go on`,
+        "user",
+        "test",
+        replyRecord("Token: 1,200 used"),
+      );
       yield* fs.makeDirectory(hostA.file("scripts"));
       yield* fs.writeFileString(
         hostA.file("scripts/auth.mjs"),
@@ -1243,7 +1256,7 @@ it.live(
         text: `${REPLY_LINK} Finish queued report after failover`,
         context: { records: [replyRecord("Draft the quarterly report")] },
       });
-      // A synced reply keeps its quote, except one that holds a secret.
+      // A synced reply keeps its quote. One that holds a secret goes, and the message stays.
       const { turnItems: itemsOnB } = yield* Context.get(
         hostB.context,
         ProjectionStore.ProjectionStoreV2,
@@ -1252,13 +1265,14 @@ it.live(
       });
       expect(
         itemsOnB.flatMap((item) =>
-          item.type === "user_message" && item.text.startsWith(REPLY_LINK)
-            ? [[item.text.slice(REPLY_LINK.length + 1), item.context?.records]]
+          item.type === "user_message" && /(?:send it|rotate it|go on)$/.test(item.text)
+            ? [[item.text, item.context?.records]]
             : [],
         ),
       ).toEqual([
-        ["send it", [replyRecord("Draft the quarterly report")]],
+        [`${REPLY_LINK} send it`, [replyRecord("Draft the quarterly report")]],
         ["rotate it", undefined],
+        ["go on", undefined],
       ]);
       expect(ContextHandoffService.botPeerContext(itemsOnB, -1)).toContain(
         "[Reply to the user's own message response_report: t3_thread_read({",
