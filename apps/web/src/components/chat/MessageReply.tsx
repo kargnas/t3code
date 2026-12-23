@@ -5,6 +5,7 @@ import {
   responseContextRecord,
 } from "@t3tools/client-runtime/message-reply";
 import {
+  type BotMessageReaction,
   botThreadId,
   type EnvironmentId,
   isBotThreadId,
@@ -33,6 +34,11 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import {
+  applyReactionMenuAction,
+  reactionMenuItems,
+  useReactToBotMessage,
+} from "./MessageReactions";
 import { TimelineRowCtx } from "./timelineRowContext";
 
 /** A message of the bot's conversation that a reply can be about. */
@@ -43,6 +49,12 @@ export interface ReplyableMessage {
   readonly messageId: string;
   /** What a reply quotes: a user's message as `userMessageReplyText` reads it. */
   readonly text: string;
+}
+
+/** The user's reactions on a bot message, and the way to change them. */
+export interface MessageReactionControl {
+  readonly current: ReadonlyArray<BotMessageReaction> | undefined;
+  readonly onReact: (emoji: string, removed: boolean) => void;
 }
 
 /** Marks a bot message's text for `messageReplyRecord`. */
@@ -93,11 +105,13 @@ function selectionIsIn(element: HTMLElement): boolean {
 export function useMessageMenu(input: {
   readonly onReply: ((pressed: HTMLElement) => void) | null;
   readonly copyText: string;
+  readonly react?: MessageReactionControl | null;
 }) {
   const gt = useGT();
   const pressedSelectionRef = useRef(false);
   const { onReply, copyText } = input;
-  if (onReply === null) return {};
+  const react = input.react ?? null;
+  if (onReply === null && react === null) return {};
   return {
     onMouseDown: (event: ReactMouseEvent<HTMLElement>) => {
       pressedSelectionRef.current = selectionIsIn(event.currentTarget);
@@ -112,24 +126,55 @@ export function useMessageMenu(input: {
       void api.contextMenu
         .show(
           [
-            { id: "reply", label: gt`Reply to this message`, icon: "reply" },
-            ...(copyText ? [{ id: "copy" as const, label: gt`Copy message`, icon: "copy" }] : []),
+            ...(onReply === null
+              ? []
+              : [{ id: "reply", label: gt`Reply to this message`, icon: "reply" }]),
+            ...(react === null
+              ? []
+              : [
+                  {
+                    id: "react",
+                    label: gt`Add a reaction`,
+                    icon: "smile-plus",
+                    children: reactionMenuItems(
+                      react.current,
+                      gt({ context: "more emoji to react with" })`More`,
+                    ),
+                  },
+                ]),
+            ...(copyText ? [{ id: "copy", label: gt`Copy message`, icon: "copy" }] : []),
           ],
           { x: event.clientX, y: event.clientY },
           contextMenuSourceOf(event),
         )
         .then((action) => {
-          if (action === "reply") onReply(pressed);
+          if (action === "reply") onReply?.(pressed);
           else if (action === "copy") return writeTextToClipboard(copyText);
+          else if (react !== null) applyReactionMenuAction(action, react.current, react.onReact);
         })
         .catch(() => toastManager.add({ type: "error", title: gt`Could not copy` }));
     },
   };
 }
 
-/** The reply button and right-click menu of a row in the bot's own timeline; empty in other threads. */
-export function useTimelineMessageReply(message: ReplyableMessage | null, copyText: string) {
+/**
+ * The reply button, right-click menu and reactions of a row in the bot's own timeline; empty in
+ * other threads. `reactions` are the message's own, on a message of the bot the user may react to.
+ */
+export function useTimelineMessageReply(
+  message: ReplyableMessage | null,
+  copyText: string,
+  reactions?: { readonly current: MessageReactionControl["current"] } | null,
+) {
   const { threadRef, onReplyToResponse } = use(TimelineRowCtx);
+  const reactToMessage = useReactToBotMessage(threadRef);
+  const react: MessageReactionControl | null =
+    message !== null && reactions != null && reactToMessage !== null
+      ? {
+          current: reactions.current,
+          onReact: (emoji, removed) => reactToMessage(message.itemId, emoji, removed),
+        }
+      : null;
   const reply =
     message !== null &&
     message.text.trim() !== "" &&
@@ -141,8 +186,8 @@ export function useTimelineMessageReply(message: ReplyableMessage | null, copyTe
           if (record) onReplyToResponse(record);
         }
       : null;
-  const menu = useMessageMenu({ onReply: reply, copyText });
-  return { reply, menu };
+  const menu = useMessageMenu({ onReply: reply, copyText, react });
+  return { reply, menu, react };
 }
 
 export function MessageReplyButton({

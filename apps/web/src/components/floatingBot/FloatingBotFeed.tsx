@@ -15,6 +15,7 @@ import {
   CopyIcon,
   ReplyIcon,
   RotateCwIcon,
+  SmilePlusIcon,
 } from "lucide-react";
 import {
   type ComponentProps,
@@ -65,7 +66,18 @@ import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 import { BotQuestionCard, useBotQuestionsByMessage } from "../botWork/BotQuestions";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
-import { messageReplyRecord, REPLY_SOURCE_ATTRIBUTE, useMessageMenu } from "../chat/MessageReply";
+import {
+  MessageReactionChips,
+  type ReactToBotMessage,
+  useReactionMenu,
+  useReactToBotMessage,
+} from "../chat/MessageReactions";
+import {
+  type MessageReactionControl,
+  messageReplyRecord,
+  REPLY_SOURCE_ATTRIBUTE,
+  useMessageMenu,
+} from "../chat/MessageReply";
 import { MessageDeliveryStatusLabels } from "../chat/ThreadDeliveryStatusRefresh";
 import { hasThreadDeliveryStatus } from "../ThreadDeliveryStatusBadge";
 import {
@@ -1045,6 +1057,7 @@ export function FloatingBotFeed({
                   onExpandImage={onExpandImage}
                   onOpenFile={onOpenFile}
                   onReply={onReply}
+                  working={working}
                 />
               )}
               {showWorking ? <FloatingBotWorkingBubble /> : null}
@@ -1109,7 +1122,9 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   onExpandImage,
   onOpenFile,
   onReply,
+  working,
 }: {
+  readonly working: boolean;
   readonly bubbles: ReadonlyArray<FloatingBotBubble>;
   readonly deliveryStatus: ComponentProps<typeof MessageDeliveryStatusLabels>["status"] | null;
   readonly deliveryStatusBubbleId: string | null;
@@ -1122,7 +1137,14 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
 }) {
   const questionsByMessage = useBotQuestionsByMessage(threadRef);
+  const reactToMessage = useReactToBotMessage(threadRef);
   return bubbles.map((bubble, index) => {
+    // The settled text takes a final message's place when its turn ends, so that takes the reaction.
+    const settles =
+      working &&
+      bubble.kind === "assistant" &&
+      bubble.messageId === undefined &&
+      bubble.botMessage?.final === true;
     const questions = bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
     const bubbleDeliveryStatus = bubble.id === deliveryStatusBubbleId ? deliveryStatus : null;
     const row = (
@@ -1135,6 +1157,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
         onExpandImage={onExpandImage}
         onOpenFile={onOpenFile}
         onReply={onReply}
+        onReact={settles ? null : reactToMessage}
       />
     );
     return (
@@ -1231,6 +1254,28 @@ function BubbleReplyButton({ onReply }: { readonly onReply: (pressed: HTMLElemen
   );
 }
 
+function BubbleReactButton({ react }: { readonly react: MessageReactionControl }) {
+  const gt = useGT();
+  const label = gt`Add a reaction`;
+  const openMenu = useReactionMenu(react.current, react.onReact);
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-label={label}
+          onClick={openMenu}
+          className={BUBBLE_ACTION_CLASS_NAME}
+        />
+      }
+      label={label}
+    >
+      <SmilePlusIcon className="size-3" />
+    </SharedTooltipTrigger>
+  );
+}
+
 // The time clears the bubble's buttons, and stacks over them where the room beside them is short.
 const TIMESTAMP_PLACES = {
   left: [
@@ -1240,6 +1285,7 @@ const TIMESTAMP_PLACES = {
       floating: "mr-7",
       stacked: "@max-[3.25rem]/bot-time:-right-6 @max-[3.25rem]/bot-time:max-w-[calc(100%+1.5rem)]",
     },
+    { pane: "", floating: "", stacked: "" },
     { pane: "", floating: "", stacked: "" },
   ],
   right: [
@@ -1254,6 +1300,12 @@ const TIMESTAMP_PLACES = {
       floating: "ml-12.5",
       stacked:
         "@max-[3.25rem]/bot-time:-left-11.5 @max-[3.25rem]/bot-time:max-w-[calc(100%+2.875rem)]",
+    },
+    {
+      pane: "ml-18.5",
+      floating: "ml-18",
+      stacked:
+        "@max-[3.25rem]/bot-time:-left-17 @max-[3.25rem]/bot-time:max-w-[calc(100%+4.25rem)]",
     },
   ],
 } as const;
@@ -1270,7 +1322,7 @@ function BotBubbleTimestamp({
   readonly pane: boolean;
   readonly side: "left" | "right";
   /** How many buttons show between the bubble and the time. */
-  readonly actions?: 0 | 1 | 2;
+  readonly actions?: 0 | 1 | 2 | 3;
 }) {
   const parts = formatBotMessageTimestamp(createdAt, {
     is24Hour: is24HourFromTimestampFormat(timestampFormat),
@@ -1322,6 +1374,7 @@ const FloatingBotBubbleRow = memo(function FloatingBotBubbleRow({
   onExpandImage,
   onOpenFile,
   onReply,
+  onReact,
 }: {
   readonly bubble: FloatingBotBubble;
   readonly threadRef: ScopedThreadRef;
@@ -1331,6 +1384,7 @@ const FloatingBotBubbleRow = memo(function FloatingBotBubbleRow({
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
   readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
+  readonly onReact: ReactToBotMessage | null;
 }) {
   switch (bubble.kind) {
     case "user":
@@ -1355,6 +1409,7 @@ const FloatingBotBubbleRow = memo(function FloatingBotBubbleRow({
           pane={pane}
           timestampFormat={timestampFormat}
           onReply={onReply}
+          onReact={onReact}
         />
       );
     case "error":
@@ -1627,6 +1682,11 @@ function FloatingBotUserBubble({
           className={cn("text-inherit", !pane && "floating-bot-md text-xs! leading-snug!")}
         />
         {bubble.pending ? <BotPendingDelivery bubble={bubble} threadRef={threadRef} /> : null}
+        <MessageReactionChips
+          reactions={bubble.reactions}
+          onReact={null}
+          className="mt-1.5 justify-end"
+        />
       </div>
       <BotBubbleTimestamp
         createdAt={bubble.createdAt}
@@ -1646,6 +1706,7 @@ function FloatingBotAssistantBubble({
   pane,
   timestampFormat,
   onReply,
+  onReact,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "assistant" }>;
   readonly threadRef: ScopedThreadRef;
@@ -1653,6 +1714,7 @@ function FloatingBotAssistantBubble({
   readonly pane: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
+  readonly onReact: ReactToBotMessage | null;
 }) {
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
@@ -1674,7 +1736,15 @@ function FloatingBotAssistantBubble({
           );
           if (record) onReply(record);
         };
-  const menu = useMessageMenu({ onReply: reply, copyText: text });
+  const { reactionItemId } = bubble;
+  const react: MessageReactionControl | null =
+    onReact === null || !showCopy || reactionItemId === undefined
+      ? null
+      : {
+          current: bubble.reactions,
+          onReact: (emoji, removed) => onReact(reactionItemId, emoji, removed),
+        };
+  const menu = useMessageMenu({ onReply: reply, copyText: text, react });
   const [copied, setCopied] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -1763,15 +1833,23 @@ function FloatingBotAssistantBubble({
                 {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
               </button>
               {reply === null ? null : <BubbleReplyButton onReply={reply} />}
+              {react === null ? null : <BubbleReactButton react={react} />}
             </span>
           ) : null}
+          <MessageReactionChips
+            reactions={bubble.reactions}
+            onReact={react?.onReact ?? null}
+            className="mt-1.5"
+          />
         </div>
         <BotBubbleTimestamp
           createdAt={bubble.createdAt}
           timestampFormat={timestampFormat}
           pane={pane}
           side="right"
-          actions={showCopy ? (reply === null ? 1 : 2) : 0}
+          actions={
+            showCopy ? ((1 + (reply === null ? 0 : 1) + (react === null ? 0 : 1)) as 1 | 2 | 3) : 0
+          }
         />
       </div>
       {bubble.botMessage !== undefined && inspectorOpen ? (

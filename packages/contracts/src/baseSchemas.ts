@@ -340,6 +340,23 @@ export const BotEmotionLabel = Schema.Literals([
   "apologetic",
 ]);
 export type BotEmotionLabel = typeof BotEmotionLabel.Type;
+/** Who put a reaction on a message of the bot's conversation. */
+export const BotMessageReactionAuthor = Schema.Literals(["user", "bot"]);
+export type BotMessageReactionAuthor = typeof BotMessageReactionAuthor.Type;
+/** One emoji. The server checks that it is one before it stores a reaction. */
+export const BotMessageReactionEmoji = TrimmedNonEmptyString.check(Schema.isMaxLength(32));
+export type BotMessageReactionEmoji = typeof BotMessageReactionEmoji.Type;
+/**
+ * An emoji on a message of the bot's conversation. A message keeps one record per emoji and
+ * author, and the newest `at` wins, so a removed reaction also goes away on a synced device.
+ */
+export const BotMessageReaction = Schema.Struct({
+  emoji: BotMessageReactionEmoji,
+  by: BotMessageReactionAuthor,
+  at: IsoDateTime,
+  removed: Schema.optionalKey(Schema.Literal(true)),
+});
+export type BotMessageReaction = typeof BotMessageReaction.Type;
 export const CommandId = makeEntityId("CommandId");
 export type CommandId = typeof CommandId.Type;
 export const EventId = makeEntityId("EventId");

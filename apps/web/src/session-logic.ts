@@ -3,6 +3,7 @@ import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
+  type BotMessageReaction,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
@@ -147,6 +148,7 @@ export type TimelineEntry = (
       readonly runId: RunId | null;
       readonly text: string;
       readonly botMessage?: BotSentMessageMeta | undefined;
+      readonly reactions?: ReadonlyArray<BotMessageReaction> | undefined;
     }
   | {
       readonly id: string;
@@ -763,6 +765,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         runId: item.runId,
         text: sentMessage,
         ...(botMessage !== undefined ? { botMessage } : {}),
+        ...(item.reactions !== undefined ? { reactions: item.reactions } : {}),
         ...attemptMetadata,
       });
       continue;

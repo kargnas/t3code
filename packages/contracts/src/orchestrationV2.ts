@@ -14,6 +14,7 @@ import {
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
 import {
+  BotMessageReaction,
   GitRefName,
   CheckpointId,
   CheckpointRef,
@@ -2148,6 +2149,8 @@ const OrchestrationV2TurnItemBaseFields = {
       deferredTurn: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  /** Emoji on a message of the bot's conversation, the removed ones included. */
+  reactions: Schema.optionalKey(Schema.Array(BotMessageReaction)),
   toolNonExecutionKind: Schema.optional(Schema.String),
   toolSurface: Schema.optional(ToolActivitySurface),
   toolIcon: Schema.optional(ToolActivityIcon),

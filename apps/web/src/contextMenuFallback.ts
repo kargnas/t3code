@@ -144,6 +144,14 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "path", attrs: { d: "M20 18v-2a4 4 0 0 0-4-4H4" } },
     { tag: "path", attrs: { d: "m9 17-5-5 5-5" } },
   ],
+  "smile-plus": [
+    { tag: "path", attrs: { d: "M22 11v1a10 10 0 1 1-9-10" } },
+    { tag: "path", attrs: { d: "M8 14s1.5 2 4 2 4-2 4-2" } },
+    { tag: "line", attrs: { x1: "9", x2: "9.01", y1: "9", y2: "9" } },
+    { tag: "line", attrs: { x1: "15", x2: "15.01", y1: "9", y2: "9" } },
+    { tag: "path", attrs: { d: "M16 5h6" } },
+    { tag: "path", attrs: { d: "M19 2v6" } },
+  ],
   settings: [
     {
       tag: "path",

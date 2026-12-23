@@ -29,7 +29,9 @@ import {
   type BotHaSummary,
   type BotMessage,
   type BotProposal,
+  type BotSyncedMessageReactions,
   type BotSyncSkippedFile,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ByteSize from "effect/ByteSize";
@@ -62,6 +64,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as BotMessageReactions from "../orchestration-v2/BotMessageReactions.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -84,6 +87,8 @@ import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
 import * as WorkSync from "./botWorkSync.ts";
 
 const budget = 8 * 1024 * 1024;
+// A reaction reaches the other device within a few syncs, so only recent changes travel each time.
+const REACTION_SYNC_WINDOW_DAYS = 7;
 const FULL_SYNC_INTERVAL_MS = 30_000;
 const PAIR_NONCE_TTL_MS = 30_000;
 
@@ -223,6 +228,9 @@ const ensureBotThread = Effect.fn("BotSync.ensureThread")(function* (input: {
 }, Effect.mapError(refused));
 
 const fileOperation = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });
+
+/** The stored item of each message `readMessages` returned, which holds the message's reactions. */
+const messageItems = new WeakMap<BotMessage, OrchestrationV2TurnItem>();
 
 const page = (messages: readonly BotMessage[], known: readonly string[]) => {
   const seen = new Set(known);
@@ -396,16 +404,53 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       const key = item.id.startsWith("bot-sync:")
         ? item.id.slice(-64)
         : Documents.digest(JSON.stringify([sourceId, role, createdAt, item.text]));
-      return [
-        {
-          key,
-          role,
-          createdAt,
-          ...sendable,
-          ...(item.id.startsWith("bot-sync:handoff:") ? { handoff: true as const } : {}),
-        },
-      ];
+      const message: BotMessage = {
+        key,
+        role,
+        createdAt,
+        ...sendable,
+        ...(item.id.startsWith("bot-sync:handoff:") ? { handoff: true as const } : {}),
+      };
+      messageItems.set(message, item);
+      return [message];
     });
+  });
+
+  const recentReactions = Effect.fn("BotSync.recentReactions")(function* (
+    rows: readonly BotMessage[],
+  ) {
+    const since = DateTime.formatIso(
+      DateTime.subtract(yield* DateTime.now, { days: REACTION_SYNC_WINDOW_DAYS }),
+    );
+    return rows.flatMap((row): BotSyncedMessageReactions[] => {
+      const reactions = messageItems.get(row)?.reactions?.filter(({ at }) => at >= since);
+      return reactions?.length ? [{ key: row.key, reactions }] : [];
+    });
+  });
+
+  // A message that has not arrived here yet gets its reactions in a later sync.
+  const mergeReactions = Effect.fn("BotSync.mergeReactions")(function* (
+    rows: readonly BotMessage[],
+    incoming: readonly BotSyncedMessageReactions[] | undefined,
+  ) {
+    if (!incoming?.length) return;
+    const items = new Map(rows.map((row) => [row.key, messageItems.get(row)]));
+    yield* BotMessageReactions.mergeIntoMessages(
+      { store, sink, commands },
+      {
+        threadId,
+        entries: incoming.flatMap(({ key, reactions }) => {
+          const item = items.get(key);
+          const valid = reactions.filter(
+            ({ emoji, at }) =>
+              BotMessageReactions.isReactionEmoji(emoji) && Option.isSome(DateTime.make(at)),
+          );
+          return item === undefined || valid.length === 0
+            ? []
+            : [{ itemId: item.id, reactions: valid }];
+        }),
+      },
+    ).pipe(Effect.mapError(refused));
   });
 
   const append = Effect.fn("BotSync.append")(function* (
@@ -562,6 +607,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
 
     // Read-only compare can serve snapshots from a busy primary; standby recipients stay idle.
     const rows = yield* readMessages(!isPrimary);
+    const reactions = yield* recentReactions(rows);
+    yield* mergeReactions(rows, request.reactions);
     const branch = yield* negotiation.observe(request.from, request.known, rows);
     const { files, blocked } = yield* scan;
     const localSqliteDigest = yield* fileOperation(() =>
@@ -608,6 +655,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       blocked,
       known: rows.map((row) => row.key),
       messages: page(rows, request.known),
+      reactions,
       files: files.map((doc) => {
         const metadata = {
           path: doc.path,
@@ -714,6 +762,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       from: id,
       to,
       known: rows.map((row) => row.key),
+      reactions: yield* recentReactions(rows),
       files: local.files.map(({ path: filePath, hash, executable }) => ({
         path: filePath,
         hash,
@@ -745,6 +794,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     }
 
     yield* append(to, remote.messages);
+    yield* mergeReactions(rows, remote.reactions);
     const outgoing = page(rows, remote.known);
     const baseFile = path.join(
       dir,

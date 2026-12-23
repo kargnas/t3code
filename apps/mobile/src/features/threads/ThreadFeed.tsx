@@ -67,6 +67,7 @@ import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { BotQuestionsUnderRow } from "../bot/BotQuestionsUnderRow";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
+import { MessageReactionChips, ReactToMessageButton } from "./MessageReactions";
 import { MessageReplyQuote, ReplyToMessageButton } from "./MessageReply";
 import {
   BOT_BUBBLE_ARRIVAL_STYLE,
@@ -2288,6 +2289,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
   const botMessage = message.botMessage;
   const itemId = message.projectedItem?.item.id;
+  const reactions = message.projectedItem?.item.reactions;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
       ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
@@ -2376,6 +2378,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       ) : (
         botBubble
       )}
+      <MessageReactionChips reactions={reactions} itemId={itemId} />
       {showMetaRow ? (
         <View className="mt-1">
           <View className="flex-row flex-wrap items-center gap-1">
@@ -2398,6 +2401,18 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
               onStarted={cleanView ? props.onToggleActionRow : undefined}
+            />
+            <ReactToMessageButton
+              itemId={
+                message.streaming || message.projectedItem?.item.status !== "completed"
+                  ? undefined
+                  : itemId
+              }
+              reactions={reactions}
+              tintColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+              onReacted={cleanView ? props.onToggleActionRow : undefined}
             />
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
@@ -2491,6 +2506,19 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
   const { entry, bubbleMaxWidth } = props;
   const botMessage = entry.botMessage;
   if (!botMessage) return null;
+  const reactionChips = <MessageReactionChips reactions={entry.reactions} itemId={entry.itemId} />;
+  // The settled text takes a final message's place when its turn ends, so that takes the reaction.
+  const reactButton = (onReacted?: () => void) =>
+    botMessage.final ? null : (
+      <ReactToMessageButton
+        itemId={entry.itemId}
+        reactions={entry.reactions}
+        tintColor={props.iconSubtleColor}
+        buttonSize={props.replyActionSize.button}
+        iconSize={props.replyActionSize.icon}
+        onReacted={onReacted}
+      />
+    );
   const markdown = (width: number, selectable: boolean) => (
     <MarkdownImageAvailableWidthContext value={width}>
       <AssistantMarkdownContent
@@ -2532,6 +2560,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
         ) : (
           bubble
         )}
+        {reactionChips}
         {props.actionRowRevealed && entry.text.trim().length > 0 ? (
           <View className="mt-1 flex-row flex-wrap items-center gap-1">
             <ReplyToMessageButton
@@ -2547,6 +2576,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
               iconSize={props.replyActionSize.icon}
               onStarted={props.onToggleActionRow}
             />
+            {reactButton(props.onToggleActionRow)}
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={entry.text}
@@ -2584,6 +2614,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
             <View className="opacity-75">
               {markdown(Math.max(120, props.markdownContentWidth - 28), true)}
             </View>
+            {reactionChips}
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </View>
           <ReplyToMessageButton
@@ -2598,6 +2629,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
+          {reactButton()}
         </View>
       </View>
     );
@@ -2607,6 +2639,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
     <View className="mb-1 px-1">
       {entry.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
       {markdown(props.markdownContentWidth, true)}
+      {reactionChips}
       <View className="mt-1">
         <View className="flex-row items-center gap-1">
           <BotEmotionDotButton
@@ -2952,6 +2985,7 @@ function renderFeedEntry(
     return (
       <View className={cleanSent ? "mb-2.5" : "mb-1 px-1"}>
         {sentBubble}
+        <MessageReactionChips reactions={entry.reactions} itemId={entry.itemId} />
         {entry.text.trim().length > 0 && (!cleanSent || sentRevealed) ? (
           <View className="mt-1 flex-row flex-wrap items-center gap-1">
             <ReplyToMessageButton
@@ -2966,6 +3000,14 @@ function renderFeedEntry(
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
               onStarted={cleanSent ? () => props.onToggleActionRow(entry.id) : undefined}
+            />
+            <ReactToMessageButton
+              itemId={entry.itemId}
+              reactions={entry.reactions}
+              tintColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+              onReacted={cleanSent ? () => props.onToggleActionRow(entry.id) : undefined}
             />
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
@@ -3568,6 +3610,11 @@ function renderFeedEntry(
           {userBubbleView !== null && bubbleBodyVisible
             ? withLongPress(userBubbleView)
             : userBubbleView}
+          <MessageReactionChips
+            reactions={message.projectedItem?.item.reactions}
+            itemId={undefined}
+            align="end"
+          />
           {modelSwitchNote}
           {entry.pendingMessage &&
           !entry.acknowledged &&

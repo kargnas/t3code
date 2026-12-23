@@ -6224,6 +6224,30 @@
       }
     ]
   ],
+  "265b5d1a41a90571": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zareagowano na ", ["count"], " wiadomości"],
+        "many": ["Zareagowano na ", ["count"], " wiadomości"],
+        "one": ["Zareagowano na ", ["count"], " wiadomość"],
+        "other": ["Zareagowano na ", ["count"], " wiadomości"]
+      }
+    ]
+  ],
+  "3415a7e759e0fd1e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zareagować na ", ["count"], " wiadomości"],
+        "many": ["Próbowano zareagować na ", ["count"], " wiadomości"],
+        "one": ["Próbowano zareagować na ", ["count"], " wiadomość"],
+        "other": ["Próbowano zareagować na ", ["count"], " wiadomości"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -13838,6 +13862,10 @@
   ],
   "22061afc7cad5f74": "Adres strony, którą otworzyła przeglądarka",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
+  "676a7ddff1603600": ["Twoja reakcja: ", ["emoji"]],
+  "832df0d5dc8a9c6e": ["Reakcja bota: ", ["emoji"]],
+  "22a06bfdd4b7d7fc": "Usuwa Twoją reakcję",
+  "83cdb30f624db7c0": "Więcej",
   "936c4ae43772d524": "Odpowiedz na tę wiadomość",
   "800b2c4ff37131b5": "Odpowiedź na Twoją wiadomość",
   "802c43db88012ef2": "Odpowiedź do bota",
@@ -16075,6 +16103,7 @@
   ],
   "99f2e82d703c209d": [["label"], ", pracuje"],
   "8d7f717587d4fea0": "Otwórz bota",
+  "09d23c747a71d5ff": "Nie udało się zapisać reakcji",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Wybierz komputer bota",
   "5dbdbf91e2cddabd": "Nie udało się uruchomić bota",

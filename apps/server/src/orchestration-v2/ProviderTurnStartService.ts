@@ -76,6 +76,7 @@ import {
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
+import * as BotMessageReactions from "./BotMessageReactions.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
@@ -506,6 +507,8 @@ export const layer: Layer.Layer<
     const findRemovedWorktree = yield* makeFindRemovedWorktree();
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
+    // Optional so the orchestration core keeps running without bot reactions in tests.
+    const botReactions = yield* Effect.serviceOption(BotMessageReactions.BotMessageReactions);
     const serverSettings = yield* ServerSettings.ServerSettingsService;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
@@ -2063,8 +2066,19 @@ export const layer: Layer.Layer<
           peerContext = ContextHandoffService.botPeerContext(imported, last?.ordinal ?? 0);
         }
       }
+      const reactionContext =
+        Option.isSome(botReactions) &&
+        isBotThreadId(threadId) &&
+        providerMessage.createdBy === "user" &&
+        providerMessage.scheduledTaskId === undefined &&
+        providerMessage.notification === undefined &&
+        !isSlashCommandMessage(providerMessage) &&
+        (!run.freshContext || botCarryOver)
+          ? yield* botReactions.value.userNotice({ threadId, messageId: providerMessage.id })
+          : "";
       const turnContext = [
         peerContext,
+        reactionContext,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

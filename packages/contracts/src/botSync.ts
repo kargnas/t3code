@@ -2,12 +2,15 @@ import * as Schema from "effect/Schema";
 
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
+  BotMessageReaction,
+  BotMessageReactionEmoji,
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
   ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnItemId,
 } from "./baseSchemas.ts";
 import { BotTokenUsageSource } from "./botTokenUsage.ts";
 import { ResponseContextRecord } from "./composerContext.ts";
@@ -152,6 +155,13 @@ export const BotMessage = Schema.Struct({
 });
 export type BotMessage = typeof BotMessage.Type;
 
+/** The reactions on one message both devices hold, the removed ones included. */
+export const BotSyncedMessageReactions = Schema.Struct({
+  key: BotDigest,
+  reactions: Schema.Array(BotMessageReaction),
+});
+export type BotSyncedMessageReactions = typeof BotSyncedMessageReactions.Type;
+
 export const BotSyncedAgentGroup = Schema.Literals([
   "needsYou",
   "running",
@@ -290,6 +300,8 @@ export const BotSyncRequest = Schema.Union([
     type: Schema.Literal("compare"),
     known: Schema.Array(BotDigest),
     files: Schema.Array(BotDocument),
+    /** Recently changed reactions. Peers from before reactions ignore them. */
+    reactions: Schema.optionalKey(Schema.Array(BotSyncedMessageReactions)),
     sqliteHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
@@ -323,6 +335,7 @@ export const BotSyncResult = Schema.Struct({
   known: Schema.Array(BotDigest),
   messages: Schema.Array(BotMessage),
   files: Schema.Array(BotDocument),
+  reactions: Schema.optionalKey(Schema.Array(BotSyncedMessageReactions)),
   sqlite: Schema.optionalKey(Schema.NullOr(BotSqliteSnapshot)),
   scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
   pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
@@ -440,6 +453,45 @@ export class BotCloseTodosError extends Schema.TaggedError<BotCloseTodosError>()
         return "Bot to-do list could not be read.";
       case "write_failed":
         return "Failed to update the bot to-do list.";
+    }
+  }
+}
+
+export const BotSetMessageReactionInput = Schema.Struct({
+  threadId: ThreadId,
+  /** The bot's message as the feed shows it: its settled text, or the `send_message` call. */
+  itemId: TurnItemId,
+  emoji: BotMessageReactionEmoji,
+  /** True takes the user's reaction off again. */
+  removed: Schema.optionalKey(Schema.Boolean),
+});
+export type BotSetMessageReactionInput = typeof BotSetMessageReactionInput.Type;
+
+export class BotMessageReactionError extends Schema.TaggedError<BotMessageReactionError>()(
+  "BotMessageReactionError",
+  {
+    reason: Schema.Literals([
+      "not_bot_conversation",
+      "invalid_emoji",
+      "message_unavailable",
+      "too_many_reactions",
+      "write_failed",
+    ]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not_bot_conversation":
+        return "Only messages of the bot conversation take reactions.";
+      case "invalid_emoji":
+        return "A reaction is one emoji.";
+      case "message_unavailable":
+        return "This message cannot take a reaction.";
+      case "too_many_reactions":
+        return "This message has too many reactions.";
+      case "write_failed":
+        return "Failed to save the reaction.";
     }
   }
 }

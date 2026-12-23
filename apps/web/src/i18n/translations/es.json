@@ -1368,6 +1368,26 @@
       }
     ]
   ],
+  "265b5d1a41a90571": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reaccionó a ", ["count"], " mensaje"],
+        "other": ["Reaccionó a ", ["count"], " mensajes"]
+      }
+    ]
+  ],
+  "3415a7e759e0fd1e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó reaccionar a ", ["count"], " mensaje"],
+        "other": ["Intentó reaccionar a ", ["count"], " mensajes"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -10172,6 +10192,8 @@
   ],
   "9bbecec926c3b695": "Reintentar",
   "de5331276861cb54": "Copiar mensaje",
+  "09d23c747a71d5ff": "No se pudo guardar la reacción",
+  "83cdb30f624db7c0": "Más",
   "936c4ae43772d524": "Responder a este mensaje",
   "aec637a3754272ed": "El mensaje original ya no está disponible.",
   "340292788a21259a": "No se pudo cargar el mensaje original",
@@ -14720,6 +14742,9 @@
   "b6ab66822bbf16ae": "No se pudo guardar la reacción",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Añadir una reacción",
+  "c8c4fcb48bc304c3": ["Reaccionaste con ", ["emoji"], ". Pulsa para quitar la reacción."],
+  "676a7ddff1603600": ["Reaccionaste con ", ["emoji"]],
+  "832df0d5dc8a9c6e": ["El bot reaccionó con ", ["emoji"]],
   "0a1e46afca4b6be6": "Marcar como no resuelta",
   "fa70d2a49fb3a393": "Resolver",
   "704006c1c712ddb9": "Descartar este comentario",
