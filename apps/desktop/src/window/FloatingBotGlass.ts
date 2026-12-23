@@ -1971,6 +1971,14 @@ async function attachLayerGlass(
     // Electron's `type: "panel"` already sets NSWindowStyleMaskNonactivatingPanel; mutating
     // styleMask after creation trips Electron's NativeWidgetNSWindowBridge check.
     rt.msgSendVoidBool(nsWindow, rt.sel("setHidesOnDeactivate:"), false);
+    // Electron's panel is no NSPanel, whose init also tells the window server that a press does not
+    // activate the app. Untold, it announces an activation with each one, and meanwhile AppKit finds
+    // no window to take the keys from. After a press on the conversation the composer then still
+    // counts as having them, and AppKit never gives them back to it.
+    const preventsActivation = rt.sel("_setPreventsActivation:");
+    if (rt.msgSendBoolPtr(nsWindow, rt.sel("respondsToSelector:"), preventsActivation)) {
+      rt.msgSendVoidBool(nsWindow, preventsActivation, true);
+    }
     rt.msgSendVoidBool(nsWindow, rt.sel("setOpaque:"), false);
     rt.msgSendVoidBool(nsWindow, rt.sel("setHasShadow:"), false);
     rt.msgSendVoidUInt64(

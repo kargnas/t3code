@@ -57,11 +57,12 @@ import {
 
 type FakeObject = Record<string, unknown>;
 
-/** Just enough AppKit for cursors, views and Spaces: an object answers the selectors it has, else nil. */
+/** Just enough AppKit for cursors, views, keys and Spaces: an object answers the selectors it has, else nil. */
 function fakeAppKit({ glass = false } = {}) {
   const shown: string[] = [];
   let activeSpace = 1;
   const windows: Array<{ space: number; managed: boolean }> = [];
+  let keyWindow: { hasKeys: boolean } | null = null;
   const cursor = (name: string) => ({ set: () => shown.push(name) });
   const classes: Record<string, FakeObject> = {
     NSCursor: {
@@ -123,6 +124,8 @@ function fakeAppKit({ glass = false } = {}) {
       pageCursor: null as ReturnType<typeof cursor> | null,
       space: activeSpace,
       managed: false,
+      hasKeys: false,
+      pressActivatesApp: true,
     };
     windows.push(state);
     type View = {
@@ -138,6 +141,8 @@ function fakeAppKit({ glass = false } = {}) {
         ignoresMouseEvents: () => state.ignoresMouse,
         isOnActiveSpace: () => state.space === activeSpace,
         "setCollectionBehavior:": (behavior: bigint) => (state.managed = (behavior & 4n) !== 0n),
+        "respondsToSelector:": () => true,
+        "_setPreventsActivation:": (prevents: boolean) => (state.pressActivatesApp = !prevents),
       }),
       "addSubview:": (view: View) => viewsOverPage.push(view),
       "addSubview:positioned:relativeTo:": (view: View) => viewsUnderPage.push(view),
@@ -155,13 +160,24 @@ function fakeAppKit({ glass = false } = {}) {
     return {
       state,
       moveToSpace,
+      /** A press by hand. While AppKit activates the app it finds no window to take the keys from. */
+      press: () => {
+        if (keyWindow && !state.pressActivatesApp) keyWindow.hasKeys = false;
+        state.hasKeys = true;
+        keyWindow = state;
+      },
       window: {
         getContentSize: () => [contentWidth, 249],
         getNativeWindowHandle: () => contentView,
         isDestroyed: () => false,
         isFocused: () => focused,
         isVisible: () => true,
-        focus: () => {},
+        // AppKit passes over a window that already counts as having the keys.
+        focus: () => {
+          if (keyWindow && keyWindow !== state) keyWindow.hasKeys = false;
+          keyWindow = state.hasKeys && keyWindow !== state ? null : state;
+          state.hasKeys = true;
+        },
         show: () => moveToSpace(activeSpace),
         showInactive: () => moveToSpace(activeSpace),
         // Chromium marks a window as managed each time it sets the window's level.
@@ -201,7 +217,7 @@ function fakeAppKit({ glass = false } = {}) {
     activeSpace = space;
     for (const window of windows) if (!window.managed) window.space = space;
   };
-  return { runtime, layer, shown, switchSpace };
+  return { runtime, layer, shown, switchSpace, windowWithKeys: () => keyWindow };
 }
 
 describe("FloatingBotGlass", () => {
@@ -1096,6 +1112,20 @@ describe("FloatingBotGlass", () => {
       moved.moveToSpace(2);
       expect([history.state.space, dock.state.space]).toEqual([1, 1]);
     }
+  });
+
+  it("gives the composer its keys back after a press on the conversation", async () => {
+    const { runtime, layer, windowWithKeys } = fakeAppKit({ glass: true });
+    const history = layer(false);
+    const dock = layer(true);
+    await attachFloatingBotNativeGlass(history.window, dock.window, "darwin", async () => runtime);
+    const panel = wrapElectronFloatingBotWindow(history.window, dock.window, "darwin");
+    panel.show();
+
+    history.press();
+    expect(windowWithKeys()).toBe(history.state);
+    panel.show();
+    expect(windowWithKeys()).toBe(dock.state);
   });
 
   it("keeps the dragged height after a height resize on a short conversation, even below minimum", () => {
