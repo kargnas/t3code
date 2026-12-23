@@ -28,7 +28,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 export type BotReactionTarget = "turn_start" | "latest" | "latest_unreacted";
 
-const MAX_NOTICE_MESSAGES = 20;
+const MAX_NOTICE_LINES = 20;
+// shortcut: the note reads the newest items before the prompt, so a reaction to an older message
+// is not told. Mark such items in an indexed column when that matters.
+const NOTICE_ITEM_WINDOW = 2000;
 const EXCERPT_LENGTH = 80;
 
 /** One emoji as a person sees it: a single grapheme that is pictographic, a flag or a keycap. */
@@ -66,7 +69,6 @@ function botMessageText(item: OrchestrationV2TurnItem): string | undefined {
 const takesReaction = (item: OrchestrationV2TurnItem, by: BotMessageReaction["by"]): boolean =>
   by === "bot" ? writtenByUser(item) : botMessageText(item) !== undefined;
 
-// Sorts by time behind its author, which is how `userNotice` finds what the user did since a time.
 const reactionEventPrefix = (threadId: ThreadId, by: BotMessageReaction["by"]) =>
   `bot-reaction:${threadId}:${by}:`;
 
@@ -286,15 +288,25 @@ const make = Effect.gen(function* () {
         LIMIT 1
       `;
       const since = previous[0]?.started_at ?? "";
-      const prefix = reactionEventPrefix(threadId, "user");
-      const changed = yield* sql<{ readonly item_id: TurnItemId }>`
-        SELECT DISTINCT json_extract(payload_json, '$.id') AS item_id
-        FROM orchestration_events
-        WHERE event_id > ${prefix + since} AND event_id < ${`${prefix}~`}
-        LIMIT ${MAX_NOTICE_MESSAGES}
+      // The event log keeps a day, and the user may answer later, so the messages are read.
+      const reacted = yield* sql<{ readonly item_id: TurnItemId }>`
+        SELECT turn_item_id AS item_id
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+          AND ordinal < ${prompt.ordinal}
+          AND ordinal >= COALESCE((
+            SELECT ordinal
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND ordinal < ${prompt.ordinal}
+            ORDER BY ordinal DESC
+            LIMIT 1 OFFSET ${NOTICE_ITEM_WINDOW - 1}
+          ), 0)
+          AND type IN ('assistant_message', 'dynamic_tool')
+          AND json_type(payload_json, '$.reactions') = 'array'
+        ORDER BY ordinal ASC
       `;
       const lines: string[] = [];
-      for (const { item_id } of changed) {
+      for (const { item_id } of reacted) {
         const item = yield* store.getTurnItem({ threadId, itemId: item_id });
         const text = item === null ? undefined : botMessageText(item);
         if (item === null || text === undefined) continue;
@@ -308,7 +320,7 @@ const make = Effect.gen(function* () {
         ? ""
         : [
             "[T3 Code: since their previous message, the user reacted with an emoji to messages you sent. Each row is the emoji and the opening of your message. A reaction alone needs no reply.]",
-            ...lines,
+            ...lines.slice(-MAX_NOTICE_LINES),
           ].join("\n");
     },
     // The note is extra context: a failed read must not stop the user's turn.

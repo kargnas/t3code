@@ -2432,10 +2432,16 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     Effect.mapError(refused),
   );
 
+  const pruneBackups = Effect.fn("BotSync.pruneBackups")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    yield* Effect.promise(() => Documents.pruneBackups(input.stateDir, now));
+  });
+
   if (input.autoStartMonitor !== false) {
     yield* forkParked(
       Effect.promise(() => SqliteSnapshot.removeStaleTempFiles(input.stateDir, startedAtMs)),
     );
+    yield* forkParked(Effect.repeat(pruneBackups(), Schedule.spaced("1 hour")));
     yield* forkParked(
       Effect.gen(function* () {
         const existing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));

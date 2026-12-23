@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 import { BOT_SQLITE_PATH, type BotSqliteSnapshot } from "@t3tools/contracts";
-import { checkDirectory, digest } from "./botDocuments.ts";
+import { backupsDirectory, checkDirectory, digest } from "./botDocuments.ts";
 
 const MAX_SQLITE_RAW_BYTES = 32 * 1024 * 1024;
 const MAX_SQLITE_GZIP_BYTES = 4 * 1024 * 1024;
@@ -194,7 +194,7 @@ export async function restoreSqliteSnapshot(
 
     let backupPath: string | null = null;
     if (existingStat !== null) {
-      const backups = NodePath.join(stateDir, "bot-backups");
+      const backups = backupsDirectory(stateDir);
       await NodeFSP.mkdir(backups, { recursive: true, mode: 0o700 });
       await checkDirectory(backups);
       const prefix = options?.backupPrefix ? `${options.backupPrefix}-` : "";

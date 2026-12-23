@@ -2,6 +2,7 @@
 # Replaces /Applications/T3 Code (Nightly).app on this Mac with a fork desktop release from kargnas/t3code.
 # The swap runs as a one-shot LaunchAgent in the GUI session: an app started from SSH cannot use the
 # login Keychain, and a caller whose own session runs inside this app dies when the app quits.
+# After a swap that worked, only the three newest ~/t3code-swap-* folders it made stay.
 # Usage: scripts/fork-install-desktop.sh <version> [delay-seconds]
 #   another Mac: ssh <mac> 'bash -s -- <version>' < scripts/fork-install-desktop.sh
 set -euo pipefail
@@ -115,6 +116,26 @@ restore_db() {
     rm -f "$userdata/statev2.sqlite-wal"
   fi
 }
+# Keeps this install and the two newest earlier ones that hold a database copy, and removes the
+# other folders this script made. A folder with another name, with a file the script does not
+# write, or with a file open stays.
+prune_swaps() {
+  local d kept=1 open
+  open=$(lsof -nP -Fn 2>/dev/null | sed -n 's|^n\(/.*\)$|\1/|p' | grep -F "$HOME/t3code-swap-")
+  for d in "$HOME"/t3code-swap-*; do
+    echo "$(stat -f %m "$d/db" 2>/dev/null || echo 0) $d"
+  done | sort -rn | while read -r _ d; do
+    [[ ${d##*/} =~ ^t3code-swap-[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]] || continue
+    [[ -d $d && ! -L $d && ${d##*/} != "${dir##*/}" ]] || continue
+    ls -A "$d" | grep -qvE '^(as\.kargn\.t3code-swap\.plist|db|new|restore|nightly-mac\.yml|swap\.(sh|log)|old-.*\.(zip|app)|T3-Code-.*-arm64\.zip|\.DS_Store)$' && continue
+    if [[ -s $d/db/statev2.sqlite ]] && ((kept < 3)); then
+      kept=$((kept + 1))
+      continue
+    fi
+    grep -qF "$d/" <<<"$open" && continue
+    rm -rf -- "${d:?}" && echo "removed $d" || echo "could not remove $d"
+  done
+}
 
 old=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null)
 if [[ -z $old ]]; then
@@ -149,6 +170,7 @@ fi
 rm -rf "$app"
 mv "$dir/new/T3 Code (Nightly).app" "$app"
 if start_app; then
+  prune_swaps
   echo "result: ok, replaced $old with $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")"
   exit 0
 fi

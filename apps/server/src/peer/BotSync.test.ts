@@ -767,6 +767,100 @@ it.live("removes old bot SQLite temp files and keeps one that is in use", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const backupUuid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+
+it("expires bot backups after seven days and keeps the newest backup of each file", () => {
+  const now = 100 * DAY_MS;
+  const database = Documents.digest(BOT_SQLITE_PATH);
+  const note = Documents.digest("note.md");
+  const expired = [
+    { name: `${database}-${backupUuid(1)}.sqlite`, madeAt: now - 8 * DAY_MS },
+    { name: `diverged-${database}-${backupUuid(2)}.sqlite`, madeAt: now - 7 * DAY_MS - 1 },
+    { name: `${note}-${backupUuid(3)}.bak`, madeAt: now - 30 * DAY_MS },
+  ];
+  const kept = [
+    { name: `${database}-${backupUuid(4)}.sqlite`, madeAt: now - 7 * DAY_MS },
+    { name: `${database}-${backupUuid(5)}.sqlite`, madeAt: now - DAY_MS },
+    // Older than seven days, but the newest backup of its file.
+    { name: `${note}-${backupUuid(6)}.bak`, madeAt: now - 20 * DAY_MS },
+    { name: `${Documents.digest("old.md")}-${backupUuid(7)}.bak`, madeAt: now - 90 * DAY_MS },
+    // Not backups, however old.
+    { name: "notes.txt", madeAt: 0 },
+    { name: `${database}-${backupUuid(8)}.sqlite-journal`, madeAt: 0 },
+    { name: `${database}-${backupUuid(9)}.sqlite.tmp`, madeAt: 0 },
+    { name: `manual-${database}-${backupUuid(10)}.sqlite`, madeAt: 0 },
+  ];
+  expect(Documents.expiredBackups([...kept, ...expired], now).sort()).toEqual(
+    expired.map((backup) => backup.name).sort(),
+  );
+});
+
+it.live("prunes expired bot backups in the state folder and leaves its other files", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const root = path.join(temp, "bot");
+    const peer = path.join(temp, "peer");
+    const dir = path.join(temp, "data");
+    const backups = path.join(dir, "bot-backups");
+    for (const folder of [root, peer]) {
+      yield* fs.makeDirectory(path.join(folder, "workspace"), { recursive: true });
+    }
+    const addRow = (folder: string, id: string) => {
+      const db = new NodeSqlite.DatabaseSync(path.join(folder, BOT_SQLITE_PATH));
+      try {
+        db.exec(`CREATE TABLE IF NOT EXISTS todos(id TEXT); INSERT INTO todos VALUES ('${id}');`);
+      } finally {
+        db.close();
+      }
+    };
+
+    // Two backups of the database and two of one document, made the way a sync makes them.
+    addRow(root, "a");
+    addRow(peer, "b");
+    for (const id of ["c", "d"]) {
+      const snapshot = yield* Effect.promise(() => SqliteSnapshot.snapshotSqlite(peer, dir));
+      yield* Effect.promise(() => SqliteSnapshot.restoreSqliteSnapshot(root, dir, snapshot!));
+      addRow(peer, id);
+    }
+    yield* fs.writeFileString(path.join(root, "note.md"), "one");
+    // A document last edited long ago: its backup is new all the same.
+    yield* Effect.promise(() => NodeFSP.utimes(path.join(root, "note.md"), 0, 0));
+    for (const [from, to] of [
+      ["one", "two"],
+      ["two", "three"],
+    ] as const) {
+      yield* Effect.promise(() =>
+        Documents.apply(root, dir, [
+          { path: "note.md", expected: Documents.digest(from), text: to },
+        ]),
+      );
+    }
+    const others = [
+      "notes.txt",
+      `${Documents.digest(BOT_SQLITE_PATH)}-${backupUuid(1)}.sqlite-journal`,
+    ];
+    for (const name of others) yield* fs.writeFileString(path.join(backups, name), "");
+    const named = (extension: string) =>
+      fs
+        .readDirectory(backups)
+        .pipe(Effect.map((names) => names.filter((name) => name.endsWith(extension))));
+    const lastMade = (yield* Effect.promise(() => NodeFSP.stat(path.join(backups, others[1]!))))
+      .ctimeMs;
+
+    yield* Effect.promise(() => Documents.pruneBackups(dir, lastMade + 6 * DAY_MS));
+    expect(yield* named(".sqlite")).toHaveLength(2);
+    expect(yield* named(".bak")).toHaveLength(2);
+
+    yield* Effect.promise(() => Documents.pruneBackups(dir, lastMade + 8 * DAY_MS));
+    expect(yield* named(".sqlite")).toHaveLength(1);
+    expect(yield* named(".bak")).toHaveLength(1);
+    for (const name of others) expect(yield* fs.exists(path.join(backups, name))).toBe(true);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.live(
   "pushes committed bot repo changes periodically without force-pushing diverged remotes",
   () =>
