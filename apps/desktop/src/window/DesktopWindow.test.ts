@@ -693,10 +693,10 @@ describe("DesktopWindow", () => {
       });
       const workArea = { x: 0, y: 0, width: 1512, height: 944 };
       const display = { id: 1, bounds: workArea, workArea } as Electron.Display;
-      using _displayMatching = vi
+      const displayMatching = vi
         .spyOn(Electron.screen, "getDisplayMatching")
         .mockReturnValue(display);
-      using cursor = vi
+      const cursor = vi
         .spyOn(Electron.screen, "getCursorScreenPoint")
         .mockReturnValue({ x: 700, y: 860 });
 
@@ -764,7 +764,15 @@ describe("DesktopWindow", () => {
         yield* desktopWindow.resizeFloatingBot(size);
         showConversation(158);
         assert.equal(bounds.height, 222);
-      }).pipe(Effect.provide(layer));
+      }).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(
+          Effect.sync(() => {
+            displayMatching.mockRestore();
+            cursor.mockRestore();
+          }),
+        ),
+      );
     }),
   );
 
