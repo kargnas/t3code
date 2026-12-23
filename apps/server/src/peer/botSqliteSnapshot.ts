@@ -9,9 +9,35 @@ import { checkDirectory, digest } from "./botDocuments.ts";
 
 const MAX_SQLITE_RAW_BYTES = 32 * 1024 * 1024;
 const MAX_SQLITE_GZIP_BYTES = 4 * 1024 * 1024;
+const TEMP_PREFIXES = [".bot-sqlite-snap-", ".bot-sqlite-recv-"] as const;
+const STALE_TEMP_MS = 60 * 60 * 1000;
 
 const missing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
+
+const tempFile = (stateDir: string, prefix: (typeof TEMP_PREFIXES)[number]) =>
+  NodePath.join(stateDir, `${prefix}${NodeCrypto.randomUUID()}.sqlite`);
+
+// A read-only open of a WAL-mode copy creates `-wal` and `-shm`, and SQLite keeps them on close.
+const removeTempFile = (file: string) =>
+  Promise.allSettled(
+    ["", "-wal", "-shm"].map((suffix) => NodeFSP.rm(`${file}${suffix}`, { force: true })),
+  );
+
+/**
+ * Removes the temp files a stopped server left in `stateDir`. A snapshot or a restore ends
+ * within seconds, so a file modified within the last hour is left to the call that may own it.
+ */
+export async function removeStaleTempFiles(stateDir: string, now: number): Promise<void> {
+  for (const name of await NodeFSP.readdir(stateDir).catch(() => [])) {
+    if (!TEMP_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+    const file = NodePath.join(stateDir, name);
+    const stat = await NodeFSP.lstat(file).catch(() => null);
+    if (stat !== null && stat.mtimeMs < now - STALE_TEMP_MS) {
+      await NodeFSP.unlink(file).catch(() => undefined);
+    }
+  }
+}
 
 function sha256Buffer(buffer: Buffer): string {
   return NodeCrypto.createHash("sha256").update(buffer).digest("hex");
@@ -74,16 +100,15 @@ export async function snapshotSqlite(
   }
 
   await NodeFSP.mkdir(stateDir, { recursive: true, mode: 0o700 });
-  const tempSnap = NodePath.join(stateDir, `.bot-sqlite-snap-${NodeCrypto.randomUUID()}.sqlite`);
-  const sourceDb = new NodeSqlite.DatabaseSync(target, { readOnly: true });
+  const tempSnap = tempFile(stateDir, ".bot-sqlite-snap-");
   try {
-    sourceDb.exec("PRAGMA busy_timeout = 5000;");
-    await NodeSqlite.backup(sourceDb, tempSnap);
-  } finally {
-    sourceDb.close();
-  }
-
-  try {
+    const sourceDb = new NodeSqlite.DatabaseSync(target, { readOnly: true });
+    try {
+      sourceDb.exec("PRAGMA busy_timeout = 5000;");
+      await NodeSqlite.backup(sourceDb, tempSnap);
+    } finally {
+      sourceDb.close();
+    }
     verifySqliteIntegrity(tempSnap);
     const raw = await NodeFSP.readFile(tempSnap);
     if (raw.byteLength > MAX_SQLITE_RAW_BYTES) {
@@ -108,7 +133,7 @@ export async function snapshotSqlite(
       gzipBase64: gzipped.toString("base64"),
     };
   } finally {
-    await NodeFSP.unlink(tempSnap).catch(() => undefined);
+    await removeTempFile(tempSnap);
   }
 }
 
@@ -138,13 +163,9 @@ export async function restoreSqliteSnapshot(
   }
 
   await NodeFSP.mkdir(stateDir, { recursive: true, mode: 0o700 });
-  const incomingFile = NodePath.join(
-    stateDir,
-    `.bot-sqlite-recv-${NodeCrypto.randomUUID()}.sqlite`,
-  );
-  await NodeFSP.writeFile(incomingFile, raw, { flag: "wx", mode: 0o600 });
-
+  const incomingFile = tempFile(stateDir, ".bot-sqlite-recv-");
   try {
+    await NodeFSP.writeFile(incomingFile, raw, { flag: "wx", mode: 0o600 });
     verifySqliteIntegrity(incomingFile);
     const target = (await resolveSafeSqlitePath(root, true))!;
 
@@ -200,6 +221,6 @@ export async function restoreSqliteSnapshot(
     await NodeFSP.chmod(target, 0o600).catch(() => undefined);
     return { applied: true, backupPath };
   } finally {
-    await NodeFSP.unlink(incomingFile).catch(() => undefined);
+    await removeTempFile(incomingFile);
   }
 }
