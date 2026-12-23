@@ -6,6 +6,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { responseContextRecord } from "@t3tools/client-runtime/message-reply";
 import {
   environmentContextRecord,
   threadContextRecord,
@@ -18,7 +19,6 @@ import {
   type ComposerImageAttachment,
 } from "../../composerDraftStore";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
-import { responseContextRecord } from "../../lib/composerContextRecords";
 import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
@@ -48,7 +48,6 @@ const reply = responseContextRecord({
     suffix: "",
   },
   itemId: TurnItemId.make("item:answer"),
-  subagents: [],
 });
 const file: ComposerFileAttachment = {
   type: "file",

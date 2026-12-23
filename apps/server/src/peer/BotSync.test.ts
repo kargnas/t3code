@@ -10,6 +10,7 @@ import {
   BOT_SYNC_STATUS_ROUTE,
   BotSyncPeerWorkResponse,
   CommandId,
+  ComposerContextId,
   DEFAULT_MODEL,
   MessageId,
   ProjectId,
@@ -17,10 +18,12 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
   botThreadId,
   EventId,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
+  type ResponseContextRecord,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -41,6 +44,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -66,6 +70,27 @@ const encodePolicy = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePeerWorkResponse = Schema.decodeUnknownEffect(BotSyncPeerWorkResponse);
 const a = descriptorOf("env-a", "Laptop");
 const b = descriptorOf("env-b", "Desktop");
+
+const replyRecord = (text: string): ResponseContextRecord => ({
+  version: 1,
+  kind: "response",
+  contextId: ComposerContextId.make("response_report"),
+  label: "Report",
+  itemId: TurnItemId.make("item:report"),
+  author: "user",
+  citation: {
+    version: 1,
+    environmentId: a.environmentId,
+    threadId: botThreadId(a.environmentId),
+    messageId: MessageId.make("message:report"),
+    text,
+    start: 0,
+    end: text.length,
+    prefix: "",
+    suffix: "",
+  },
+});
+const REPLY_LINK = "[Report](t3-context://v1/response/response_report)";
 
 const open = Effect.fn("test.openBot")(function* (
   dir: string,
@@ -106,6 +131,7 @@ const open = Effect.fn("test.openBot")(function* (
     text: string,
     role: "user" | "assistant" = "user",
     prefix = "test",
+    reply?: ResponseContextRecord,
   ) => {
     const now = DateTime.makeUnsafe(index * 1000);
     const run = makeRun(threadId, RunId.make(`local:${index}`), now, { ordinal: index + 1 });
@@ -118,6 +144,7 @@ const open = Effect.fn("test.openBot")(function* (
         role,
         text,
         createdAt: DateTime.formatIso(now),
+        ...(reply ? { context: { version: 1, records: [reply] } } : {}),
       },
     }).map((event): OrchestrationV2DomainEvent => {
       if (event.type === "message.updated") {
@@ -939,11 +966,13 @@ it.live(
         },
       ]);
       const schedulesB = makeInMemoryScheduledTasks();
-      const dispatchedOnB: Array<{ readonly commandId: string; readonly text: string }> = [];
+      const dispatchedOnB: Array<
+        Pick<ThreadManagement.ThreadManagementSendInput, "commandId" | "text" | "context">
+      > = [];
       const mockThreadsB = Layer.succeed(ThreadManagement.ThreadManagementService, {
-        sendToThread: (input: { readonly commandId: string; readonly text: string }) =>
+        sendToThread: (input: ThreadManagement.ThreadManagementSendInput) =>
           Effect.sync(() => {
-            dispatchedOnB.push({ commandId: input.commandId, text: input.text });
+            dispatchedOnB.push(input);
             return { runId: RunId.make("dispatched-1"), delivery: "queued" as const };
           }),
       } as unknown as ThreadManagement.ThreadManagementService["Service"]);
@@ -1080,6 +1109,14 @@ it.live(
 
       // Seed A with WAL SQLite, task file, message, and an unstarted queued run.
       yield* hostA.say(0, "primary work before outage");
+      yield* hostA.say(
+        2,
+        `${REPLY_LINK} send it`,
+        "user",
+        "test",
+        replyRecord("Draft the quarterly report"),
+      );
+      yield* hostA.say(3, `${REPLY_LINK} rotate it`, "user", "test", replyRecord("token=abc"));
       yield* fs.makeDirectory(hostA.file("scripts"));
       yield* fs.writeFileString(
         hostA.file("scripts/auth.mjs"),
@@ -1119,7 +1156,8 @@ it.live(
               runId: qRun.id,
               nodeId: null,
               role: "user",
-              text: "Finish queued report after failover",
+              text: `${REPLY_LINK} Finish queued report after failover`,
+              context: { version: 1, records: [replyRecord("Draft the quarterly report")] },
               attachments: [],
               streaming: false,
               createdBy: "user",
@@ -1201,7 +1239,30 @@ it.live(
       // Standby's scheduled task is now enabled and the mirrored queued run was dispatched once!
       expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(true);
       expect(dispatchedOnB).toHaveLength(1);
-      expect(dispatchedOnB[0]!.text).toBe("Finish queued report after failover");
+      expect(dispatchedOnB[0]).toMatchObject({
+        text: `${REPLY_LINK} Finish queued report after failover`,
+        context: { records: [replyRecord("Draft the quarterly report")] },
+      });
+      // A synced reply keeps its quote, except one that holds a secret.
+      const { turnItems: itemsOnB } = yield* Context.get(
+        hostB.context,
+        ProjectionStore.ProjectionStoreV2,
+      ).getThreadRecords(botThreadId(b.environmentId), ["turnItems"], {
+        turnItemTypes: ["user_message"],
+      });
+      expect(
+        itemsOnB.flatMap((item) =>
+          item.type === "user_message" && item.text.startsWith(REPLY_LINK)
+            ? [[item.text.slice(REPLY_LINK.length + 1), item.context?.records]]
+            : [],
+        ),
+      ).toEqual([
+        ["send it", [replyRecord("Draft the quarterly report")]],
+        ["rotate it", undefined],
+      ]);
+      expect(ContextHandoffService.botPeerContext(itemsOnB, -1)).toContain(
+        "[Reply to the user's own message response_report: t3_thread_read({",
+      );
 
       // Both B (new primary) and isolated A write to WAL SQLite while partitioned (split-brain divergence).
       yield* hostB.say(1, "standby took over work");

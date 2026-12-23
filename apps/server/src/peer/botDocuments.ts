@@ -2,7 +2,14 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import type { BotChange, BotDocument, BotSyncSkippedFile } from "@t3tools/contracts";
+import type {
+  BotChange,
+  BotDocument,
+  BotSyncSkippedFile,
+  OrchestrationMessageContext,
+  ResponseContextRecord,
+} from "@t3tools/contracts";
+import { referencedReply } from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 
 export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
@@ -23,6 +30,15 @@ const proseSecret =
 
 export const sensitive = (text: string) =>
   hardSecret.test(text) || bearer.test(text) || proseSecret.test(text);
+
+/** The reply a message carries to a peer, unless its quote holds a secret. */
+export function sendableReply(message: {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+}): ResponseContextRecord | undefined {
+  const reply = referencedReply(message.text, message.context?.records ?? []);
+  return reply && !sensitive(reply.citation.text) ? reply : undefined;
+}
 
 const CODE_OR_CONFIG_EXT = /\.(?:json|jsonc|yml|yaml|mjs|js|cjs|ts|mts|sh)$/i;
 const SCRIPT_EXT = /\.(?:sh|mjs|js|cjs|ts|mts)$/i;

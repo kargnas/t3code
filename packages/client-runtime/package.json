@@ -164,6 +164,10 @@
       "types": "./src/userMessage.ts",
       "default": "./src/userMessage.ts"
     },
+    "./message-reply": {
+      "types": "./src/messageReply.ts",
+      "default": "./src/messageReply.ts"
+    },
     "./prompt-links": {
       "types": "./src/promptLinks.ts",
       "default": "./src/promptLinks.ts"
