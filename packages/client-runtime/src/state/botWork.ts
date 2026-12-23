@@ -25,7 +25,7 @@ import { errorDisplayMessage, type Marked } from "../errors/index.ts";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
 import {
-  botHistoryGapAfter,
+  botHistoryGapBetween,
   foundBotMessage,
   searchBotHistory,
   type BotHistory,
@@ -1736,7 +1736,8 @@ export function botQuestionMessageStep(input: {
   const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || askedIndex !== -1;
   if (named === undefined && !reached) return { _tag: "load" };
   // Only a gap that opens right after the last row before the ask can hold an earlier pick.
-  const hiding = botHistoryGapAfter(rows, askedIndex, input.history);
+  const asked = rows[askedIndex]?.item;
+  const hiding = asked && botHistoryGapBetween(input.history, asked, rows[askedIndex + 1]?.item);
   const asking = rows.find(({ item }) => {
     if (item.type !== "dynamic_tool" || !isSentMessage(item)) return false;
     const at = itemTime(item);
@@ -1809,10 +1810,37 @@ const comparableWords = (text: string): ReadonlySet<string> =>
 // Measured on real turns: messages about the to-do repeat 0.43 of its title or more, others 0.25 at most.
 const TOLD_TITLE_SHARE = 1 / 3;
 
+const botTurnOf = (rows: BotRows, { runId }: OrchestrationV2TurnItem): BotRows =>
+  rows.filter(({ item }) => item.runId === runId);
+
+/** The turn of the first thing the bot did from `time` on. */
+function botTurnFrom(rows: BotRows, time: number): BotRows | undefined {
+  let next: OrchestrationV2TurnItem | undefined;
+  for (const { item } of rows) {
+    // Rows synced from another device name no run, and a user's message can wait for a later turn.
+    if (item.runId === null || item.type === "user_message" || itemTime(item) < time) continue;
+    if (next === undefined || itemTime(item) < itemTime(next)) next = item;
+  }
+  return next && botTurnOf(rows, next);
+}
+
+/** What to load before all of a turn is in `rows`: a gap in it or beside it, or what is before it. */
+function botTurnLoad(
+  rows: BotRows,
+  turn: BotRows,
+  history: BotHistory,
+): BotMessageStep | undefined {
+  const before = rows[rows.indexOf(turn[0]!) - 1]?.item;
+  const after = rows[rows.indexOf(turn.at(-1)!) + 1]?.item;
+  const gap = botHistoryGapBetween(history, before, after);
+  if (gap !== undefined) return { _tag: "load", gapSeamItemId: gap.seamItemId };
+  return before === undefined && history.hasMoreHistory ? { _tag: "load" } : undefined;
+}
+
 /** What a turn told the user about a to-do: its only message, or the one closest to the title. */
-function messageToldInRun(rows: BotRows, runId: RunId, title: string) {
-  const sent = rows.flatMap(({ item }) => {
-    const text = item.runId === runId ? sentMessageText(item) : undefined;
+function messageToldIn(turn: BotRows, title: string) {
+  const sent = turn.flatMap(({ item }) => {
+    const text = sentMessageText(item);
     return text === undefined ? [] : [{ item, text }];
   });
   if (sent.length === 1) return sent[0]?.item;
@@ -1842,46 +1870,36 @@ export function botTodoMessageStep(input: {
 
   if (todo.reviewedAt !== null) {
     const reviewedAt = Date.parse(todo.reviewedAt);
-    // By time, because a message that waited in the queue is older than the rows before it.
-    const reviewed = rows.reduce((latest, { item }, index) => {
-      const time = itemTime(item);
-      const known = rows[latest]?.item;
-      return item.runId !== null &&
-        time <= reviewedAt &&
-        (known === undefined || time >= itemTime(known))
-        ? index
-        : latest;
-    }, -1);
-    if (reviewed === -1 && history.hasMoreHistory) return { _tag: "load" };
-    const gap = botHistoryGapAfter(rows, reviewed, history);
-    if (gap !== undefined) return { _tag: "load", gapSeamItemId: gap.seamItemId };
-    const runId = rows[reviewed]?.item.runId ?? null;
-    const told = runId === null ? undefined : messageToldInRun(rows, runId, todo.title);
+    const turn = botTurnFrom(rows, reviewedAt);
+    const load = turn && botTurnLoad(rows, turn, history);
+    if (load !== undefined) return load;
+    // A turn that began later is not the one the to-do went to review in.
+    const begun = turn?.some(({ item }) => itemTime(item) <= reviewedAt);
+    const told = turn && begun ? messageToldIn(turn, todo.title) : undefined;
     if (told !== undefined) return foundBotMessage(rows, told);
   }
 
   // ponytail: a long turn folds its commands, so a to-do added there counts as missing; expand its
   // `deferredWork` if that comes up.
-  const added = rows.findIndex(
+  const added = rows.find(
     ({ item }) =>
       item.type === "command_execution" && item.input.includes(`"op":"add","id":"${todo.id}"`),
   );
-  const runId = rows[added]?.item.runId ?? null;
-  if (runId !== null) {
-    const request = rows.findLast(
-      ({ item }, index) =>
-        index < added &&
-        item.runId === runId &&
-        item.type === "user_message" &&
-        item.createdBy === "user" &&
-        item.scheduledTaskId === undefined,
-    )?.item;
+  if (added !== undefined) {
+    const turn = botTurnOf(rows, added.item);
+    const request = turn
+      .slice(0, turn.indexOf(added))
+      .findLast(
+        ({ item }) =>
+          item.type === "user_message" &&
+          item.createdBy === "user" &&
+          item.scheduledTaskId === undefined,
+      )?.item;
     if (request !== undefined) return foundBotMessage(rows, request);
-    // The loaded rows can start in the middle of the turn, after its message.
-    if (!history.hasMoreHistory || rows[0]?.item.runId !== runId) {
-      const told = messageToldInRun(rows, runId, todo.title);
-      return told === undefined ? { _tag: "missing" } : foundBotMessage(rows, told);
-    }
+    const load = botTurnLoad(rows, turn, history);
+    if (load !== undefined) return load;
+    const told = messageToldIn(turn, todo.title);
+    return told === undefined ? { _tag: "missing" } : foundBotMessage(rows, told);
   }
   const gap = history.gaps?.[0];
   if (gap !== undefined) return { _tag: "load", gapSeamItemId: gap.seamItemId };

@@ -33,18 +33,17 @@ export function foundBotMessage(rows: BotRows, message: OrchestrationV2TurnItem)
   return { _tag: "found", item: rows.find(({ item }) => item.id === settledId)?.item ?? message };
 }
 
-/** The gap that opens right after `rows[index]`, which can hold the rows that came next. */
-export function botHistoryGapAfter(rows: BotRows, index: number, history: BotHistory) {
-  const row = rows[index]?.item;
-  const next = rows[index + 1]?.item;
-  return row === undefined
-    ? undefined
-    : history.gaps?.find(
-        (gap) =>
-          gap.afterOrdinal >= row.ordinal &&
-          (next === undefined || gap.afterOrdinal < next.ordinal),
-      );
-}
+/** The gap in the loaded rows after `before` and ahead of `after`, where either can be their end. */
+export const botHistoryGapBetween = (
+  history: BotHistory,
+  before: OrchestrationV2TurnItem | undefined,
+  after: OrchestrationV2TurnItem | undefined,
+) =>
+  history.gaps?.find(
+    (gap) =>
+      gap.ordinal > (before?.ordinal ?? -Infinity) &&
+      gap.afterOrdinal < (after?.ordinal ?? Infinity),
+  );
 
 export interface BotHistorySource {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -73,10 +72,11 @@ export async function searchBotHistory(
     const rows = registry.get(details.timelineVisibleTurnItemsAtom(thread));
     const next = step(rows, registry.get(historyAtom));
     if (next._tag === "found") return next;
-    if (next._tag === "missing" || pages === maxPages) {
+    if (next._tag === "missing") {
       // Without a row the conversation itself is not loaded, which proves nothing.
       return { _tag: "failed", reason: rows.length === 0 ? "load-failed" : "missing" };
     }
+    if (pages === maxPages) return { _tag: "failed", reason: "load-failed" };
     const { _tag, ...range } = next;
     const result = await runAtomCommand(
       registry,
@@ -92,10 +92,13 @@ export async function searchBotHistory(
     }
     if (result.value._tag === "loaded") pages += 1;
     if (result.value._tag === "noop") {
-      if (!registry.get(historyAtom).hasMoreHistory) return { _tag: "failed", reason: "missing" };
-      // A snapshot that replaced the conversation meanwhile makes the load a noop too.
+      // The rows can arrive after the load that brought them, and a snapshot that replaced the
+      // conversation meanwhile makes the load a noop too.
       staleLoads += 1;
-      if (staleLoads > MAX_STALE_LOADS) return { _tag: "failed", reason: "load-failed" };
+      if (staleLoads > MAX_STALE_LOADS) {
+        const { hasMoreHistory } = registry.get(historyAtom);
+        return { _tag: "failed", reason: hasMoreHistory ? "load-failed" : "missing" };
+      }
     }
     if (result.value._tag === "busy") {
       await new Promise<void>((resolve) => {

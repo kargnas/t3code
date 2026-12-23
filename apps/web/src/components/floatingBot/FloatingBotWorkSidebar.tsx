@@ -402,6 +402,7 @@ export function FloatingBotWorkSidebar({
           )}
         >
           <FloatingBotWorkTodosTab
+            key={target.environmentId}
             botRef={botRef}
             botShell={botShell}
             todoState={todoState}

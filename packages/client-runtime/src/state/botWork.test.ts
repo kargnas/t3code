@@ -1320,7 +1320,12 @@ describe("withBotAnswersSent", () => {
 
 const time = (minute: number) =>
   DateTime.makeUnsafe(`2026-12-19T10:${String(minute).padStart(2, "0")}:00.000Z`);
-const row = (id: string, runId: string, minute: number, fields: Record<string, unknown>) => ({
+const row = (
+  id: string,
+  runId: string | null,
+  minute: number,
+  fields: Record<string, unknown>,
+) => ({
   item: {
     id,
     runId,
@@ -1333,7 +1338,7 @@ const row = (id: string, runId: string, minute: number, fields: Record<string, u
     ...fields,
   } as unknown as OrchestrationV2TurnItem,
 });
-const prompt = (id: string, runId: string, minute: number) =>
+const prompt = (id: string, runId: string | null, minute: number) =>
   row(id, runId, minute, {
     type: "user_message",
     createdBy: "user",
@@ -1347,7 +1352,7 @@ const sent = (id: string, runId: string, minute: number, text: string, final = f
     nativeItemRef: { driver: "claudeAgent", nativeId: `toolu_${id}`, strength: "strong" },
     output: { sentMessage: text, emotion: { label: "thinking" }, final },
   });
-const reply = (id: string, runId: string, minute: number, text: string) =>
+const reply = (id: string, runId: string | null, minute: number, text: string) =>
   row(id, runId, minute, { type: "assistant_message", messageId: `message-${id}`, text });
 
 describe("botTodoMessageStep", () => {
@@ -1399,9 +1404,10 @@ describe("botTodoMessageStep", () => {
     // The only message of the turn needs no matching words.
     const alone = rows.filter(({ item }) => item.id !== "login" && item.id !== "sorted");
     expect(step(sorting, alone)).toMatchObject({ _tag: "found", item: { id: "rest-copy" } });
-    // A message queued during the turn is older than the review, but starts the next turn.
+    // A message queued during the turn is older than the review, but starts the next turn. A long
+    // turn shows no command.
     const queued = [
-      ...rows.slice(0, 9),
+      ...rows.slice(0, 9).filter(({ item }) => item.id !== "review"),
       row("queued", "run-3", 11, { type: "user_message", ordinal: 20 }),
       rows[10]!,
     ];
@@ -1434,12 +1440,37 @@ describe("botTodoMessageStep", () => {
     });
   });
 
+  it("takes no other turn's message when the review was in none of the turns", () => {
+    const synced = [prompt("synced-ask", null, 30), reply("synced-reply", null, 32, "끝났어요.")];
+    const after = [
+      prompt("last-ask", "run-4", 40),
+      sent("last", "run-4", 41, "더 할 일은 없어요."),
+    ];
+    for (const list of [
+      [...rows.slice(3), ...synced],
+      [...rows.slice(3), ...synced, ...after],
+    ]) {
+      expect(step(todoOf("할 일 목록 정렬 바꾸기", 31), list)).toEqual({ _tag: "missing" });
+    }
+  });
+
   it("loads the turn first, from a gap or older history, before the message is missing", () => {
     const invoice = todoOf("청구서 보내기", 12);
     const older = { hasMoreHistory: true };
     expect(step(invoice, rows.slice(9), older)).toEqual({ _tag: "load" });
+    // The turn it went to review in is loaded only from its last message on.
+    const sorting = todoOf("할 일 목록 정렬 바꾸기", 15);
+    expect(step(sorting, rows.slice(7), older)).toEqual({ _tag: "load" });
+    expect(step(sorting, rows)).toMatchObject({ _tag: "found", item: { id: "sorted" } });
     // The turn that added it is loaded only from its command on.
     expect(step(invoice, rows.slice(1), older)).toEqual({ _tag: "load" });
+    const cut = { seamItemId: "add", ordinal: 1, afterOrdinal: 0 };
+    expect(
+      step(todoOf("청구서 보내기", null), [reply("old", "run-0", 0, "…"), ...rows.slice(1)], {
+        hasMoreHistory: false,
+        gaps: [cut],
+      }),
+    ).toEqual({ _tag: "load", gapSeamItemId: "add" });
     const gap = { seamItemId: "later-ask", ordinal: 20, afterOrdinal: 2 };
     expect(
       step(invoice, [...rows.slice(0, 3), ...rows.slice(9)], { hasMoreHistory: true, gaps: [gap] }),
@@ -1482,8 +1513,12 @@ describe("botTodoMessageStep", () => {
       _tag: "failed",
       reason: "missing",
     });
-    // A conversation that is not loaded yet says nothing about the message.
+    // Neither a conversation that is not loaded yet nor the page limit says that it is missing.
     expect(await search([[]])).toEqual({ _tag: "failed", reason: "load-failed" });
+    expect(await search([rows.slice(9), ...Array.from({ length: 21 }, () => [])])).toEqual({
+      _tag: "failed",
+      reason: "load-failed",
+    });
   });
 });
 
