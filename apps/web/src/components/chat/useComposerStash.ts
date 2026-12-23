@@ -40,13 +40,13 @@ import {
   formatInlineContextReference,
   removeInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { isResponseContextRecord } from "@t3tools/client-runtime/message-reply";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
   asKnownContextRecord,
-  isResponseContextRecord,
   previewAnnotationContextRecord,
   reviewCommentContextRecord,
   terminalContextRecord,

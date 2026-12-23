@@ -25,7 +25,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import { digest, sensitive } from "./botDocuments.ts";
+import { digest, sendableReply, sensitive } from "./botDocuments.ts";
 
 const LedgerEntry = Schema.Struct({
   desiredEnabled: Schema.Boolean,
@@ -431,6 +431,7 @@ export const dispatchFailoverPendingRuns = Effect.fn(
         messageId: MessageId.make(`bot-failover:msg:${run.key}`),
         ...(run.scheduledTaskId ? { scheduledTaskId: run.scheduledTaskId } : {}),
         text: run.text,
+        ...(run.reply ? { context: { version: 1, records: [run.reply] } } : {}),
         attachments: [],
         modelSelection: run.modelSelection,
         mode: "queue",
@@ -498,11 +499,13 @@ export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(
     if (run.status === "queued" && run.queueHeld !== true) {
       const createdAt = DateTime.formatIso(run.requestedAt);
       const scheduledTaskId = scheduledTaskByMessageId.get(run.userMessageId);
+      const reply = sendableReply(userMessage);
       pendingRuns.push({
         key: pendingRunKey(run.userMessageId, createdAt, userMessage.text, scheduledTaskId ?? null),
         messageId: run.userMessageId,
         text: userMessage.text,
         createdAt,
+        ...(reply === undefined ? {} : { reply }),
         ...(scheduledTaskId ? { scheduledTaskId } : {}),
         createdBy: userMessage.createdBy,
         creationSource: userMessage.creationSource,
