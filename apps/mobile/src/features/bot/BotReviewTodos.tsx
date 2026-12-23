@@ -153,20 +153,13 @@ function BulkClose({ rowKey, title, todoIds }: Close) {
   const gt = useGT();
   const { canClose, onHold } = useReview();
   const count = todoIds.length;
-  const label =
-    count > 1
-      ? gt({ context: "button, close every to-do of a group or section" })`Close all ${{ count }}`
-      : gt({ context: "verb, close a reviewed to-do as done" })`Close`;
+  const label = gt({
+    context: "button, close every to-do of a group or section",
+  })`Close all ${{ count }}`;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={
-        title === null
-          ? label
-          : count > 1
-            ? gt`Close all ${{ count }} in “${{ title }}”`
-            : gt`Close ${{ title }}`
-      }
+      accessibilityLabel={title === null ? label : gt`Close all ${{ count }} in “${{ title }}”`}
       accessibilityHint={gt`You can undo it for ${{ seconds: BOT_TODO_UNDO_SECONDS }} seconds.`}
       accessibilityState={{ disabled: !canClose }}
       disabled={!canClose}
@@ -183,6 +176,32 @@ function BulkClose({ rowKey, title, todoIds }: Close) {
         tintColorClassName="accent-foreground"
       />
       <Text className="font-t3-semibold text-xs tabular-nums">{label}</Text>
+    </Pressable>
+  );
+}
+
+/** The round check before a title, which closes the row with every to-do under it. */
+function CloseCheck({ node: { key, todo, branch, closeIds } }: { readonly node: TodoNode }) {
+  const gt = useGT();
+  const { canClose, onHold } = useReview();
+  const { title } = todo;
+  const disabled = !canClose || closeIds.length === 0;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Close ${{ title }}`}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={() => onHold({ rowKey: key, title, todoIds: closeIds })}
+      className={cn("active:opacity-60", branch && "self-start", disabled && "opacity-50")}
+      style={{ width: TICK_WIDTH, paddingVertical: ROW_TOP }}
+    >
+      <View
+        className="items-center justify-center rounded-full border border-foreground-muted"
+        style={{ width: FIRST_LINE, height: FIRST_LINE }}
+      >
+        <SymbolView name="checkmark" size={13} tintColorClassName="accent-foreground-muted" />
+      </View>
     </Pressable>
   );
 }
@@ -449,37 +468,42 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
   const contextOnly = todo.contextOnly === true;
   // Everything under the group is closed, and only the group itself still waits.
   const onlyGroupLeft = count === 1 && closeIds[0] === todo.id;
-  const showsBulk = count > 1 || onlyGroupLeft;
+  const showsBulk = count > 1;
+  const toggle = () => onToggle(node.key);
   const title = (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ expanded }}
       accessibilityLabel={todo.title}
       {...(contextOnly ? {} : accessibility)}
-      onPress={() => onToggle(node.key)}
-      className="flex-row items-start gap-1.5 active:opacity-60"
-      style={{ paddingTop: ROW_TOP, paddingBottom: 6 }}
+      onPress={toggle}
+      className="active:opacity-60"
+      style={{ paddingTop: ROW_TOP + 3, paddingBottom: 6 }}
     >
-      <View className="flex-row items-center gap-1.5" style={{ height: FIRST_LINE - 6 }}>
-        <View className="w-5 items-center">
-          <Chevron expanded={expanded} />
-        </View>
-        {contextOnly ? null : (
-          <SymbolView name="folder" size={15} tintColorClassName="accent-foreground" />
-        )}
-      </View>
       <Text
         numberOfLines={textOpen || (textIsTitle && expanded) ? undefined : 3}
-        className="min-w-0 flex-1 font-t3-semibold text-sm"
+        className="font-t3-semibold text-sm"
       >
         {todo.title}
       </Text>
     </Pressable>
   );
   return (
-    <View>
-      {contextOnly ? title : menu(title)}
-      <View style={{ paddingLeft: BRANCH_INDENT }}>
+    <View className="flex-row">
+      <Pressable
+        accessibilityElementsHidden
+        importantForAccessibility="no"
+        onPress={toggle}
+        className="active:opacity-60"
+        style={{ width: BRANCH_INDENT, paddingTop: ROW_TOP }}
+      >
+        <View className="w-5 items-center justify-center" style={{ height: FIRST_LINE }}>
+          <Chevron expanded={expanded} />
+        </View>
+      </Pressable>
+      {contextOnly ? null : <CloseCheck node={node} />}
+      <View className="min-w-0 flex-1">
+        {contextOnly ? title : menu(title)}
         {node.under === null ? null : <Under title={node.under} />}
         {contextOnly || textIsTitle ? null : (
           <Pressable
@@ -501,9 +525,16 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
         {!contextOnly && (textOpen || textIsTitle) ? <DueTime dueAt={todo.dueAt} /> : null}
         <View
           pointerEvents="box-none"
-          className={cn("flex-row items-center gap-1.5", showsBulk ? "min-h-14" : "min-h-8")}
+          className={cn(
+            "flex-row content-center items-center gap-1.5 py-1",
+            !contextOnly && "flex-wrap",
+            showsBulk ? "min-h-14" : "min-h-8",
+          )}
         >
-          <View pointerEvents="none" className="min-w-0 flex-1 flex-row items-center gap-1.5">
+          <View
+            pointerEvents="none"
+            className={cn("flex-row items-center gap-1.5", contextOnly && "min-w-0 flex-1")}
+          >
             {contextOnly ? (
               <ParentState todo={todo} />
             ) : (
@@ -513,10 +544,7 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
                 tintColorClassName="accent-icon-muted"
               />
             )}
-            <Text
-              numberOfLines={1}
-              className="min-w-0 flex-1 text-xs tabular-nums text-foreground-muted"
-            >
+            <Text numberOfLines={1} className="shrink text-xs tabular-nums text-foreground-muted">
               {count === 0 || onlyGroupLeft
                 ? gt({ context: "state of a group whose to-dos were all just closed" })`All closed`
                 : contextOnly
@@ -532,7 +560,11 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
                     })`Group of ${{ count }}`}
             </Text>
           </View>
-          {showsBulk ? <BulkClose rowKey={node.key} title={todo.title} todoIds={closeIds} /> : null}
+          {showsBulk ? (
+            <View className="ml-auto">
+              <BulkClose rowKey={node.key} title={todo.title} todoIds={closeIds} />
+            </View>
+          ) : null}
         </View>
       </View>
     </View>
@@ -585,22 +617,7 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
   return (
     <View className="flex-row">
       {/* The whole left edge of the row closes it: a touch outside a parent never arrives on Android. */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt`Close ${{ title: todo.title }}`}
-        accessibilityState={{ disabled: !canClose }}
-        disabled={!canClose}
-        onPress={close}
-        className={cn("active:opacity-60", !canClose && "opacity-50")}
-        style={{ width: TICK_WIDTH, paddingTop: ROW_TOP }}
-      >
-        <View
-          className="items-center justify-center rounded-full border border-foreground-muted"
-          style={{ width: FIRST_LINE, height: FIRST_LINE }}
-        >
-          <SymbolView name="checkmark" size={13} tintColorClassName="accent-foreground-muted" />
-        </View>
-      </Pressable>
+      <CloseCheck node={node} />
       <View className="min-w-0 flex-1">
         {menu(
           <Pressable
