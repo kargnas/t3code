@@ -14,6 +14,7 @@ import {
   type OrchestrationV2TurnItem,
   type RunId,
   type ScheduledTaskId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -51,6 +52,8 @@ export type FloatingBotBubble =
       readonly kind: "user";
       readonly id: string;
       readonly messageId: string;
+      /** Absent until the message is saved. */
+      readonly itemId?: TurnItemId;
       readonly text: string;
       readonly attachments: ReadonlyArray<ChatAttachment>;
       /** The records the text's references name, such as an attached image or file. */
@@ -183,6 +186,7 @@ export function deriveFloatingBotBubbles(input: {
           // The message's own id, as while it was pending: the bubble stays the same one once sent.
           id: item.messageId,
           messageId: item.messageId,
+          itemId: item.id,
           // A message of attachments alone is stored with a placeholder prompt for the model.
           text: presentation.text,
           attachments: item.attachments ?? [],

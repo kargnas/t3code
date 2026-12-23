@@ -25,7 +25,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import { digest, sendableReply, sensitive } from "./botDocuments.ts";
+import { digest, sendableMessage, sensitive } from "./botDocuments.ts";
 
 const LedgerEntry = Schema.Struct({
   desiredEnabled: Schema.Boolean,
@@ -494,18 +494,17 @@ export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(
 
   for (const run of runs) {
     const userMessage = messageById.get(run.userMessageId);
-    if (!userMessage || !userMessage.text || sensitive(userMessage.text)) continue;
+    const sendable = userMessage?.text ? sendableMessage(userMessage) : null;
+    if (!userMessage || sendable === null) continue;
 
     if (run.status === "queued" && run.queueHeld !== true) {
       const createdAt = DateTime.formatIso(run.requestedAt);
       const scheduledTaskId = scheduledTaskByMessageId.get(run.userMessageId);
-      const reply = sendableReply(userMessage);
       pendingRuns.push({
         key: pendingRunKey(run.userMessageId, createdAt, userMessage.text, scheduledTaskId ?? null),
         messageId: run.userMessageId,
-        text: userMessage.text,
+        ...sendable,
         createdAt,
-        ...(reply === undefined ? {} : { reply }),
         ...(scheduledTaskId ? { scheduledTaskId } : {}),
         createdBy: userMessage.createdBy,
         creationSource: userMessage.creationSource,
@@ -518,7 +517,7 @@ export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(
       run.id === shell.activeRunId
     ) {
       const startedAt = DateTime.formatIso(run.startedAt ?? run.requestedAt);
-      const preview = userMessage.text.replace(/\s+/g, " ").trim().slice(0, 240);
+      const preview = sendable.text.replace(/\s+/g, " ").trim().slice(0, 240);
       activeRunNotice = {
         key: activeRunKey(run.id, startedAt, preview),
         startedAt,

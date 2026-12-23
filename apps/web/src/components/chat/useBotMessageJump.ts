@@ -8,14 +8,14 @@ import { TIMELINE_MINIMAP_TARGET_OFFSET, type MessagesTimelineRow } from "./Mess
 
 const entryShows = (sourceId: string) => (entry: TimelineEntry) =>
   (entry.kind === "message" && entry.message.id === sourceId) ||
-  (entry.kind === "sent-message" && entry.id === sourceId);
+  ((entry.kind === "sent-message" || entry.kind === "proposed-plan") && entry.id === sourceId);
 
 const rowShows = (sourceId: string) => (row: MessagesTimelineRow) =>
   (row.kind === "message" && row.message.id === sourceId) ||
-  (row.kind === "sent-message" && row.id === sourceId);
+  ((row.kind === "sent-message" || row.kind === "proposed-plan") && row.id === sourceId);
 
 /**
- * Scrolls the timeline to the bot message its Questions tab asked for and rings it, opening the
+ * Scrolls the timeline to the message a question or a reply asked for and rings it, opening the
  * turn fold that hides it first, as a citation does.
  */
 export function useBotMessageJump(input: {
@@ -52,8 +52,9 @@ export function useBotMessageJump(input: {
         viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
       })
       .then(() => {
+        const id = CSS.escape(jump.sourceId);
         const node = viewport?.querySelector(
-          `[data-assistant-citation-source="${CSS.escape(jump.sourceId)}"]`,
+          `[data-assistant-citation-source="${id}"], [data-message-id="${id}"] [data-user-message-bubble]`,
         );
         if (node) flashBotMessage(node);
       });

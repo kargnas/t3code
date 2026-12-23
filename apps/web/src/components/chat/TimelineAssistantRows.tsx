@@ -6,7 +6,7 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { isBotThreadId, MessageId, TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
@@ -26,6 +26,7 @@ import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { MessageReplyButton, useTimelineMessageReply } from "./MessageReply";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -52,10 +53,21 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
+  const { menu } = useTimelineMessageReply(
+    row.projectedItem && !row.message.streaming
+      ? {
+          author: "assistant",
+          itemId: row.projectedItem.sourceItemId,
+          messageId: row.message.id,
+          text,
+        }
+      : null,
+    text,
+  );
 
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div className="relative min-w-0 px-1 py-0.5" {...menu}>
         {row.followsBotUpdate ? <div aria-hidden className="mb-2.5 h-px bg-border" /> : null}
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <div
@@ -168,10 +180,19 @@ export function SentMessageTimelineRow({
   const ctx = use(TimelineRowCtx);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const botMessage = row.botMessage;
+  const { reply, menu } = useTimelineMessageReply(
+    { author: "assistant", itemId: TurnItemId.make(row.id), messageId: row.id, text: row.text },
+    row.text,
+  );
+  const replyButton = reply && (
+    <span className="flex opacity-0 transition-opacity duration-200 group-hover/sent:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+      <MessageReplyButton onReply={reply} />
+    </span>
+  );
 
   if (botMessage && !botMessage.final) {
     return (
-      <div className="min-w-0 px-1 py-0.5" data-bot-message-kind="update">
+      <div className="group/sent min-w-0 px-1 py-0.5" data-bot-message-kind="update" {...menu}>
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <div className="flex items-start gap-2">
           <BotEmotionDotButton
@@ -205,13 +226,18 @@ export function SentMessageTimelineRow({
             </AssistantCitationSource>
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </div>
+          {replyButton}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-w-0 px-1 py-0.5" data-bot-message-kind={botMessage ? "final" : undefined}>
+    <div
+      className="group/sent min-w-0 px-1 py-0.5"
+      data-bot-message-kind={botMessage ? "final" : undefined}
+      {...menu}
+    >
       {row.followsBotUpdate ? <div aria-hidden className="mb-2.5 h-px bg-border" /> : null}
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
       {/* Sent messages have no message id; citations name their turn item instead. */}
@@ -243,10 +269,13 @@ export function SentMessageTimelineRow({
               expanded={inspectorOpen}
               onToggle={() => setInspectorOpen((prev) => !prev)}
             />
+            {replyButton}
           </div>
           {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
         </div>
-      ) : null}
+      ) : (
+        replyButton
+      )}
     </div>
   );
 }
@@ -454,6 +483,9 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
     );
   };
 
+  if (isBotThreadId(threadRef.threadId)) {
+    return <MessageReplyButton onReply={(pressed) => reply(pressed.ownerDocument)} />;
+  }
   return (
     <SharedTooltipTrigger
       render={
