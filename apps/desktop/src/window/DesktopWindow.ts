@@ -953,6 +953,7 @@ export const make = Effect.gen(function* () {
     if (displays.length === 0) return;
     const nearest = screen.getDisplayMatching(box);
     const nearestArea = floatingBotPlacementArea(nearest.workArea);
+    const stash = floatingBotPlacement.getLastFrame()?.stash ?? null;
     const recovered = interruptedFlight
       ? computeFloatingBotPanelBounds(
           nearestArea,
@@ -965,11 +966,14 @@ export const make = Effect.gen(function* () {
           nearestArea,
           allAreas: displays.map((item) => floatingBotPlacementArea(item.workArea)),
           headroom: floatingBotPlacement.getHeadroom(),
+          stash,
         });
     if (recovered === null) return;
     floatingBotCollapsedXByDisplay.clear();
     floatingBotCollapsedYByDisplay.clear();
-    floatingBotPlacement.place(panel, recovered, floatingBotPlacement.fitHeadroomFor(recovered), {
+    // As in a flight, a stashed panel keeps its whole box: the button is placed against its edges.
+    const headroom = stash === null ? floatingBotPlacement.fitHeadroomFor(recovered) : 0;
+    floatingBotPlacement.place(panel, recovered, headroom, {
       onLanded: (landed) => rememberFloatingBotOffset(nearest, landed),
     });
   };
@@ -1704,6 +1708,15 @@ export const make = Effect.gen(function* () {
         floatingBotPanel.setHistoryBehind(frame.historyBehind);
       }
       floatingBotPlacement.onFrame(floatingBotPanel, frame, floatingBotGestureFiber !== null);
+      // The stash button is in this window, and the composer that had the keys is gone. On a Space
+      // the user left, focusing it would take the button to the one they are on.
+      if (
+        frame.stash !== null &&
+        floatingBotDock?.isFocused() &&
+        floatingBotGlass?.isOnActiveSpace() !== false
+      ) {
+        floatingBotWindow.focus();
+      }
       if (floatingBotMouseMode === "margin" && floatingBotGestureFiber === null) {
         const lastFrame = floatingBotPlacement.getLastFrame();
         const cursor = Electron.screen.getCursorScreenPoint();
