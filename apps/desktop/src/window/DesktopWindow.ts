@@ -1739,6 +1739,8 @@ export const make = Effect.gen(function* () {
       if (mode !== "capture" && mode !== "margin") return;
       if (layer === "dock") {
         floatingBotDockMouseMode = mode;
+        // A popup can open under a resting pointer, where no mouse event follows to apply the mode.
+        if (mode === "capture") syncFloatingBotDockMouse({ x: 0, y: 0 });
         return;
       }
       const panel = floatingBotWindow;

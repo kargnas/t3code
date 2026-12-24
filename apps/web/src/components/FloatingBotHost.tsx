@@ -1976,6 +1976,9 @@ function FloatingBotAirFloatShell({
       draggable={desktopPanel}
       dragHandlers={dockDragHandlers}
       suggestionsHidden={!open || stash !== null || workLayout.narrowOverlay}
+      {...(desktopPanel
+        ? { suggestionsTop: FLOATING_BOT_CONTENT_INSETS.top + DRAG_BAR_HEIGHT_PX + 6 }
+        : {})}
       menu={menu}
       workToggle={workToggle}
       closeButton={closeButton}

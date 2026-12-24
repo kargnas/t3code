@@ -33,8 +33,10 @@ export function ComposerCommandMenuLayer(props: {
   children: ReactNode;
   /** Keeps the 96px floor past the window top: the stash then loses its header, not its entries. */
   canOverflowTop?: boolean;
+  /** The y in its window the menu never rises above. Without it the menu keeps 24px to the window top while it has room. */
+  top?: number;
 }) {
-  const { anchor, canOverflowTop = false } = props;
+  const { anchor, canOverflowTop = false, top } = props;
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
   const portalContainer = usePortalContainer();
 
@@ -64,11 +66,12 @@ export function ComposerCommandMenuLayer(props: {
       const composerOverlap = rootFontSizePx + 1;
       const spaceAbove = rect.top + composerOverlap;
       const bottom = view.innerHeight - spaceAbove;
-      const floorHeight = Math.max(96, spaceAbove - 24);
-      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, view.innerHeight);
+      const floorHeight = Math.max(96, spaceAbove - (top ?? 24));
+      const roomBelowTop = view.innerHeight - (top ?? 0);
+      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, roomBelowTop);
       const next = {
         // With too little room above, the menu slides down over the composer instead of past the window top.
-        bottom: canOverflowTop ? bottom : Math.min(bottom, view.innerHeight - maxHeight),
+        bottom: canOverflowTop ? bottom : Math.min(bottom, roomBelowTop - maxHeight),
         left: rect.left + drawerInset,
         maxHeight,
         width,
@@ -93,7 +96,7 @@ export function ComposerCommandMenuLayer(props: {
       view.removeEventListener("resize", updatePosition);
       view.removeEventListener("scroll", updatePosition, true);
     };
-  }, [anchor, canOverflowTop]);
+  }, [anchor, canOverflowTop, top]);
 
   if (!anchor || !position) return null;
 

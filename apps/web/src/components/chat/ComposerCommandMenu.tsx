@@ -132,6 +132,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   isLoading: boolean;
   triggerKind: ComposerTriggerKind | null;
   emptyStateText?: string;
+  /** Small badges, for a narrow window whose text is smaller than a phone's. */
+  dense?: boolean;
   activeItemId: string | null;
   onHighlightedItemChange: (itemId: string | null) => void;
   onSelect: (item: ComposerCommandItem) => void;
@@ -273,6 +275,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   item={item}
                   triggerKind={props.triggerKind}
                   resolvedTheme={props.resolvedTheme}
+                  dense={props.dense === true}
                   isActive={props.activeItemId === item.id}
                   descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
                   onDescriptionDismissedChange={setDescriptionDismissed}
@@ -310,6 +313,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   item: ComposerCommandItem;
   triggerKind: ComposerTriggerKind | null;
   resolvedTheme: "light" | "dark";
+  dense: boolean;
   isActive: boolean;
   descriptionDismissed: boolean;
   onDescriptionDismissedChange: (dismissed: boolean) => void;
@@ -427,6 +431,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           <SkillSourceBadge
             kind={skillSourceKind}
             showSkillSuffix={props.triggerKind === "skill"}
+            dense={props.dense}
           />
         ) : null}
       </span>
@@ -485,12 +490,16 @@ const SKILL_SOURCE_LABEL_BY_KIND: Record<
   },
 };
 
-function SkillSourceBadge(props: { kind: ProviderSkillSourceKind; showSkillSuffix: boolean }) {
+function SkillSourceBadge(props: {
+  kind: ProviderSkillSourceKind;
+  showSkillSuffix: boolean;
+  dense: boolean;
+}) {
   const m = useMessages();
   const Icon = SKILL_SOURCE_ICON_BY_KIND[props.kind];
   const labels = SKILL_SOURCE_LABEL_BY_KIND[props.kind];
   return (
-    <Badge className="ms-auto" variant="secondary">
+    <Badge className="ms-auto" variant="secondary" size={props.dense ? "sm" : "default"}>
       <Icon aria-hidden="true" className="text-current" />
       {m(props.showSkillSuffix ? labels.skillLabel : labels.label)}
     </Badge>

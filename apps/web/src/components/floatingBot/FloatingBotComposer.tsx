@@ -207,6 +207,7 @@ export function FloatingBotComposer({
   draggable,
   dragHandlers,
   suggestionsHidden = false,
+  suggestionsTop,
   menu,
   workToggle,
   closeButton,
@@ -222,6 +223,8 @@ export function FloatingBotComposer({
   readonly dragHandlers: FloatingBotDockDragHandlers;
   /** The panel is closed, stashed or covered, so its suggestion list must not show. */
   readonly suggestionsHidden?: boolean;
+  /** The y in the dock's window the suggestion list stays below: the box's top and its drag bar. */
+  readonly suggestionsTop?: number;
   readonly menu: ReactNode;
   readonly workToggle?: ReactNode;
   readonly closeButton: ReactNode;
@@ -985,19 +988,27 @@ export function FloatingBotComposer({
           </div>
         ) : null}
 
-        <DeferredComposerCommandMenuLayer open={skillMenuShown} anchor={island}>
-          <ComposerCommandMenu
-            listId={skillListId}
-            composerFormRef={islandRef}
-            items={skillItems}
-            resolvedTheme={resolvedTheme}
-            isLoading={skillsScanning}
-            triggerKind="skill"
-            activeItemId={activeSkillItem?.id ?? null}
-            onHighlightedItemChange={highlightSkill}
-            onSelect={selectSkill}
-            onDismiss={dismissSkillMenu}
-          />
+        <DeferredComposerCommandMenuLayer
+          open={skillMenuShown}
+          anchor={island}
+          {...(suggestionsTop === undefined ? {} : { top: suggestionsTop })}
+        >
+          {/* Opaque: the conversation behind is another window, which the surface's blur cannot reach. */}
+          <div className="contents [--glass-opacity:100%]">
+            <ComposerCommandMenu
+              listId={skillListId}
+              composerFormRef={islandRef}
+              items={skillItems}
+              resolvedTheme={resolvedTheme}
+              isLoading={skillsScanning}
+              triggerKind="skill"
+              dense
+              activeItemId={activeSkillItem?.id ?? null}
+              onHighlightedItemChange={highlightSkill}
+              onSelect={selectSkill}
+              onDismiss={dismissSkillMenu}
+            />
+          </div>
         </DeferredComposerCommandMenuLayer>
 
         {/* No draftKey: the main window's composer keeps this draft's undo history under it. */}
