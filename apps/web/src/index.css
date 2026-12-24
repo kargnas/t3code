@@ -320,6 +320,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-check-draw: check-draw 200ms ease-out;
   /* The voice level's bars grow in once when its capsule appears. */
   --animate-voice-level-in: voice-level-in 240ms ease-out;
+  /* A reaction's sticker comes down on its message once: larger from above, pressed in, then flat. */
+  --animate-reaction-stamp: reaction-stamp 360ms ease-out;
+  /* Four hard shadows cut a paper edge around the sticker's own shape; the fifth lifts it off
+     the bubble. */
+  --drop-shadow-reaction-sticker:
+    1.5px 0 0 var(--reaction-sticker-edge), -1.5px 0 0 var(--reaction-sticker-edge),
+    0 1.5px 0 var(--reaction-sticker-edge), 0 -1.5px 0 var(--reaction-sticker-edge),
+    0 2px 2px rgb(0 0 0 / 30%);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -465,6 +473,22 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     from {
       opacity: 0;
       scale: 1 0.2;
+    }
+  }
+  @keyframes reaction-stamp {
+    from {
+      opacity: 0;
+      scale: 1.9;
+      translate: 0 -0.5rem;
+      animation-timing-function: ease-in;
+    }
+    45% {
+      opacity: 1;
+      scale: 0.88;
+      translate: 0 0;
+    }
+    75% {
+      scale: 1.07;
     }
   }
   @keyframes status-ping {
@@ -1693,6 +1717,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --sidebar-stage-fade: var(--card);
     /* Row metadata sits a step below read titles (75% white). */
     --secondary-label: #8f8f8f;
+  }
+}
+
+/* The paper edge of a reaction's sticker, a shade dimmer on dark so it does not glare. */
+:root {
+  --reaction-sticker-edge: var(--color-white);
+
+  @variant dark {
+    --reaction-sticker-edge: var(--color-zinc-200);
   }
 }
 

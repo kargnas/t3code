@@ -1,4 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
+import type { BotMessageReaction, TurnItemId } from "@t3tools/contracts";
 import { requireOptionalNativeModule } from "expo";
 import * as Haptics from "expo-haptics";
 import { getNativeLocales, useGT } from "gt-react-native";
@@ -30,6 +31,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { classifyBotTimestampDay, feedRowBubbleTimestamp } from "./botCleanFeed";
+import { MessageReactionStickers, messageReactionStickerRoom } from "./MessageReactions";
 import {
   BOT_TIMESTAMP_FAIL_DX,
   BOT_TIMESTAMP_FAIL_DY,
@@ -76,16 +78,29 @@ export function BotBubble(props: {
    * table or a code block, and rows that fill their parent, need a definite width.
    */
   readonly wide?: boolean;
+  /** The message's reactions, which lie across the bubble's corner as stickers. */
+  readonly reactions?: ReadonlyArray<BotMessageReaction> | undefined;
+  /** The stored message the user's reactions are on; absent where they cannot be taken off. */
+  readonly reactionItemId?: TurnItemId | undefined;
   readonly children: ReactNode;
 }) {
   return (
     <View
       className={cn("self-start", TONE_CLASS[props.tone])}
-      style={[{ maxWidth: props.maxWidth }, props.wide ? { width: props.maxWidth } : null]}
+      style={[
+        { maxWidth: props.maxWidth },
+        props.wide ? { width: props.maxWidth } : null,
+        messageReactionStickerRoom(props.reactions),
+      ]}
     >
       <View className={cn("min-w-0 shrink", props.wide && "w-full")}>
         <View className={props.tone === "update" ? "opacity-80" : undefined}>{props.children}</View>
       </View>
+      <MessageReactionStickers
+        reactions={props.reactions}
+        itemId={props.reactionItemId}
+        placement="corner"
+      />
     </View>
   );
 }

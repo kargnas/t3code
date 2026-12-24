@@ -67,7 +67,11 @@ import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { BotQuestionsUnderRow } from "../bot/BotQuestionsUnderRow";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
-import { MessageReactionChips, ReactToMessageButton } from "./MessageReactions";
+import {
+  MessageReactionStickers,
+  messageReactionStickerRoom,
+  ReactToMessageButton,
+} from "./MessageReactions";
 import { MessageReplyQuote, ReplyToMessageButton } from "./MessageReply";
 import {
   BOT_BUBBLE_ARRIVAL_STYLE,
@@ -1076,6 +1080,8 @@ function UserMessageMedia(props: {
   readonly pendingAttachments: QueuedThreadMessage["attachments"];
   readonly environmentId: EnvironmentId;
   readonly maxWidth: number;
+  /** Drawn across the top-left corner of the first shape, outside what clips the media. */
+  readonly corner?: ReactNode;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;
 }) {
@@ -1158,34 +1164,40 @@ function UserMessageMedia(props: {
     })),
   ];
   return collage ? (
-    <View
-      className="overflow-hidden rounded-[20px] bg-border"
-      style={{ width: 320, maxWidth: "100%", alignSelf: "flex-end", gap: StyleSheet.hairlineWidth }}
-    >
-      {media.length === 3 ? (
-        <View className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
-          <View className="min-w-0" style={{ flex: 3 }}>
-            {media[0]!.content}
-          </View>
-          <View className="min-w-0" style={{ flex: 2, gap: StyleSheet.hairlineWidth }}>
-            {media[1]!.content}
-            {media[2]!.content}
-          </View>
-        </View>
-      ) : (
-        media
-          .filter((_, index) => index % 2 === 0)
-          .map((item, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; position is the stable identity
-            <View key={index} className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
-              <View className="min-w-0 flex-1">{item.content}</View>
-              {media[index * 2 + 1] ? (
-                <View className="min-w-0 flex-1">{media[index * 2 + 1]!.content}</View>
-              ) : null}
+    <View style={{ width: 320, maxWidth: "100%", alignSelf: "flex-end" }}>
+      <View
+        className="overflow-hidden rounded-[20px] bg-border"
+        style={{ gap: StyleSheet.hairlineWidth }}
+      >
+        {media.length === 3 ? (
+          <View className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
+            <View className="min-w-0" style={{ flex: 3 }}>
+              {media[0]!.content}
             </View>
-          ))
-      )}
-      <View pointerEvents="none" className="absolute inset-0 rounded-[20px] border border-border" />
+            <View className="min-w-0" style={{ flex: 2, gap: StyleSheet.hairlineWidth }}>
+              {media[1]!.content}
+              {media[2]!.content}
+            </View>
+          </View>
+        ) : (
+          media
+            .filter((_, index) => index % 2 === 0)
+            .map((item, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; position is the stable identity
+              <View key={index} className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
+                <View className="min-w-0 flex-1">{item.content}</View>
+                {media[index * 2 + 1] ? (
+                  <View className="min-w-0 flex-1">{media[index * 2 + 1]!.content}</View>
+                ) : null}
+              </View>
+            ))
+        )}
+        <View
+          pointerEvents="none"
+          className="absolute inset-0 rounded-[20px] border border-border"
+        />
+      </View>
+      {props.corner}
     </View>
   ) : (
     <View className="items-end gap-2">
@@ -1193,14 +1205,16 @@ function UserMessageMedia(props: {
         <View
           // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; a new key would remount the media
           key={index}
-          className="overflow-hidden rounded-[20px]"
           style={{ width: item.image ? undefined : 320, maxWidth: "100%" }}
         >
-          {item.content}
-          <View
-            pointerEvents="none"
-            className="absolute inset-0 rounded-[20px] border border-border"
-          />
+          <View className="overflow-hidden rounded-[20px]">
+            {item.content}
+            <View
+              pointerEvents="none"
+              className="absolute inset-0 rounded-[20px] border border-border"
+            />
+          </View>
+          {index === 0 ? props.corner : null}
         </View>
       ))}
     </View>
@@ -2347,7 +2361,13 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const showMetaRow = hasActions && (!cleanView || props.actionRowRevealed === true);
   const botBubble =
     bubbleMaxWidth === undefined ? null : (
-      <BotBubble tone="reply" maxWidth={bubbleMaxWidth} wide={hasWideBlock}>
+      <BotBubble
+        tone="reply"
+        maxWidth={bubbleMaxWidth}
+        wide={hasWideBlock}
+        reactions={reactions}
+        reactionItemId={itemId}
+      >
         {body}
       </BotBubble>
     );
@@ -2366,6 +2386,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       {bubbleMaxWidth === undefined ? (
         <>
           {props.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
+          <MessageReactionStickers reactions={reactions} itemId={itemId} placement="row" />
           {body}
         </>
       ) : hasActions && props.onToggleActionRow ? (
@@ -2378,7 +2399,6 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       ) : (
         botBubble
       )}
-      <MessageReactionChips reactions={reactions} itemId={itemId} />
       {showMetaRow ? (
         <View className="mt-1">
           <View className="flex-row flex-wrap items-center gap-1">
@@ -2506,7 +2526,9 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
   const { entry, bubbleMaxWidth } = props;
   const botMessage = entry.botMessage;
   if (!botMessage) return null;
-  const reactionChips = <MessageReactionChips reactions={entry.reactions} itemId={entry.itemId} />;
+  const reactionStickers = (
+    <MessageReactionStickers reactions={entry.reactions} itemId={entry.itemId} placement="row" />
+  );
   // The settled text takes a final message's place when its turn ends, so that takes the reaction.
   const reactButton = (onReacted?: () => void) =>
     botMessage.final ? null : (
@@ -2542,6 +2564,8 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
         tone={botMessage.final ? "reply" : "update"}
         maxWidth={bubbleMaxWidth}
         wide={hasWideMarkdownBlock(entry.text, WIDE_MARKDOWN_BLOCK_OPTIONS)}
+        reactions={entry.reactions}
+        reactionItemId={entry.itemId}
       >
         {markdown(botBubbleContentWidth(bubbleMaxWidth), false)}
       </BotBubble>
@@ -2560,7 +2584,6 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
         ) : (
           bubble
         )}
-        {reactionChips}
         {props.actionRowRevealed && entry.text.trim().length > 0 ? (
           <View className="mt-1 flex-row flex-wrap items-center gap-1">
             <ReplyToMessageButton
@@ -2611,10 +2634,10 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
             onToggle={() => setInspectorOpen((prev) => !prev)}
           />
           <View className="min-w-0 flex-1">
+            {reactionStickers}
             <View className="opacity-75">
               {markdown(Math.max(120, props.markdownContentWidth - 28), true)}
             </View>
-            {reactionChips}
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </View>
           <ReplyToMessageButton
@@ -2638,8 +2661,8 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
   return (
     <View className="mb-1 px-1">
       {entry.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
+      {reactionStickers}
       {markdown(props.markdownContentWidth, true)}
-      {reactionChips}
       <View className="mt-1">
         <View className="flex-row items-center gap-1">
           <BotEmotionDotButton
@@ -2967,7 +2990,14 @@ function renderFeedEntry(
     );
     const sentBubble =
       props.bubbleMaxWidth === undefined ? (
-        sentText
+        <>
+          <MessageReactionStickers
+            reactions={entry.reactions}
+            itemId={entry.itemId}
+            placement="row"
+          />
+          {sentText}
+        </>
       ) : (
         <BotLongPressBubble
           actionsRevealed={sentRevealed}
@@ -2977,6 +3007,8 @@ function renderFeedEntry(
             tone="reply"
             maxWidth={props.bubbleMaxWidth}
             wide={hasWideMarkdownBlock(entry.text, WIDE_MARKDOWN_BLOCK_OPTIONS)}
+            reactions={entry.reactions}
+            reactionItemId={entry.itemId}
           >
             {sentText}
           </BotBubble>
@@ -2985,7 +3017,6 @@ function renderFeedEntry(
     return (
       <View className={cleanSent ? "mb-2.5" : "mb-1 px-1"}>
         {sentBubble}
-        <MessageReactionChips reactions={entry.reactions} itemId={entry.itemId} />
         {entry.text.trim().length > 0 && (!cleanSent || sentRevealed) ? (
           <View className="mt-1 flex-row flex-wrap items-center gap-1">
             <ReplyToMessageButton
@@ -3374,20 +3405,35 @@ function renderFeedEntry(
         ) : (
           content
         );
+      // The stickers go on the message's first shape, which leaves room for them above itself.
+      const reactions = message.projectedItem?.item.reactions;
+      const stickers = (
+        <MessageReactionStickers reactions={reactions} itemId={undefined} placement="corner" end />
+      );
+      const stickerRoom = messageReactionStickerRoom(reactions);
+      const stickersOn =
+        mediaAttachments.length + pendingMedia.length > 0
+          ? "media"
+          : fileCards
+            ? "files"
+            : "bubble";
       const userBubbleView = hasBubble ? (
         <View
           className={cn("min-w-0", cleanBotUser ? "rounded-[22px]" : "rounded-[20px]")}
-          style={{
-            backgroundColor: voiceOnly ? undefined : effectiveUserBubbleColor,
-            maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
-            ...(!bubbleBodyVisible
-              ? null
-              : hasReviewCommentContext
-                ? { width: props.reviewCommentBubbleWidth }
-                : hasWideBlock || foldExpanded
-                  ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
-                  : null),
-          }}
+          style={[
+            {
+              backgroundColor: voiceOnly ? undefined : effectiveUserBubbleColor,
+              maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
+              ...(!bubbleBodyVisible
+                ? null
+                : hasReviewCommentContext
+                  ? { width: props.reviewCommentBubbleWidth }
+                  : hasWideBlock || foldExpanded
+                    ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
+                    : null),
+            },
+            stickersOn === "bubble" ? stickerRoom : null,
+          ]}
         >
           {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
           {foldRowId !== null ? (
@@ -3528,6 +3574,7 @@ function renderFeedEntry(
               ) : null}
             </View>
           ) : null}
+          {stickersOn === "bubble" ? stickers : null}
         </View>
       ) : null;
       return (
@@ -3558,7 +3605,7 @@ function renderFeedEntry(
           {mediaAttachments.length + pendingMedia.length > 0 ? (
             <View
               className={hasBubble ? "mb-2" : undefined}
-              style={{ width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
+              style={[{ width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }, stickerRoom]}
             >
               {withLongPress(
                 <UserMessageMedia
@@ -3567,6 +3614,7 @@ function renderFeedEntry(
                   pendingAttachments={pendingMedia}
                   environmentId={props.environmentId}
                   maxWidth={props.userBubbleMaxWidth}
+                  corner={stickers}
                   onPressPreview={props.onPressPreview}
                   onPlaybackStart={props.onPlaybackStart}
                 />,
@@ -3576,7 +3624,10 @@ function renderFeedEntry(
           {fileCards ? (
             <View
               className="items-end"
-              style={{ maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
+              style={[
+                { maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth },
+                stickersOn === "files" ? stickerRoom : null,
+              ]}
             >
               {withLongPress(
                 <View className="items-end">
@@ -3605,16 +3656,12 @@ function renderFeedEntry(
                   })}
                 </View>,
               )}
+              {stickersOn === "files" ? stickers : null}
             </View>
           ) : null}
           {userBubbleView !== null && bubbleBodyVisible
             ? withLongPress(userBubbleView)
             : userBubbleView}
-          <MessageReactionChips
-            reactions={message.projectedItem?.item.reactions}
-            itemId={undefined}
-            align="end"
-          />
           {modelSwitchNote}
           {entry.pendingMessage &&
           !entry.acknowledged &&

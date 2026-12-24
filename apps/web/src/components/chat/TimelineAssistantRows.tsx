@@ -31,7 +31,11 @@ import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import { MessageCopyButton } from "./MessageCopyButton";
-import { MessageReactButton, MessageReactionChips, useReactToBotMessage } from "./MessageReactions";
+import {
+  MessageReactButton,
+  MessageReactionStickers,
+  useReactToBotMessage,
+} from "./MessageReactions";
 import { MessageReplyButton, useTimelineMessageReply } from "./MessageReply";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -78,6 +82,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       <div className="relative min-w-0 px-1 py-0.5" {...menu}>
         {row.followsBotUpdate ? <div aria-hidden className="mb-2.5 h-px bg-border" /> : null}
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        <MessageReactionStickers
+          reactions={reactions}
+          onReact={react?.onReact ?? null}
+          placement="row"
+        />
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}
@@ -136,11 +145,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
-        <MessageReactionChips
-          reactions={reactions}
-          onReact={react?.onReact ?? null}
-          className="mt-1.5"
-        />
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (
@@ -206,11 +210,11 @@ export function SentMessageTimelineRow({
       {react && <MessageReactButton reactions={react.current} onReact={react.onReact} />}
     </span>
   );
-  const reactionChips = (
-    <MessageReactionChips
+  const reactionStickers = (
+    <MessageReactionStickers
       reactions={row.reactions}
       onReact={react?.onReact ?? null}
-      className="mt-1.5"
+      placement="row"
     />
   );
 
@@ -226,6 +230,7 @@ export function SentMessageTimelineRow({
             onToggle={() => setInspectorOpen((prev) => !prev)}
           />
           <div className="min-w-0 flex-1">
+            {reactionStickers}
             {/* Sent messages have no message id; citations name their turn item instead. */}
             <AssistantCitationSource
               messageId={MessageId.make(row.id)}
@@ -248,7 +253,6 @@ export function SentMessageTimelineRow({
                 onImageExpand={ctx.onImageExpand}
               />
             </AssistantCitationSource>
-            {reactionChips}
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </div>
           {replyButton}
@@ -265,6 +269,7 @@ export function SentMessageTimelineRow({
     >
       {row.followsBotUpdate ? <div aria-hidden className="mb-2.5 h-px bg-border" /> : null}
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+      {reactionStickers}
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
         messageId={MessageId.make(row.id)}
@@ -286,7 +291,6 @@ export function SentMessageTimelineRow({
           onImageExpand={ctx.onImageExpand}
         />
       </AssistantCitationSource>
-      {reactionChips}
       {botMessage ? (
         <div className="mt-1.5">
           <div className="flex items-center gap-2 text-xs tabular-nums">

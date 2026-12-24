@@ -16,8 +16,8 @@ import {
 } from "@t3tools/shared/botMessageReactions";
 import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { SmilePlusIcon } from "lucide-react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import { BotIcon, SmilePlusIcon, XIcon } from "lucide-react";
+import { Fragment, type MouseEvent as ReactMouseEvent, useState } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { cn } from "../../lib/utils";
@@ -150,34 +150,72 @@ export function MessageReactButton({
   );
 }
 
-const CHIP_CLASS_NAME =
-  "inline-flex h-6 min-w-8 items-center justify-center rounded-full border border-current/35 bg-current/8 px-1.5 text-sm leading-none";
+const STICKER_TILT_CLASS_NAMES = ["-rotate-9", "rotate-7", "-rotate-4"] as const;
+const STICKER_CLASS_NAME =
+  "relative inline-flex shrink-0 items-center justify-center leading-none drop-shadow-reaction-sticker transition-[rotate,scale] duration-150 motion-reduce:transition-none";
+
+// Taking a reaction off and putting it back makes a new record, which lands again.
+const arrivalKey = (reaction: BotMessageReaction) =>
+  `${reaction.by}:${reaction.emoji}:${reaction.at}`;
+
+/** Whether a message shows a sticker, for the room a bubble leaves above its corner. */
+export const hasMessageReactionStickers = (reactions: Reactions) =>
+  shownBotMessageReactions(reactions).length > 0;
 
 /**
- * The emoji under a message. Each says who put it there in its tooltip and its name, and the
- * user's own comes off with a press where `onReact` is given.
+ * The emoji on a message, as stickers. Each says who put it there in its tooltip and its name, the
+ * bot's end with a bot mark, and the user's own comes off with a press where `onReact` is given.
+ * `corner` lays them across the top-left corner of the nearest positioned ancestor, which leaves
+ * room above itself; `row` is a line of its own, for text that has no bubble.
  */
-export function MessageReactionChips({
+export function MessageReactionStickers({
   reactions,
   onReact,
-  className,
+  placement,
+  end = false,
+  compact = false,
 }: {
   readonly reactions: Reactions;
   readonly onReact: ((emoji: string, removed: boolean) => void) | null;
-  readonly className?: string;
+  readonly placement: "corner" | "row";
+  /**
+   * For a shape at the end of its row: stickers that do not fit across it run on past its start,
+   * where the row has room, and not past its end.
+   */
+  readonly end?: boolean;
+  /** The floating panel's smaller type. */
+  readonly compact?: boolean;
 }) {
   const gt = useGT();
+  // A sticker the message was drawn with stays still; one put on afterwards lands.
+  const [drawnWith] = useState(() => new Set(shownBotMessageReactions(reactions).map(arrivalKey)));
   const shown = shownBotMessageReactions(reactions);
   if (shown.length === 0) return null;
+  const lastByBot = shown.findLastIndex((reaction) => reaction.by === "bot");
   return (
     <span
       data-slot="message-reactions"
       data-thread-find-ignore
-      className={cn("flex flex-wrap gap-1", className)}
+      className={cn(
+        "flex items-end select-none",
+        placement === "row"
+          ? "mb-1"
+          : compact
+            ? "absolute -left-2 bottom-[calc(100%-0.3125rem)]"
+            : "absolute -left-2.5 bottom-[calc(100%-0.5rem)]",
+        end && "max-w-full justify-end",
+      )}
     >
-      {shown.map((reaction) => {
+      {shown.map((reaction, index) => {
         const { emoji } = reaction;
         const key = `${reaction.by}:${emoji}`;
+        const className = cn(
+          STICKER_CLASS_NAME,
+          compact ? "size-5.5 text-lg" : "size-6.5 text-xl",
+          STICKER_TILT_CLASS_NAMES[index % STICKER_TILT_CLASS_NAMES.length],
+          index > 0 && "-ms-1",
+          !drawnWith.has(arrivalKey(reaction)) && "motion-safe:animate-reaction-stamp",
+        );
         if (reaction.by === "user" && onReact !== null) {
           const label = gt`You reacted with ${{ emoji }}. Press to remove it.`;
           return (
@@ -190,14 +228,25 @@ export function MessageReactionChips({
                   aria-pressed
                   onClick={() => onReact(emoji, true)}
                   className={cn(
-                    CHIP_CLASS_NAME,
-                    "cursor-pointer hover:bg-current/16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current",
+                    className,
+                    "group/sticker cursor-pointer rounded-full hover:scale-110 hover:rotate-0 focus-visible:scale-110 focus-visible:rotate-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                   )}
                 />
               }
               label={label}
             >
-              <span aria-hidden>{emoji}</span>
+              <span
+                aria-hidden
+                className="transition-opacity duration-150 group-hover/sticker:opacity-30 group-focus-visible/sticker:opacity-30 motion-reduce:transition-none"
+              >
+                {emoji}
+              </span>
+              <span
+                aria-hidden
+                className="absolute inset-0 m-auto flex size-4 items-center justify-center rounded-full bg-foreground text-background opacity-0 transition-opacity duration-150 group-hover/sticker:opacity-100 group-focus-visible/sticker:opacity-100 motion-reduce:transition-none"
+              >
+                <XIcon className="size-3" />
+              </span>
             </SharedTooltipTrigger>
           );
         }
@@ -206,13 +255,25 @@ export function MessageReactionChips({
             ? gt`You reacted with ${{ emoji }}`
             : gt`The bot reacted with ${{ emoji }}`;
         return (
-          <SharedTooltipTrigger
-            key={key}
-            render={<span role="img" aria-label={label} className={CHIP_CLASS_NAME} />}
-            label={label}
-          >
-            <span aria-hidden>{emoji}</span>
-          </SharedTooltipTrigger>
+          <Fragment key={key}>
+            <SharedTooltipTrigger
+              render={<span role="img" aria-label={label} className={className} />}
+              label={label}
+            >
+              <span aria-hidden>{emoji}</span>
+            </SharedTooltipTrigger>
+            {index === lastByBot ? (
+              <span
+                aria-hidden
+                className={cn(
+                  "z-10 -ms-1.5 -mb-0.5 inline-flex shrink-0 items-center justify-center rounded-full border border-foreground/50 bg-popover text-foreground",
+                  compact ? "size-3.5" : "size-4",
+                )}
+              >
+                <BotIcon className={compact ? "size-2.5" : "size-3"} />
+              </span>
+            ) : null}
+          </Fragment>
         );
       })}
     </span>
