@@ -73,7 +73,7 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
-import { MessageReactionChips } from "./MessageReactions";
+import { hasMessageReactionStickers, MessageReactionStickers } from "./MessageReactions";
 import { BotReplyQuote, MessageReplyButton, useTimelineMessageReply } from "./MessageReply";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -1202,6 +1202,17 @@ function UserTimelineRow({
         {messageActions}
       </div>
     ) : null;
+  // The stickers go on the message's first shape, which leaves room for them above itself.
+  const stickersOn = mediaAboveText ? "media" : filesAboveText ? "files" : "bubble";
+  const stickers = (
+    <MessageReactionStickers
+      reactions={sentItem?.reactions}
+      onReact={null}
+      placement="corner"
+      end
+    />
+  );
+  const stickerRoom = hasMessageReactionStickers(sentItem?.reactions) && "relative mt-5";
   return (
     <div
       className="group @container flex flex-col items-end gap-1"
@@ -1230,15 +1241,19 @@ function UserTimelineRow({
         />
       ) : null}
       {mediaAboveText ? (
-        <div className="flex max-w-[80%] justify-end">
+        <div className={cn("flex max-w-[80%] justify-end", stickerRoom)}>
           {/* The heading leads the media so screen readers reach it before the images. */}
           <MessageAuthorHeading>{author}</MessageAuthorHeading>
           {mediaBlock}
+          {stickers}
         </div>
       ) : null}
       {filesAboveText ? (
         <div
-          className="flex max-w-[80%] flex-col items-end gap-1"
+          className={cn(
+            "flex max-w-[80%] flex-col items-end gap-1",
+            stickersOn === "files" && stickerRoom,
+          )}
           onCopyCapture={onBodyCopyCapture}
         >
           {mediaAboveText ? null : <MessageAuthorHeading>{author}</MessageAuthorHeading>}
@@ -1247,6 +1262,7 @@ function UserTimelineRow({
             copyMarkdownFor={fileCopyMarkdown}
             lastCardClassName="rounded-br-md"
           />
+          {stickersOn === "files" ? stickers : null}
         </div>
       ) : null}
       <div
@@ -1260,6 +1276,7 @@ function UserTimelineRow({
             : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
           !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           folded && expanded && "w-full",
+          stickersOn === "bubble" && stickerRoom,
         )}
         data-user-message-bubble=""
         {...menu}
@@ -1443,8 +1460,8 @@ function UserTimelineRow({
             {messageActions}
           </div>
         ) : null}
+        {stickersOn === "bubble" ? stickers : null}
       </div>
-      <MessageReactionChips reactions={sentItem?.reactions} onReact={null} className="me-1" />
       <UserMessageProjectedStatus row={row} />
       {note ? (
         <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">

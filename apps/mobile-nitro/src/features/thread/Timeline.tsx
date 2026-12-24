@@ -72,10 +72,19 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/p
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, View, type ViewRef } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -309,6 +318,9 @@ const USER_OUTER_LAYOUT = {
   alignItems: "flex-end",
   gap: 6,
 } as const;
+// The shapes of one message share a box that leaves room above itself for its stickers.
+const USER_SHAPES_LAYOUT = { alignItems: "flex-end", gap: 6, maxWidth: "100%" } as const;
+const USER_SHAPES_REACTED_LAYOUT = { ...USER_SHAPES_LAYOUT, marginTop: 8 } as const;
 const MOVED_NOTE_LAYOUT = { alignItems: "flex-end", paddingRight: 16 } as const;
 const USER_ATTRIBUTION_LAYOUT = { marginRight: 4 } as const;
 const USER_BUBBLE_LAYOUT = {
@@ -730,6 +742,10 @@ const UserMessage = memo(function UserMessage(props: {
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
+  const reactions = message.projectedItem?.item.reactions;
+  // The list hands a scrolled-in message a row that still holds another message's state, so the
+  // key gives each message its own memory of the stickers it was drawn with.
+  const stickers = <MessageReactions key={message.id} reactions={reactions} placement="corner" />;
   if (isThreadMoveMessage(message)) {
     return (
       <View>
@@ -794,6 +810,9 @@ const UserMessage = memo(function UserMessage(props: {
     body.quotes.length === 0 &&
     hasAttachments &&
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
+  const hasBubble =
+    fileCards === null &&
+    (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0);
   return (
     <View>
       <View layout={USER_OUTER_LAYOUT}>
@@ -814,68 +833,81 @@ const UserMessage = memo(function UserMessage(props: {
             {props.entry.pendingMediaLabel}
           </Text>
         ) : null}
-        {media.length > 0 ? (
-          <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
-        ) : null}
-        {fileCards?.map((attachment) => (
-          <AttachmentFileCard
-            key={attachment.id}
-            threadRef={threadRef}
-            attachment={attachment}
-            maxWidth={mediaWidth}
-            download
-          />
-        ))}
-        {fileCards === null &&
-        (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0) ? (
+        {media.length > 0 || fileCards !== null || hasBubble ? (
           <View
-            layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
-            style={voiceOnly ? undefined : styles.userBubble}
+            layout={
+              shownBotMessageReactions(reactions).length > 0
+                ? USER_SHAPES_REACTED_LAYOUT
+                : USER_SHAPES_LAYOUT
+            }
           >
-            {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {props.entry.pendingFileLabel ? (
-              <Text
-                layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
-                fontSize={16}
-                color={theme.userBubbleForeground}
-                numberOfLines={1}
-              >
-                {props.entry.pendingFileLabel}
-              </Text>
+            {media.length > 0 ? (
+              <View>
+                <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
+                {stickers}
+              </View>
             ) : null}
-            {recordings.map((recording, index) => (
-              <Pressable
-                key={recording.id}
-                layout={{ alignSelf: "flex-start" }}
-                onPress={() =>
-                  navigation.push("ThreadAttachment", {
-                    ...threadRef,
-                    attachment: {
-                      messageId: message.id,
-                      recordingIndex: index,
-                      name: recording.name,
-                      mimeType: recording.mimeType,
-                      sizeBytes: recording.sizeBytes,
-                    },
-                  })
-                }
-              >
-                <VoiceMessage duration={voiceMessageDuration(recording)!} />
-              </Pressable>
+            {fileCards?.map((attachment) => (
+              <AttachmentFileCard
+                key={attachment.id}
+                threadRef={threadRef}
+                attachment={attachment}
+                maxWidth={mediaWidth}
+                download
+              />
             ))}
-            <UserMessageBubbleContent
-              threadRef={threadRef}
-              citations={citations}
-              bubbleAttachments={bubbleAttachments}
-              inlineAttachmentIds={inlineAttachmentIds}
-              bubbleViews={bubbleViews}
-              mediaWidth={mediaWidth}
-              markdown={markdown}
-              text={text}
-              shown={shown}
-              quotes={body.quotes}
-              reply={message.projectedItem}
-            />
+            {hasBubble ? (
+              <View
+                layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
+                style={voiceOnly ? undefined : styles.userBubble}
+              >
+                {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+                {props.entry.pendingFileLabel ? (
+                  <Text
+                    layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
+                    fontSize={16}
+                    color={theme.userBubbleForeground}
+                    numberOfLines={1}
+                  >
+                    {props.entry.pendingFileLabel}
+                  </Text>
+                ) : null}
+                {recordings.map((recording, index) => (
+                  <Pressable
+                    key={recording.id}
+                    layout={{ alignSelf: "flex-start" }}
+                    onPress={() =>
+                      navigation.push("ThreadAttachment", {
+                        ...threadRef,
+                        attachment: {
+                          messageId: message.id,
+                          recordingIndex: index,
+                          name: recording.name,
+                          mimeType: recording.mimeType,
+                          sizeBytes: recording.sizeBytes,
+                        },
+                      })
+                    }
+                  >
+                    <VoiceMessage duration={voiceMessageDuration(recording)!} />
+                  </Pressable>
+                ))}
+                <UserMessageBubbleContent
+                  threadRef={threadRef}
+                  citations={citations}
+                  bubbleAttachments={bubbleAttachments}
+                  inlineAttachmentIds={inlineAttachmentIds}
+                  bubbleViews={bubbleViews}
+                  mediaWidth={mediaWidth}
+                  markdown={markdown}
+                  text={text}
+                  shown={shown}
+                  quotes={body.quotes}
+                  reply={message.projectedItem}
+                />
+              </View>
+            ) : null}
+            {media.length > 0 ? null : stickers}
           </View>
         ) : null}
         {modelSwitch ? (
@@ -884,7 +916,6 @@ const UserMessage = memo(function UserMessage(props: {
             modelSwitch={modelSwitch}
           />
         ) : null}
-        <MessageReactions reactions={message.projectedItem?.item.reactions} end />
         <View layout={USER_META_LAYOUT}>
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
@@ -923,6 +954,11 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {props.entry.followsBotUpdate ? <BotUpdateDivider color={theme.border} /> : null}
+      <MessageReactions
+        key={message.id}
+        reactions={message.projectedItem?.item.reactions}
+        placement="row"
+      />
       {hasText ? (
         <MessageMarkdown
           threadRef={threadRef}
@@ -955,7 +991,6 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           />
         ),
       )}
-      <MessageReactions reactions={message.projectedItem?.item.reactions} />
       {props.showMeta ? (
         <View>
           <View layout={ASSISTANT_META_LAYOUT}>
@@ -2163,36 +2198,113 @@ function BotEmotionDot(props: {
   );
 }
 
-const REACTIONS_LAYOUT = { flexDirection: "row", flexWrap: "wrap", gap: 4 } as const;
-const REACTIONS_END_LAYOUT = { ...REACTIONS_LAYOUT, justifyContent: "flex-end" } as const;
-const REACTION_CHIP_LAYOUT = {
-  minWidth: 34,
-  height: 26,
-  paddingHorizontal: 7,
+const STICKERS_ROW_LAYOUT = {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "flex-end",
+} as const;
+// How far a corner sticker lies above and left of the corner it is on.
+const STICKERS_CORNER_LAYOUT = {
+  flexDirection: "row",
+  alignItems: "flex-end",
+  position: "absolute",
+  top: -19,
+  left: -9,
+} as const;
+const STICKER_LAYOUT = {
+  width: 28,
+  height: 28,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
+const STICKER_OVERLAP_LAYOUT = { ...STICKER_LAYOUT, marginLeft: -5 } as const;
+const STICKER_TILTS = [-9, 7, -4] as const;
+const STICKER_STYLES = STICKER_TILTS.map((rotate) => ({ rotate }));
+// A sticker put on afterwards starts larger, above its place and clear, and lands with a spring.
+const STICKER_LANDING_STYLES = STICKER_TILTS.map((rotate) => ({
+  rotate,
+  scale: 1.9,
+  translateY: -8,
+  opacity: 0,
+}));
+const BOT_MARK_LAYOUT = {
+  width: 15,
+  height: 15,
+  marginLeft: -6,
+  marginBottom: -2,
   alignItems: "center",
   justifyContent: "center",
   borderWidth: 1,
 } as const;
 
-/** The emoji on a message of the bot's conversation; this client only shows them. */
+// Taking a reaction off and putting it back makes a new record, which lands again.
+const reactionArrivalKey = (reaction: BotMessageReaction) =>
+  `${reaction.by}:${reaction.emoji}:${reaction.at}`;
+
+/**
+ * The emoji on a message of the bot's conversation, as stickers; this client only shows them. The
+ * bot's end with a bot mark. `corner` lays them across the top-left corner of the view they are in,
+ * `row` is a line of its own, for text that has no bubble.
+ */
 function MessageReactions(props: {
   readonly reactions: ReadonlyArray<BotMessageReaction> | undefined;
-  readonly end?: boolean;
+  readonly placement: "corner" | "row";
 }) {
   const theme = useTheme();
+  // A sticker the message was drawn with stays still; one put on afterwards lands.
+  const [drawnWith] = useState(
+    () => new Set(shownBotMessageReactions(props.reactions).map(reactionArrivalKey)),
+  );
   const shown = shownBotMessageReactions(props.reactions);
   if (shown.length === 0) return null;
+  const lastByBot = shown.findLastIndex((reaction) => reaction.by === "bot");
   return (
-    <View layout={props.end ? REACTIONS_END_LAYOUT : REACTIONS_LAYOUT}>
-      {shown.map((reaction) => (
-        <View
-          key={`${reaction.by}:${reaction.emoji}`}
-          layout={REACTION_CHIP_LAYOUT}
-          style={{ borderColor: theme.border, cornerRadius: 999 }}
-        >
-          <Text fontSize={13}>{reaction.emoji}</Text>
-        </View>
+    <View layout={props.placement === "corner" ? STICKERS_CORNER_LAYOUT : STICKERS_ROW_LAYOUT}>
+      {shown.map((reaction, index) => (
+        <Fragment key={`${reaction.by}:${reaction.emoji}`}>
+          <ReactionSticker
+            emoji={reaction.emoji}
+            index={index}
+            landing={!drawnWith.has(reactionArrivalKey(reaction))}
+          />
+          {index === lastByBot ? (
+            <View
+              layout={BOT_MARK_LAYOUT}
+              style={{ background: theme.screen, borderColor: theme.muted, cornerRadius: 999 }}
+            >
+              <Icon name="robot" size={10} color={theme.foreground} />
+            </View>
+          ) : null}
+        </Fragment>
       ))}
+    </View>
+  );
+}
+
+function ReactionSticker(props: {
+  readonly emoji: string;
+  readonly index: number;
+  readonly landing: boolean;
+}) {
+  const viewRef = useRef<ViewRef | null>(null);
+  const { landing } = props;
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!landing || view === null) return;
+    view.animateSpring(0.36, 0.6, () => {
+      view.setScale(1, 1, 1);
+      view.setTranslation(0, 0, 0);
+      view.opacity = 1;
+    });
+  }, [landing]);
+  const tilt = props.index % STICKER_TILTS.length;
+  return (
+    <View
+      ref={viewRef}
+      layout={props.index > 0 ? STICKER_OVERLAP_LAYOUT : STICKER_LAYOUT}
+      style={landing ? STICKER_LANDING_STYLES[tilt] : STICKER_STYLES[tilt]}
+    >
+      <Text fontSize={22}>{props.emoji}</Text>
     </View>
   );
 }
@@ -2229,6 +2341,7 @@ function SentMessageEntry(props: {
   if (botMessage && !botMessage.final) {
     return (
       <View layout={SENT_MESSAGE_OUTER}>
+        <MessageReactions key={entry.itemId} reactions={entry.reactions} placement="row" />
         <View layout={BOT_UPDATE_ROW_LAYOUT}>
           <BotEmotionDot
             meta={botMessage}
@@ -2244,7 +2357,6 @@ function SentMessageEntry(props: {
                 text={entry.text}
               />
             </View>
-            <MessageReactions reactions={entry.reactions} />
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </View>
         </View>
@@ -2255,13 +2367,13 @@ function SentMessageEntry(props: {
   return (
     <View layout={SENT_MESSAGE_OUTER}>
       {entry.followsBotUpdate ? <BotUpdateDivider color={theme.border} /> : null}
+      <MessageReactions key={entry.itemId} reactions={entry.reactions} placement="row" />
       <MessageMarkdown
         threadRef={threadRef}
         workspaceRoot={workspaceRoot}
         onCite={onCite}
         text={entry.text}
       />
-      <MessageReactions reactions={entry.reactions} />
       {botMessage || hasText ? (
         <View>
           <View layout={ASSISTANT_META_LAYOUT}>
