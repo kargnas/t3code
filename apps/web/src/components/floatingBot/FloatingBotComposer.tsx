@@ -48,6 +48,7 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import {
@@ -65,7 +66,11 @@ import {
   useComposerDraftStore,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
-import { setFloatingBotComposerOnly } from "../../floatingBotStore";
+import {
+  getFloatingBotHeadroom,
+  setFloatingBotComposerOnly,
+  subscribeFloatingBotHeadroom,
+} from "../../floatingBotStore";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useTheme } from "../../hooks/useTheme";
@@ -448,6 +453,13 @@ export function FloatingBotComposer({
   // No match shows nothing: the empty text of the main composer points at a `/` list the dock lacks.
   const skillMenuShown =
     !suggestionsHidden && skillTrigger !== null && (skillItems.length > 0 || skillsScanning);
+
+  // The window grows as the list opens, and its new headroom then moves the box that holds the
+  // tooltip of the highlighted row, but not the list. A list mounted again places it anew.
+  const skillListHeadroom = useSyncExternalStore(
+    subscribeFloatingBotHeadroom,
+    getFloatingBotHeadroom,
+  );
 
   /** The open list as the editor has it now: a key can arrive before React commits the last edit. */
   const readSkillMenu = () => {
@@ -996,6 +1008,7 @@ export function FloatingBotComposer({
           {/* Opaque: the conversation behind is another window, which the surface's blur cannot reach. */}
           <div className="contents [--glass-opacity:100%]">
             <ComposerCommandMenu
+              key={skillListHeadroom}
               listId={skillListId}
               composerFormRef={islandRef}
               items={skillItems}
