@@ -37,6 +37,7 @@ import {
   botAgentGroup,
   botAnswersAwaitRecord,
   botQuestionAnswer,
+  botQuestionDismissal,
   botQuestionDraftsAtom,
   botQuestionMessageStep,
   botQuestionRows,
@@ -71,14 +72,12 @@ import {
   findReviewBotTodo,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
-  formatBotTodoMention,
   groupBotAgentsByRepository,
   isBotDeletedTodosMessage,
   isBotLaunchedThread,
   isBotRemoteDelegatedThread,
   isBotTodoCollapsed,
   isBotTodoCollapsedByDefault,
-  isDeclinedBotQuestion,
   openBotTodoCount,
   parseBotDeletedTodosMessage,
   parseBotQuestionGroups,
@@ -1223,6 +1222,25 @@ describe("formatBotQuestionAnswers", () => {
     );
   });
 
+  it("writes answers, declines and ignores as the bot folder's hook reads them", () => {
+    const asked = (id: number, text: string) => ({ ...question(id, "pending"), text });
+    expect(
+      formatBotQuestionAnswers([
+        { question: asked(2, "공지할까요?"), answer: "예" },
+        { question: asked(3, "지울까요?"), declined: true },
+        { question: asked(4, "남길까요?"), ignored: true },
+      ]),
+    ).toBe(
+      [
+        "[t3-answers v1]",
+        "- 공지할까요? → 예",
+        "- 지울까요? → 거절함",
+        "- 남길까요? → 무시함",
+        '{"answers":[{"id":2,"answer":"예"},{"id":3,"declined":true},{"id":4,"ignored":true}]}',
+      ].join("\n"),
+    );
+  });
+
   it("starts with the marker the bot's hook looks for and ends with every answer as JSON", () => {
     const lines = formatBotQuestionAnswers([
       { question: { ...question(1, "pending"), text: "When\nto ship?" }, answer: "night" },
@@ -1287,12 +1305,47 @@ it("locks a single decline across views, restores failed drafts and keeps other 
   registry.dispose();
 });
 
-it("keeps a recorded decline only in closed questions and distinguishes other cancellations", () => {
+it("sends an ignore as one message in the hook's form and takes the question off the cards", async () => {
+  const environmentId = EnvironmentId.make("bot-question-ignore");
+  const shell = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: botThreadId(environmentId),
+  });
+  const registry = AtomRegistry.make();
+  const asked = { ...question(1, "pending"), text: "배포 시각은?" };
+  const kept = question(2, "pending");
+  const startTurn = vi
+    .fn<Parameters<typeof sendBotQuestionAnswers>[0]["startTurn"]>()
+    .mockResolvedValue(AsyncResult.success({}));
+  await sendBotQuestionAnswers({
+    registry,
+    shell,
+    pending: [asked, kept],
+    startTurn,
+    messageId: MessageId.make("ignore"),
+    batch: [{ question: asked, ignored: true }],
+  });
+  expect(startTurn.mock.lastCall?.[0].input.message.text).toBe(
+    ["[t3-answers v1]", "- 배포 시각은? → 무시함", '{"answers":[{"id":1,"ignored":true}]}'].join(
+      "\n",
+    ),
+  );
+  const rows = botQuestionRows([asked, kept], registry.get(botQuestionDraftsAtom(environmentId)));
+  expect(rows.visible).toEqual([kept]);
+  expect(rows.answers).toEqual([{ question: kept, answer: "night" }]);
+  registry.dispose();
+});
+
+it("keeps a recorded decline or ignore only in closed questions and tells them from other cancellations", () => {
   const declined = { ...question(1, "cancelled"), closeReason: "사용자가 거절함" };
+  const ignored = { ...question(4, "cancelled"), closeReason: "무시함" };
   const cancelled = question(2, "cancelled");
   const answered = question(3, "answered");
-  expect(isDeclinedBotQuestion(declined)).toBe(true);
-  expect(botQuestionRows([declined, cancelled, answered], new Map()).visible).toEqual([
+  expect(botQuestionDismissal(declined)).toBe("declined");
+  expect(botQuestionDismissal(ignored)).toBe("ignored");
+  expect(botQuestionDismissal(cancelled)).toBeNull();
+  expect(botQuestionDismissal({ ...question(5, "pending"), closeReason: "무시함" })).toBeNull();
+  expect(botQuestionRows([declined, ignored, cancelled, answered], new Map()).visible).toEqual([
     cancelled,
     answered,
   ]);
@@ -2171,27 +2224,17 @@ describe("bot review to-do closing", () => {
     ]);
   });
 
-  it("formats and appends bot to-do mentions cleanly without duplicating existing mentions", () => {
+  it("mentions a to-do as one context reference, once per to-do", () => {
     const single = { id: "todo-fix-1", title: "  Fix   login bug \n" };
     const group = { id: "rg-cleanup", title: "PR #137 cleanup items" };
+    const chip = "[Fix login bug](t3-context://v1/todo/todo_todo-fix-1)";
 
-    expect(formatBotTodoMention(single)).toBe("[todo-fix-1] Fix login bug");
-    expect(formatBotTodoMention({ id: "todo-empty", title: "   " })).toBe("[todo-empty]");
-
-    expect(appendBotTodoMention("", single)).toBe("[todo-fix-1] Fix login bug ");
-    expect(appendBotTodoMention("이거 확인해줘", single)).toBe(
-      "이거 확인해줘\n[todo-fix-1] Fix login bug ",
+    expect(appendBotTodoMention("", single)).toBe(`${chip} `);
+    expect(appendBotTodoMention("이거 확인해줘", single)).toBe(`이거 확인해줘 ${chip} `);
+    expect(appendBotTodoMention(`${chip} `, group)).toBe(
+      `${chip} [PR #137 cleanup items](t3-context://v1/todo/todo_rg-cleanup) `,
     );
-    expect(appendBotTodoMention("[todo-fix-1] Fix login bug ", group)).toBe(
-      "[todo-fix-1] Fix login bug\n[rg-cleanup] PR #137 cleanup items ",
-    );
-    // Re-mentioning the same item does not duplicate it.
-    expect(appendBotTodoMention("[todo-fix-1] Fix login bug ", single)).toBe(
-      "[todo-fix-1] Fix login bug ",
-    );
-    expect(appendBotTodoMention("[todo-fix-1] Fix login bug", single)).toBe(
-      "[todo-fix-1] Fix login bug ",
-    );
+    expect(appendBotTodoMention(`${chip} 확인`, single)).toBe(`${chip} 확인`);
   });
 });
 

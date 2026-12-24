@@ -14,6 +14,7 @@ import {
   type RunId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { todoContextReference } from "@t3tools/shared/composerContextReferences";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -21,6 +22,7 @@ import { Atom, type AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
 
+import { ensureInlineContextReferences } from "../composerEditor/inlineContextReferences.ts";
 import { errorDisplayMessage, type Marked } from "../errors/index.ts";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
@@ -972,14 +974,18 @@ export interface BotQuestionDraft {
   readonly custom?: string;
   /** Left out of the next send. */
   readonly skipped?: boolean;
-  /** A sent answer, or null for a decline, until the bot records it. */
+  /** A sent answer, or null for a decline or an ignore, until the bot records it. */
   readonly sent?: string | null;
   /** The message that carries the sent answer. */
   readonly sentMessageId?: MessageId;
 }
 
 export type BotAnswerBatch = ReadonlyArray<
-  { readonly question: BotQuestion } & ({ readonly answer: string } | { readonly declined: true })
+  { readonly question: BotQuestion } & (
+    | { readonly answer: string }
+    | { readonly declined: true }
+    | { readonly ignored: true }
+  )
 >;
 
 /** Locks a batch as sent and keeps each question's picks, so a failed send can give them back. */
@@ -1070,17 +1076,22 @@ export function botQuestionAnswer(
   return choice !== null && question.options.includes(choice) ? choice : null;
 }
 
-const BOT_DECLINED = "거절함";
+// The bot's hook reads these words in a sent line and closes the question with them as its reason.
+const BOT_DISMISSED = { declined: "거절함", ignored: "무시함" } as const;
 
-export const isDeclinedBotQuestion = (question: BotQuestion) =>
-  question.status === "cancelled" && question.closeReason?.includes(BOT_DECLINED) === true;
+/** How the owner closed a question without answering it: declining it, or ignoring it. */
+export function botQuestionDismissal(question: BotQuestion): keyof typeof BOT_DISMISSED | null {
+  const reason = question.status === "cancelled" ? question.closeReason : null;
+  if (reason?.includes(BOT_DISMISSED.declined)) return "declined";
+  return reason?.includes(BOT_DISMISSED.ignored) ? "ignored" : null;
+}
 
 export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, drafts: BotQuestionDrafts) {
   const draft = (question: BotQuestion) => drafts.get(botQuestionKey(question));
   const visible = shown.filter((question) =>
     question.status === "pending"
       ? draft(question)?.sent !== null
-      : !isDeclinedBotQuestion(question),
+      : botQuestionDismissal(question) === null,
   );
   const pending = visible.filter((question) => question.status === "pending");
   const open = pending.filter((question) => draft(question)?.sent === undefined);
@@ -1141,26 +1152,12 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 export const isBotDeletedTodosMessage = (text: string | undefined) =>
   text?.startsWith(`${BOT_DELETED_TODOS_MARKER}\n`) === true;
 
-/** Formats one to-do as an unambiguous inline mention for the bot composer. */
-export function formatBotTodoMention(todo: Pick<BotTodo, "id" | "title">): string {
-  const title = oneLine(todo.title);
-  return title.length > 0 ? `[${todo.id}] ${title}` : `[${todo.id}]`;
-}
-
-/** Appends a to-do mention to a composer prompt without duplicating an existing mention of its id. */
+/** Adds a to-do's mention chip to a composer prompt, once per to-do. */
 export function appendBotTodoMention(
   currentPrompt: string,
   todo: Pick<BotTodo, "id" | "title">,
 ): string {
-  const mention = formatBotTodoMention(todo);
-  const tag = `[${todo.id}]`;
-  if (currentPrompt.includes(tag)) {
-    return currentPrompt.length === 0 || /\s$/.test(currentPrompt)
-      ? currentPrompt
-      : `${currentPrompt} `;
-  }
-  const trimmedEnd = currentPrompt.trimEnd();
-  return trimmedEnd.length === 0 ? `${mention} ` : `${trimmedEnd}\n${mention} `;
+  return ensureInlineContextReferences(currentPrompt, [todoContextReference(todo)]);
 }
 
 export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
@@ -1168,7 +1165,7 @@ export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
     BOT_ANSWERS_MARKER,
     ...answers.map(
       (item) =>
-        `- ${oneLine(item.question.text)} → ${"answer" in item ? oneLine(item.answer) : BOT_DECLINED}`,
+        `- ${oneLine(item.question.text)} → ${"answer" in item ? oneLine(item.answer) : BOT_DISMISSED["declined" in item ? "declined" : "ignored"]}`,
     ),
     JSON.stringify({
       answers: answers.map(({ question, ...response }) => ({ id: question.id, ...response })),

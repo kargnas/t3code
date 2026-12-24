@@ -22,6 +22,7 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  isTodoContextKind,
   sanitizeComposerContextLabel,
   threadContextsOutsideEnvironment,
   threadLinkContextReferences,
@@ -392,6 +393,7 @@ export async function prepareRewindComposerContent(
   if (
     references.some(
       (reference) =>
+        !isTodoContextKind(reference.kind) &&
         !selected?.records.some(
           (record) => record.contextId === reference.contextId && record.kind === reference.kind,
         ),

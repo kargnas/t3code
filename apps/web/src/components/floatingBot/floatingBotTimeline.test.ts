@@ -25,6 +25,7 @@ import {
 import {
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
+  heldLocalImagePreviews,
   resolveFloatingBotDeliveryStatusBubbleId,
   shouldAutoLoadEarlierFloatingBotHistory,
 } from "./floatingBotTimeline";
@@ -367,6 +368,30 @@ describe("floatingBotTimeline", () => {
     ).toBe(true);
     expect(regularImages.map((image) => image.name)).toEqual(images.map((image) => image.name));
     expect(unchippedFiles).toEqual([]);
+  });
+
+  it("holds a sent bubble's local image previews only until the server's copies have addresses", () => {
+    const local = ["blob:first", null, "blob:third"];
+    const pending = heldLocalImagePreviews({ held: null, pending: local, server: [] });
+    expect(pending).toEqual(local);
+    expect(heldLocalImagePreviews({ held: pending, pending: [...local], server: [] })).toBe(
+      pending,
+    );
+
+    const sent = heldLocalImagePreviews({
+      held: pending,
+      pending: null,
+      server: ["/api/assets/first", "/api/assets/second", null],
+    });
+    expect(sent).toBe(pending);
+    // The sender revokes the previews once these copies load, so the bubble lets go of them here.
+    expect(
+      heldLocalImagePreviews({
+        held: sent,
+        pending: null,
+        server: ["/api/assets/first", null, "/api/assets/third"],
+      }),
+    ).toBeNull();
   });
 
   it("triggers upward infinite scroll near top and preserves scroll position when older turns prepend", () => {

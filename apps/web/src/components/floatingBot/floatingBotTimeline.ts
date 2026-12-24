@@ -33,7 +33,7 @@ import type { ChatAttachment } from "../../types";
 export interface FloatingBotOptimisticMessage {
   readonly id: string;
   readonly text: string;
-  /** The draft's attachments; images carry the blob preview the bubble shows until the server's copy loads. */
+  /** The draft's attachments; images carry the blob preview the bubble shows until the server's copy has an address. */
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext;
   readonly createdAt: string;
@@ -283,6 +283,30 @@ export function deriveFloatingBotBubbles(input: {
   }
 
   return bubbles;
+}
+
+/**
+ * The local previews a user bubble holds for its images, one slot per image. A pending bubble
+ * holds its own. A sent one keeps them, so its tiles do not blink to the file name, only until
+ * each of those images has the address of the server's copy: the sender revokes a local preview
+ * once that copy has loaded, and an image that loads it afterwards shows as broken.
+ */
+export function heldLocalImagePreviews(input: {
+  readonly held: ReadonlyArray<string | null> | null;
+  /** The previews of a pending bubble's images; null once the message is sent. */
+  readonly pending: ReadonlyArray<string | null> | null;
+  readonly server: ReadonlyArray<string | null>;
+}): ReadonlyArray<string | null> | null {
+  const { held, pending, server } = input;
+  if (pending !== null) {
+    const unchanged =
+      held !== null &&
+      held.length === pending.length &&
+      held.every((url, index) => url === pending[index]);
+    return unchanged ? held : pending;
+  }
+  const awaitsServerCopy = held?.some((url, index) => url !== null && !server[index]) ?? false;
+  return awaitsServerCopy ? held : null;
 }
 
 export function resolveFloatingBotDeliveryStatusBubbleId(input: {

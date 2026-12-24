@@ -15,6 +15,7 @@ import type {
 } from "../native/SelectableMarkdownText.types";
 import {
   formatComposerContextHref,
+  isTodoContextKind,
   parseComposerContextHref,
 } from "@t3tools/shared/composerContextReferences";
 import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -29,9 +30,9 @@ export function enrichedContextLinkPresentation(
   const reference = parseComposerContextHref(href);
   if (!reference) return undefined;
   const record = records?.find((candidate) => candidate.contextId === reference.contextId);
-  // A saved key is named by the message's text, not by a context record.
+  // A saved key and a to-do are named by the message's text, not by a context record.
   const presentation =
-    records && !record && reference.kind !== "secret"
+    records && !record && reference.kind !== "secret" && !isTodoContextKind(reference.kind)
       ? UNAVAILABLE_CONTEXT_CHIP_PRESENTATION
       : contextChipPresentation(reference.kind, record);
   const size = composerChipSizeSuffix(record, resolve, locale);

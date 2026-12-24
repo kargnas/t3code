@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { ENRICHED_INLINE_FILE_LINK_REGEX, threadChipTargets } from "./enrichedLinkPresentation";
+import {
+  ENRICHED_INLINE_FILE_LINK_REGEX,
+  enrichedContextLinkPresentation,
+  threadChipTargets,
+} from "./enrichedLinkPresentation";
 
 describe("Enriched link presentation", () => {
   it("recognizes file-shaped code without turning commands or URLs into links", () => {
@@ -44,6 +48,17 @@ describe("Enriched link presentation", () => {
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(text), text).toBe(false);
     }
+  });
+
+  it("draws a to-do chip from its reference alone, where other kinds need their record", () => {
+    expect(enrichedContextLinkPresentation("t3-context://v1/todo/todo_todo-1", [])?.icon).toEqual({
+      kind: "chip",
+      name: "list-todo",
+    });
+    expect(enrichedContextLinkPresentation("t3-context://v1/thread/thread_1", [])?.icon).toEqual({
+      kind: "chip",
+      name: "circle-dashed",
+    });
   });
 
   it("finds each linked thread once and resolves thread records to their own environment", () => {

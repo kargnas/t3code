@@ -105,6 +105,7 @@ import {
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
   FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX,
+  heldLocalImagePreviews,
   resolveFloatingBotDeliveryStatusBubbleId,
   shouldAutoLoadEarlierFloatingBotHistory,
   type FloatingBotBubble,
@@ -1543,21 +1544,21 @@ function FloatingBotUserBubble({
   const resources = selectMessageImageResources(bubble.attachments);
   const previewUrls = useAssetUrls(environmentId, resources);
   const images = bubble.attachments.filter(isImageAttachment);
-  // The bubble stays the same one once its message is sent, so it keeps the local previews it
-  // showed while pending: the tiles do not blink to the file name while the server's copy loads.
-  const pendingPreviews = bubble.pending ? images.map((image) => image.previewUrl ?? null) : null;
-  const [localPreviews, setLocalPreviews] = useState(pendingPreviews);
-  if (
-    pendingPreviews !== null &&
-    (localPreviews === null ||
-      pendingPreviews.length !== localPreviews.length ||
-      pendingPreviews.some((url, index) => url !== localPreviews[index]))
-  ) {
-    setLocalPreviews(pendingPreviews);
-  }
-  const userImages = images.map((image, imageIndex) => {
+  const serverPreviews = images.map((image) => {
     const index = resources.findIndex((resource) => resource.attachmentId === image.id);
-    const previewUrl = localPreviews?.[imageIndex] ?? (index < 0 ? undefined : previewUrls[index]);
+    return index < 0 ? null : (previewUrls[index] ?? null);
+  });
+  // The bubble stays the same one once its message is sent, so the local previews it showed
+  // while pending bridge the moment before the server's copies have their addresses.
+  const [heldPreviews, setHeldPreviews] = useState<ReadonlyArray<string | null> | null>(null);
+  const localPreviews = heldLocalImagePreviews({
+    held: heldPreviews,
+    pending: bubble.pending ? images.map((image) => image.previewUrl ?? null) : null,
+    server: serverPreviews,
+  });
+  if (localPreviews !== heldPreviews) setHeldPreviews(localPreviews);
+  const userImages = images.map((image, index) => {
+    const previewUrl = serverPreviews[index] ?? localPreviews?.[index];
     return previewUrl ? { ...image, previewUrl } : image;
   });
   const { userVideos, userAudio, otherUserFiles, unknownAttachments } = partitionUserMessageFiles(
