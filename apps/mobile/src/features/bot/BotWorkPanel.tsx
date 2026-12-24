@@ -162,6 +162,7 @@ import { useEnvironments } from "../../state/environments";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
+import type { BotTodoTab } from "../../persistence/mobile-preferences";
 import { useEnvironmentScope } from "../../state/session";
 import {
   environmentThreadDetails,
@@ -223,6 +224,8 @@ const TODO_INDENT = 16;
 // Deeper to-dos keep the indent of this level, so a deep tree still fits the drawer.
 const TODO_INDENT_LEVELS = 5;
 const TAB_ORDER: ReadonlyArray<BotWorkTab> = ["coding", "questions", "todos"];
+const TODO_TAB_ORDER: ReadonlyArray<BotTodoTab> = ["review", "open"];
+type TodoSection = "open" | "review" | "ungrouped" | "closed";
 const SCRIM_COLOR = {
   light: "rgba(0, 0, 0, 0.35)",
   dark: "rgba(0, 0, 0, 0.5)",
@@ -559,10 +562,29 @@ export function BotWorkContent(props: {
   const pagerStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: -page.value * width }],
   }));
+  const todoTab: BotTodoTab =
+    (AsyncResult.isSuccess(preferences) ? preferences.value.botTodoTab : undefined) ?? "review";
+  const todoPageIndex = TODO_TAB_ORDER.indexOf(todoTab);
+  const todoPage = useDerivedValue(() => withTiming(todoPageIndex, PAGE_TIMING));
+  const todoPagerStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -todoPage.value * width }],
+  }));
+  const toggledTodoSections = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.botTodoToggledSections ?? [])
+    : [];
+  // Closed to-dos only grow, so that section starts collapsed and the others start open.
+  const todoSectionExpanded = (section: TodoSection) =>
+    (section !== "closed") !== toggledTodoSections.includes(section);
+  const toggleTodoSection = (section: TodoSection) =>
+    void savePreferences({
+      botTodoToggledSections: toggledTodoSections.includes(section)
+        ? toggledTodoSections.filter((key) => key !== section)
+        : [...toggledTodoSections, section],
+    });
   const [finishedShown, setFinishedShown] = useState(CLOSED_LIST_LIMIT);
   const [settledExpanded, setSettledExpanded] = useState(true);
   const [settledShowAll, setSettledShowAll] = useState(false);
-  const [closedShown, setClosedShown] = useState(0);
+  const [closedShown, setClosedShown] = useState(CLOSED_LIST_LIMIT);
   const [expandedClosedTodoIds, setExpandedClosedTodoIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -682,7 +704,8 @@ export function BotWorkContent(props: {
   // Every section's rows of a tab are children of that tab's one list, so a row that changes
   // section keeps its element and slides to its new place. Rows are opaque because on Android a
   // re-inserted row can start its slide a JS task after its siblings, so rows pass over rows.
-  const todoRows: ReactElement[] = [];
+  const reviewRows: ReactElement[] = [];
+  const openRows: ReactElement[] = [];
   const agentRows: ReactElement[] = [];
   const add = (rows: ReactElement[], key: string, child: ReactNode) =>
     rows.push(
@@ -893,54 +916,23 @@ export function BotWorkContent(props: {
       );
     }
   };
-  // Finished work only grows, so it opens a page at a time.
-  const addCappedSection = <A,>(
-    rows: ReactElement[],
-    key: string,
-    title: string,
-    list: ReadonlyArray<A>,
-    shown: number,
-    setShown: (shown: number) => void,
-    render: (item: A) => void,
-    count?: number,
-  ) => {
-    if (list.length === 0) return;
-    add(
-      rows,
-      key,
-      <CollapsibleHeader
-        title={title}
-        count={count ?? list.length}
-        expanded={shown > 0}
-        onToggle={() => setShown(shown > 0 ? 0 : CLOSED_LIST_LIMIT)}
-      />,
-    );
-    list.slice(0, shown).forEach(render);
-    const hidden = list.length - shown;
-    if (shown > 0 && hidden > 0) {
-      add(
-        rows,
-        `${key}:more`,
-        <ShowMore
-          count={Math.min(hidden, CLOSED_LIST_LIMIT)}
-          onPress={() => setShown(shown + CLOSED_LIST_LIMIT)}
-        />,
-      );
-    }
-  };
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
   const needsYou = agentsIn("needsYou");
 
+  const openExpanded = todoSectionExpanded("open");
+  const openCount = todos === null ? 0 : openBotTodoCount(countBotTodos(todos.open));
   if (todos !== null && todos.open.length > 0) {
     add(
-      todoRows,
+      openRows,
       "todos-open",
-      <SectionHeader
+      <CollapsibleHeader
         title={gt({ context: "section title, the to-dos not done or cancelled yet" })`Open to-dos`}
-        count={openBotTodoCount(countBotTodos(todos.open))}
+        count={openCount}
+        expanded={openExpanded}
+        onToggle={() => toggleTodoSection("open")}
       />,
     );
-    addTodoTrees(todoRows, todos.open);
+    if (openExpanded) addTodoTrees(openRows, todos.open);
   }
   const reviewSection = deriveBotReviewSection({
     review: todosWithHeld?.review ?? [],
@@ -949,78 +941,113 @@ export function BotWorkContent(props: {
     expandedClosed: expandedClosedTodoIds,
   });
   const showsReview = hasBotReviewRows(reviewSection);
-  const reviewHeaderIndex = todoRows.length;
+  const reviewExpanded = todoSectionExpanded("review");
   if (showsReview) {
     const { closeIds, heldAbove, branches, singles } = reviewSection;
     const failure = closeErrors.get(null);
     add(
-      todoRows,
+      reviewRows,
       "todos-review",
       <BotReviewHeader
         title={gt({
           context: "section title, finished to-dos waiting for the user to check and close",
         })`Waiting for review`}
         todoIds={closeIds}
+        expanded={reviewExpanded}
+        onToggle={() => toggleTodoSection("review")}
       />,
     );
     if (failure !== undefined) {
-      add(todoRows, "review-error", <BotTodoCloseError failure={failure} />);
+      add(reviewRows, "review-error", <BotTodoCloseError failure={failure} />);
     }
-    for (const held of heldAbove) add(todoRows, held.id, <BotReviewUndoRow held={held} />);
-    for (const node of branches) {
-      add(todoRows, `review:${node.key}`, <BotReviewTodo node={node} boxed />);
+    // A collapsed section keeps Close all, so what it closed can still be taken back.
+    for (const held of heldAbove) add(reviewRows, held.id, <BotReviewUndoRow held={held} />);
+    if (reviewExpanded) {
+      for (const node of branches) {
+        add(reviewRows, `review:${node.key}`, <BotReviewTodo node={node} boxed />);
+      }
+      const singlesLabeled = branches.length > 0 && singles.length > 0;
+      const singlesExpanded = !singlesLabeled || todoSectionExpanded("ungrouped");
+      if (singlesLabeled) {
+        add(
+          reviewRows,
+          "review-singles",
+          <BotReviewSinglesLabel
+            count={singles.reduce(
+              (sum, node) => sum + (node.kind === "todo" ? node.closeIds.length : 0),
+              0,
+            )}
+            expanded={singlesExpanded}
+            onToggle={() => toggleTodoSection("ungrouped")}
+          />,
+        );
+      }
+      if (singlesExpanded) {
+        for (const node of singles) {
+          add(reviewRows, `review:${node.key}`, <BotReviewTodo node={node} />);
+        }
+      }
+      if (closeIds.length > 0) add(reviewRows, "review-hint", <BotReviewHint />);
     }
-    if (branches.length > 0 && singles.length > 0) {
-      add(
-        todoRows,
-        "review-singles",
-        <BotReviewSinglesLabel
-          count={singles.reduce(
-            (sum, node) => sum + (node.kind === "todo" ? node.closeIds.length : 0),
-            0,
-          )}
-        />,
-      );
-    }
-    for (const node of singles) {
-      add(todoRows, `review:${node.key}`, <BotReviewTodo node={node} />);
-    }
-    if (closeIds.length > 0) add(todoRows, "review-hint", <BotReviewHint />);
   }
-  addCappedSection(
-    todoRows,
-    "closed",
-    gt`Closed to-dos`,
-    todos?.closed ?? [],
-    closedShown,
-    setClosedShown,
-    (tree) => addTodoTrees(todoRows, [tree]),
-    countClosedBotTodosInTrees(todos?.closed ?? []),
-  );
-  if (file === null) {
-    if (todoFile.error !== null) {
-      add(todoRows, "note:todos", <Note>{gt`Could not read the to-do list.`}</Note>);
-    } else if (todoFile.isPending) {
-      add(
-        todoRows,
-        "note:todos",
+  const todoFileNote =
+    file === null ? (
+      todoFile.error !== null ? (
+        <Note>{gt`Could not read the to-do list.`}</Note>
+      ) : todoFile.isPending ? (
         <View className="items-start py-3">
           <AppActivityIndicator />
-        </View>,
-      );
-    }
-  } else if (todos === null) {
-    add(
-      todoRows,
-      "note:todos",
+        </View>
+      ) : null
+    ) : todos === null ? (
       <Note>
         {file.exists === false
           ? gt`The bot folder has no to-do list.`
           : gt`The to-do list has a format this version cannot read.`}
-      </Note>,
+      </Note>
+    ) : null;
+  if (todoFileNote !== null) {
+    add(reviewRows, "note:todos", todoFileNote);
+    add(openRows, "note:todos", todoFileNote);
+  } else if (todos !== null) {
+    if (!showsReview) {
+      add(reviewRows, "note:todos", <Note>{gt`Nothing waits for review.`}</Note>);
+    }
+    if (todos.open.length === 0) {
+      add(openRows, "note:todos", <Note>{gt`No open to-dos.`}</Note>);
+    }
+  }
+  const closedTrees = todos?.closed ?? [];
+  if (closedTrees.length > 0) {
+    const closedExpanded = todoSectionExpanded("closed");
+    add(
+      reviewRows,
+      "closed",
+      <CollapsibleHeader
+        title={gt`Closed to-dos`}
+        count={countClosedBotTodosInTrees(closedTrees)}
+        expanded={closedExpanded}
+        onToggle={() => {
+          setClosedShown(CLOSED_LIST_LIMIT);
+          toggleTodoSection("closed");
+        }}
+      />,
     );
-  } else if (todos.open.length + todos.review.length + todos.closed.length === 0) {
-    add(todoRows, "note:todos", <Note>{gt`The to-do list is empty.`}</Note>);
+    if (closedExpanded) {
+      // Closed to-dos only grow, so they open a page at a time.
+      addTodoTrees(reviewRows, closedTrees.slice(0, closedShown));
+      const hidden = closedTrees.length - closedShown;
+      if (hidden > 0) {
+        add(
+          reviewRows,
+          "closed:more",
+          <ShowMore
+            count={Math.min(hidden, CLOSED_LIST_LIMIT)}
+            onPress={() => setClosedShown(closedShown + CLOSED_LIST_LIMIT)}
+          />,
+        );
+      }
+    }
   }
 
   const finishedAgents = agentsIn("finished");
@@ -1208,14 +1235,64 @@ export function BotWorkContent(props: {
               },
             }}
           >
-            <BotWorkPage
-              shown={tab === "todos"}
-              width={width}
-              stickyIndex={showsReview ? reviewHeaderIndex : undefined}
-              scrollRef={todoListRef}
+            <View
+              style={{ width }}
+              accessibilityElementsHidden={tab !== "todos"}
+              importantForAccessibility={tab === "todos" ? "auto" : "no-hide-descendants"}
             >
-              {todoRows}
-            </BotWorkPage>
+              <View className="pb-1 pt-2" style={{ paddingHorizontal: pagePaddingOf(width) }}>
+                <SegmentedControl
+                  role="tab"
+                  selected={todoTab}
+                  onSelect={(next) => void savePreferences({ botTodoTab: next })}
+                  options={[
+                    {
+                      value: "review",
+                      label:
+                        reviewCount > 0
+                          ? gt({
+                              context:
+                                "tab in the bot's to-do list, the to-dos that wait for the user's review and the closed ones, with how many wait for review",
+                            })`Review · ${{ count: reviewCount }}`
+                          : gt({
+                              context:
+                                "tab in the bot's to-do list, the to-dos that wait for the user's review and the closed ones",
+                            })`Review`,
+                    },
+                    {
+                      value: "open",
+                      label:
+                        openCount > 0
+                          ? gt({
+                              context:
+                                "tab in the bot's to-do list, the to-dos not done yet, with their count",
+                            })`Open · ${{ count: openCount }}`
+                          : gt({
+                              context: "tab in the bot's to-do list, the to-dos not done yet",
+                            })`Open`,
+                    },
+                  ]}
+                />
+              </View>
+              <View className="flex-1 overflow-hidden">
+                <Animated.View
+                  className="flex-1 flex-row"
+                  style={[{ width: width * TODO_TAB_ORDER.length }, todoPagerStyle]}
+                >
+                  <BotWorkPage
+                    shown={tab === "todos" && todoTab === "review"}
+                    width={width}
+                    stickyIndex={showsReview ? 0 : undefined}
+                    scrollRef={todoListRef}
+                  >
+                    {reviewRows}
+                  </BotWorkPage>
+                  <BotWorkPage shown={tab === "todos" && todoTab === "open"} width={width}>
+                    {openRows}
+                  </BotWorkPage>
+                </Animated.View>
+              </View>
+            </View>
           </BotReviewProvider>
           {servesTokens ? (
             <BotWorkPage shown={tab === "tokens"} width={width}>

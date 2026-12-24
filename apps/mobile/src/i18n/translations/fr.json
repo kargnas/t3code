@@ -15366,17 +15366,11 @@
   ],
   "1834303e11bbbebd": ["Questions · ", ["count"]],
   "4972c994dbd3eaec": ["Tâches · ", ["count"]],
+  "462a91376d591717": ["À vérifier · ", ["count"]],
+  "6db1ed14a3d22c55": "À vérifier",
+  "727d0d17444d5528": ["Ouvertes · ", ["count"]],
+  "a45c11903dd688f5": "Ouvertes",
   "7bf3de04eeab472b": [["count"], " terminées"],
-  "ba3880db8ec0556d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " élément"],
-        "other": [["count"], " éléments"]
-      }
-    ]
-  ],
   "a3e0bf4ae784e313": ["Sans groupe : ", ["count"]],
   "c42b5dcf034898a1": "Balayer une ligne vers la gauche la ferme aussi. Maintenez-la appuyée pour plus d’options.",
   "6c2449de6ae80893": ["Tout fermer (", ["count"], ")"],
@@ -15409,7 +15403,8 @@
   "a62c0961954161d4": "Impossible d’enregistrer la liste de tâches.",
   "6cb81447c13cf3b0": "Le dossier du bot ne contient pas de liste de tâches.",
   "ce2f21ed64fe7c82": "La liste de tâches est dans un format que cette version ne peut pas lire.",
-  "5fb8e97c912575f2": "La liste de tâches est vide.",
+  "c8b4a83bb12723d0": "Aucune tâche en attente de vérification.",
+  "30649516311ca816": "Aucune tâche ouverte.",
   "8e0d3ef2d381d5f3": "Dossier du bot",
   "4fc83d1c1f8d08dc": "Dossier par défaut",
   "a146667c98003bd7": "Le dossier dans lequel le bot travaille. Laissez vide pour utiliser le dossier par défaut.",

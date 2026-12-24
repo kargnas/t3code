@@ -15156,17 +15156,11 @@
   ],
   "1834303e11bbbebd": ["Frågor · ", ["count"]],
   "4972c994dbd3eaec": ["Uppgifter · ", ["count"]],
+  "462a91376d591717": ["Granskning · ", ["count"]],
+  "6db1ed14a3d22c55": "Granskning",
+  "727d0d17444d5528": ["Öppna · ", ["count"]],
+  "a45c11903dd688f5": "Öppna",
   "7bf3de04eeab472b": [["count"], " slutförda"],
-  "ba3880db8ec0556d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " objekt"],
-        "other": [["count"], " objekt"]
-      }
-    ]
-  ],
   "a3e0bf4ae784e313": ["Utan grupp: ", ["count"]],
   "c42b5dcf034898a1": "Du kan också stänga en rad genom att svepa den åt vänster. Håll in för mer.",
   "6c2449de6ae80893": ["Stäng alla ", ["count"]],
@@ -15199,7 +15193,8 @@
   "a62c0961954161d4": "Det gick inte att spara att göra-listan.",
   "6cb81447c13cf3b0": "Botens mapp har ingen att göra-lista.",
   "ce2f21ed64fe7c82": "Att göra-listan har ett format som den här versionen inte kan läsa.",
-  "5fb8e97c912575f2": "Att göra-listan är tom.",
+  "c8b4a83bb12723d0": "Inget väntar på granskning.",
+  "30649516311ca816": "Inga öppna uppgifter.",
   "8e0d3ef2d381d5f3": "Botens mapp",
   "4fc83d1c1f8d08dc": "Standardmapp",
   "a146667c98003bd7": "Mappen som boten arbetar i. Lämna tomt för att använda standardmappen.",
