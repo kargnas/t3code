@@ -6,6 +6,7 @@ import {
   inlineContextReferenceReplacement,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { withReplyReference } from "@t3tools/client-runtime/message-reply";
 import {
@@ -44,11 +45,18 @@ import {
   type RefObject,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
 
-import { collapseExpandedComposerCursor } from "../../composer-logic";
+import {
+  type ComposerTrigger,
+  collapseExpandedComposerCursor,
+  detectComposerTrigger,
+  extendReplacementRangeForTrailingSpace,
+  replaceTextRange,
+} from "../../composer-logic";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -129,6 +137,13 @@ import {
   reconcileAttachmentContextReferences,
   useRetainedContextPayloads,
 } from "../chat/composerContextUndo";
+import {
+  ComposerCommandMenu,
+  type ComposerCommandItem,
+  composerSuggestionOptionId,
+} from "../chat/ComposerCommandMenu";
+import { DeferredComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
+import { resolveComposerMenuActiveItemId } from "../chat/composerMenuHighlight";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { BotReplyDraft } from "../chat/MessageReply";
 import {
@@ -137,7 +152,10 @@ import {
 } from "../chat/preparingComposerImages";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { useComposerAttachmentIntake } from "../chat/useComposerAttachmentIntake";
+import { skillMenuItems } from "../chat/useComposerMenuItems";
+import { useComposerTriggerState } from "../chat/useComposerTriggerState";
 import { useDraftAttachmentSync } from "../chat/useDraftAttachmentSync";
+import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { Button } from "../ui/button";
 import {
@@ -155,12 +173,28 @@ import { FLOATING_BOT_DOCK_DRAG_CLASS, type FloatingBotDockDragHandlers } from "
 
 const EMPTY_PROVIDERS: ReadonlyArray<never> = [];
 const NO_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
+const NO_SKILL_ITEMS: ComposerCommandItem[] = [];
+const NO_SKILL_HIGHLIGHT: { readonly itemId: string | null; readonly searchKey: string | null } = {
+  itemId: null,
+  searchKey: null,
+};
+const SKILL_MENU_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"]);
 const NO_PENDING_USER_INPUTS: ReadonlyArray<PendingUserInput> = [];
 const NO_IDS: ReadonlyArray<string> = [];
 const NO_SNAP_SHOT_ANIMATIONS: ReadonlyArray<never> = [];
 const NOT_REVERTING_CHECKPOINT: RefObject<boolean> = { current: false };
 
 function ignoreContextAction(): void {}
+
+/** The `$skill` word at the caret: the only suggestion list the dock offers. */
+function skillTriggerAt(text: string, expandedCursor: number): ComposerTrigger | null {
+  const trigger = detectComposerTrigger(text, expandedCursor);
+  return trigger?.kind === "skill" && text[trigger.rangeStart] !== ":" ? trigger : null;
+}
+
+function skillSearchKey(trigger: ComposerTrigger): string {
+  return trigger.query.trim().toLowerCase();
+}
 
 function modelSelectionKey(selection: ModelSelection): string {
   return `${selection.instanceId}::${selection.model}`;
@@ -172,6 +206,7 @@ export function FloatingBotComposer({
   editorRef,
   draggable,
   dragHandlers,
+  suggestionsHidden = false,
   menu,
   workToggle,
   closeButton,
@@ -185,6 +220,8 @@ export function FloatingBotComposer({
   readonly editorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly draggable: boolean;
   readonly dragHandlers: FloatingBotDockDragHandlers;
+  /** The panel is closed, stashed or covered, so its suggestion list must not show. */
+  readonly suggestionsHidden?: boolean;
   readonly menu: ReactNode;
   readonly workToggle?: ReactNode;
   readonly closeButton: ReactNode;
@@ -236,6 +273,11 @@ export function FloatingBotComposer({
   });
 
   const islandRef = useRef<HTMLDivElement>(null);
+  const [island, setIsland] = useState<HTMLDivElement | null>(null);
+  const attachIsland = useStableCallback((node: HTMLDivElement | null) => {
+    islandRef.current = node;
+    setIsland(node);
+  });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const modelSwitchSeqRef = useRef(0);
@@ -265,10 +307,10 @@ export function FloatingBotComposer({
   }, [composerFiles]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures the native glass behind the dock whenever its text or attachment rows change its size
-  useEffect(() => {
-    const island = islandRef.current;
-    return island === null ? undefined : observeResize(island, onGeometryChange);
-  }, [onGeometryChange]);
+  useEffect(
+    () => (island === null ? undefined : observeResize(island, onGeometryChange)),
+    [island, onGeometryChange],
+  );
 
   const attachmentUploadsCapabilityKnown = serverConfig !== null;
   const supportsAttachmentUploads = serverConfig !== null;
@@ -362,6 +404,82 @@ export function FloatingBotComposer({
       : activeModelSelection !== null
         ? formatModelSlugName(activeModelSelection.model)
         : gt`Model`;
+
+  // The bot's run reads its skills from the thread's folder, so the list is that folder's.
+  const skillCwd = shell?.worktreePath ?? null;
+  const skills =
+    activeInstanceEntry === undefined
+      ? NO_SKILLS
+      : resolveProviderSkillsForCwd(activeInstanceEntry.snapshot, skillCwd);
+  const { refresh: refreshSkills, scanning: skillsScanning } = useProviderWorkspaceSnapshotRefresh({
+    environmentId,
+    gitCwd: skillCwd,
+    instanceId: activeInstanceEntry?.instanceId,
+  });
+  // Starts closed: a draft that ends in a skill name must not open the list as the panel mounts.
+  const {
+    trigger: skillTrigger,
+    setTrigger: setSkillTrigger,
+    followCaret: followSkillCaret,
+    resolveTrigger: resolveSkillTrigger,
+    dismissTrigger: dismissSkillTrigger,
+  } = useComposerTriggerState(() => null);
+  const [skillHighlight, setSkillHighlight] = useState(NO_SKILL_HIGHLIGHT);
+  const skillListId = `${useId()}-skills`;
+  const skillItemsFor = (trigger: ComposerTrigger | null) =>
+    trigger === null || activeInstanceEntry === undefined
+      ? NO_SKILL_ITEMS
+      : skillMenuItems(gt, activeInstanceEntry.driverKind, skills, trigger.query);
+  const activeSkillItemId = (items: ReadonlyArray<ComposerCommandItem>, trigger: ComposerTrigger) =>
+    resolveComposerMenuActiveItemId({
+      items,
+      highlightedItemId: skillHighlight.itemId,
+      currentSearchKey: skillSearchKey(trigger),
+      highlightedSearchKey: skillHighlight.searchKey,
+    });
+  const skillItems = skillItemsFor(skillTrigger);
+  const activeSkillItem =
+    skillTrigger === null
+      ? undefined
+      : skillItems.find((item) => item.id === activeSkillItemId(skillItems, skillTrigger));
+  // No match shows nothing: the empty text of the main composer points at a `/` list the dock lacks.
+  const skillMenuShown =
+    !suggestionsHidden && skillTrigger !== null && (skillItems.length > 0 || skillsScanning);
+
+  /** The open list as the editor has it now: a key can arrive before React commits the last edit. */
+  const readSkillMenu = () => {
+    const snapshot = suggestionsHidden ? undefined : editorRef.current?.readSnapshot();
+    if (snapshot === undefined) return null;
+    const trigger = resolveSkillTrigger(skillTriggerAt(snapshot.value, snapshot.expandedCursor));
+    if (trigger === null) return null;
+    const items = skillItemsFor(trigger);
+    return items.length > 0 || skillsScanning ? { snapshot, trigger, items } : null;
+  };
+
+  const selectSkill = useStableCallback((item: ComposerCommandItem) => {
+    const open = readSkillMenu();
+    if (item.type !== "skill" || open === null) return;
+    const { snapshot, trigger } = open;
+    const replacement = `$${item.skill.name} `;
+    const next = replaceTextRange(
+      snapshot.value,
+      trigger.rangeStart,
+      extendReplacementRangeForTrailingSpace(snapshot.value, trigger.rangeEnd, replacement),
+      replacement,
+    );
+    promptRef.current = next.text;
+    setDraftPrompt(draftTarget, next.text);
+    setCursor(collapseExpandedComposerCursor(next.text, next.cursor));
+    setSkillTrigger(skillTriggerAt(next.text, next.cursor));
+    editorRef.current?.focus();
+  });
+  const highlightSkill = useStableCallback((itemId: string | null) => {
+    setSkillHighlight({
+      itemId,
+      searchKey: skillTrigger === null ? null : skillSearchKey(skillTrigger),
+    });
+  });
+  const dismissSkillMenu = useStableCallback(() => dismissSkillTrigger(skillTrigger));
 
   const sendState = resolveBotComposerSendState({
     shell,
@@ -469,15 +587,19 @@ export function FloatingBotComposer({
   const handlePromptChange: ComposerPromptEditorProps["onChange"] = (
     nextPrompt,
     nextCursor,
-    _expandedCursor,
-    _cursorAdjacentToMention,
+    expandedCursor,
+    cursorAdjacentToMention,
     contextIds,
-    _textChanged,
+    textChanged,
     fromHistory = false,
   ) => {
+    refreshSkills();
     promptRef.current = nextPrompt;
     setDraftPrompt(draftTarget, nextPrompt);
     setCursor(nextCursor);
+    (textChanged ? setSkillTrigger : followSkillCaret)(
+      cursorAdjacentToMention ? null : skillTriggerAt(nextPrompt, expandedCursor),
+    );
     if (contextIds.length === 0 && contextRecords.size === 0) return;
     // A file lives in its chip: deleting the chip removes the file, and undo brings both back.
     const changes = reconcileAttachmentContextReferences({
@@ -662,8 +784,31 @@ export function FloatingBotComposer({
   };
 
   const handleCommandKey = (key: string, event: KeyboardEvent) => {
-    if (key !== "Enter" || event.isComposing || event.keyCode === 229) return false;
+    // A key that ends a composition must neither pick a skill nor send.
+    if (event.isComposing || event.keyCode === 229) return false;
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+    const open = SKILL_MENU_KEYS.has(key) ? readSkillMenu() : null;
+    if (open !== null) {
+      if (key === "Escape") {
+        dismissSkillTrigger(open.trigger);
+        return true;
+      }
+      const activeId = activeSkillItemId(open.items, open.trigger);
+      const index = open.items.findIndex((item) => item.id === activeId);
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        const count = open.items.length;
+        const next = open.items[(index + (key === "ArrowUp" ? count - 1 : 1)) % count];
+        if (next === undefined) return false;
+        setSkillHighlight({ itemId: next.id, searchKey: skillSearchKey(open.trigger) });
+        return true;
+      }
+      const item = open.items[index];
+      if (item !== undefined) {
+        selectSkill(item);
+        return true;
+      }
+    }
+    if (key !== "Enter") return false;
     handleSend();
     return true;
   };
@@ -768,7 +913,7 @@ export function FloatingBotComposer({
   return (
     <ComposerContextActionsContext value={contextActions}>
       <div
-        ref={islandRef}
+        ref={attachIsland}
         data-slot="floating-bot-composer"
         data-floating-glass-rect="composer"
         data-floating-glass-radius="20"
@@ -778,7 +923,7 @@ export function FloatingBotComposer({
         onDropCapture={handleDrop}
         className={cn(
           // The dock may shrink: in a short panel its attachment strip scrolls, and the send row stays in view.
-          "floating-bot-glass-island pointer-events-auto flex min-h-0 shrink flex-col gap-1 rounded-3xl px-2.5 py-2 transition-colors",
+          "floating-bot-glass-island pointer-events-auto flex min-h-0 shrink flex-col gap-1 rounded-3xl px-2.5 py-2 transition-colors [--chat-composer-drawer-inset:1.5rem]",
           draggable && FLOATING_BOT_DOCK_DRAG_CLASS,
           dragOver && "ring-1 ring-primary",
         )}
@@ -840,13 +985,34 @@ export function FloatingBotComposer({
           </div>
         ) : null}
 
+        <DeferredComposerCommandMenuLayer open={skillMenuShown} anchor={island}>
+          <ComposerCommandMenu
+            listId={skillListId}
+            composerFormRef={islandRef}
+            items={skillItems}
+            resolvedTheme={resolvedTheme}
+            isLoading={skillsScanning}
+            triggerKind="skill"
+            activeItemId={activeSkillItem?.id ?? null}
+            onHighlightedItemChange={highlightSkill}
+            onSelect={selectSkill}
+            onDismiss={dismissSkillMenu}
+          />
+        </DeferredComposerCommandMenuLayer>
+
         {/* No draftKey: the main window's composer keeps this draft's undo history under it. */}
         <ComposerPromptEditorTiptap
           editorRef={editorRef}
           value={prompt}
           cursor={cursor}
           contextRecords={contextRecords}
-          skills={NO_SKILLS}
+          skills={skills}
+          suggestionListId={skillListId}
+          activeSuggestionId={
+            skillMenuShown && activeSkillItem !== undefined
+              ? composerSuggestionOptionId(skillListId, activeSkillItem.id)
+              : undefined
+          }
           disabled={!canOperate || shell === null}
           ariaLabel={gt`Message Bot`}
           placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}

@@ -72,6 +72,26 @@ const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages s
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
+/** The `$` suggestions: a provider's skills that match the query. */
+export function skillMenuItems(
+  gt: ReturnType<typeof useGT>,
+  provider: ProviderDriverKind,
+  skills: ServerProvider["skills"],
+  query: string,
+): ComposerCommandItem[] {
+  return searchProviderSkills(skills, query).map((skill) => ({
+    id: `skill:${provider}:${skill.name}`,
+    type: "skill" as const,
+    provider,
+    skill,
+    label: formatProviderSkillDisplayName(skill),
+    description:
+      skill.shortDescription ??
+      skill.description ??
+      (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
+  }));
+}
+
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
   composerTrigger,
@@ -385,17 +405,7 @@ export function useComposerMenuItems({
       return dedupeSlashMenuItems(searchSlashCommandItems(slashCommandItems, query));
     }
     if (composerTrigger.kind === "skill") {
-      return searchProviderSkills(selectedProviderSkills, composerTrigger.query).map((skill) => ({
-        id: `skill:${selectedProvider}:${skill.name}`,
-        type: "skill" as const,
-        provider: selectedProvider,
-        skill,
-        label: formatProviderSkillDisplayName(skill),
-        description:
-          skill.shortDescription ??
-          skill.description ??
-          (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
-      }));
+      return skillMenuItems(gt, selectedProvider, selectedProviderSkills, composerTrigger.query);
     }
     if (
       composerTrigger.kind === "pull-request" &&
