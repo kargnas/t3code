@@ -610,20 +610,22 @@ export function PendingQuestionRow({
                 disabled={disabled}
                 onClick={() => onChange({ skipped: true })}
               />
-              <QuestionAction
-                label={gt({ context: "ignore a bot question" })`Ignore`}
-                hint={gt`Closes the question without an answer. Nothing is approved or declined, and the bot will not ask it again.`}
-                questionTextId={textId}
-                disabled={disabled}
-                onClick={() => void answers.ignore(question)}
-              />
-              <QuestionAction
-                label={gt({ context: "decline a bot question" })`Decline`}
-                hint={gt`Declines what the bot suggests and closes the question.`}
-                questionTextId={textId}
-                disabled={disabled}
-                onClick={() => void answers.decline(question)}
-              />
+              <span className="flex max-w-full flex-wrap justify-end gap-1.5">
+                <QuestionAction
+                  label={gt({ context: "ignore a bot question" })`Ignore`}
+                  hint={gt`Closes the question without an answer. Nothing is approved or declined, and the bot will not ask it again.`}
+                  questionTextId={textId}
+                  disabled={disabled}
+                  onClick={() => void answers.ignore(question)}
+                />
+                <QuestionAction
+                  label={gt({ context: "decline a bot question" })`Decline`}
+                  hint={gt`Declines what the bot suggests and closes the question.`}
+                  questionTextId={textId}
+                  disabled={disabled}
+                  onClick={() => void answers.decline(question)}
+                />
+              </span>
             </span>
           </>
         )}

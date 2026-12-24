@@ -510,22 +510,24 @@ export function PendingBotQuestionRow(props: {
                 disabled={disabled}
                 onPress={() => onChange({ skipped: true })}
               />
-              <Button
-                tone="text"
-                label={gt({ context: "ignore a bot question" })`Ignore`}
-                accessibilityLabel={gt`Ignore question #${{ id: key }}`}
-                accessibilityHint={gt`Closes the question without an answer. Nothing is approved or declined, and the bot will not ask it again.`}
-                disabled={disabled}
-                onPress={() => void answers.ignore(question)}
-              />
-              <Button
-                tone="text"
-                label={gt({ context: "decline a bot question" })`Decline`}
-                accessibilityLabel={gt`Decline question #${{ id: key }}`}
-                accessibilityHint={gt`Declines what the bot suggests and closes the question.`}
-                disabled={disabled}
-                onPress={() => void answers.decline(question)}
-              />
+              <View className="max-w-full flex-row flex-wrap justify-end gap-y-1">
+                <Button
+                  tone="text"
+                  label={gt({ context: "ignore a bot question" })`Ignore`}
+                  accessibilityLabel={gt`Ignore question #${{ id: key }}`}
+                  accessibilityHint={gt`Closes the question without an answer. Nothing is approved or declined, and the bot will not ask it again.`}
+                  disabled={disabled}
+                  onPress={() => void answers.ignore(question)}
+                />
+                <Button
+                  tone="text"
+                  label={gt({ context: "decline a bot question" })`Decline`}
+                  accessibilityLabel={gt`Decline question #${{ id: key }}`}
+                  accessibilityHint={gt`Declines what the bot suggests and closes the question.`}
+                  disabled={disabled}
+                  onPress={() => void answers.decline(question)}
+                />
+              </View>
             </View>
           </>
         )}
