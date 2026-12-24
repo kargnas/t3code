@@ -2369,6 +2369,16 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         wide={hasWideBlock}
         reactions={reactions}
         reactionItemId={itemId}
+        mark={
+          botMessage ? (
+            <BotEmotionDotButton
+              badge
+              meta={botMessage}
+              expanded={botInspectorOpen}
+              onToggle={() => setBotInspectorOpen((prev) => !prev)}
+            />
+          ) : null
+        }
       >
         {body}
       </BotBubble>
@@ -2401,6 +2411,9 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       ) : (
         botBubble
       )}
+      {cleanView && botMessage && botInspectorOpen ? (
+        <BotEmotionInspector meta={botMessage} />
+      ) : null}
       {showMetaRow ? (
         <View className="mt-1">
           <View className="flex-row flex-wrap items-center gap-1">
@@ -2568,6 +2581,14 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
         wide={hasWideMarkdownBlock(entry.text, WIDE_MARKDOWN_BLOCK_OPTIONS)}
         reactions={entry.reactions}
         reactionItemId={entry.itemId}
+        mark={
+          <BotEmotionDotButton
+            badge
+            meta={botMessage}
+            expanded={inspectorOpen}
+            onToggle={() => setInspectorOpen((prev) => !prev)}
+          />
+        }
       >
         {markdown(botBubbleContentWidth(bubbleMaxWidth), false)}
       </BotBubble>
@@ -2586,6 +2607,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
         ) : (
           bubble
         )}
+        {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
         {props.actionRowRevealed && entry.text.trim().length > 0 ? (
           <View className="mt-1 flex-row flex-wrap items-center gap-1">
             <ReplyToMessageButton

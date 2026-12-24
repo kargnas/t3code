@@ -82,6 +82,8 @@ export function BotBubble(props: {
   readonly reactions?: ReadonlyArray<BotMessageReaction> | undefined;
   /** The stored message the user's reactions are on; absent where they cannot be taken off. */
   readonly reactionItemId?: TurnItemId | undefined;
+  /** Lies across the top-right corner, as the tone mark of a message the bot sent. */
+  readonly mark?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
@@ -101,6 +103,7 @@ export function BotBubble(props: {
         itemId={props.reactionItemId}
         placement="corner"
       />
+      {props.mark ? <View className="absolute -right-2 -top-1.5">{props.mark}</View> : null}
     </View>
   );
 }
