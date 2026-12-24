@@ -15272,17 +15272,11 @@
   ],
   "1834303e11bbbebd": ["Perguntas · ", ["count"]],
   "4972c994dbd3eaec": ["Tarefas · ", ["count"]],
+  "462a91376d591717": ["Revisão · ", ["count"]],
+  "6db1ed14a3d22c55": "Revisão",
+  "727d0d17444d5528": ["Abertas · ", ["count"]],
+  "a45c11903dd688f5": "Abertas",
   "7bf3de04eeab472b": [["count"], " concluídas"],
-  "ba3880db8ec0556d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " item"],
-        "other": [["count"], " itens"]
-      }
-    ]
-  ],
   "a3e0bf4ae784e313": ["Sem grupo: ", ["count"]],
   "c42b5dcf034898a1": "Deslizar uma linha para a esquerda também a fecha. Mantenha pressionada para ver mais.",
   "6c2449de6ae80893": ["Fechar todas (", ["count"], ")"],
@@ -15315,7 +15309,8 @@
   "a62c0961954161d4": "Não foi possível salvar a lista de tarefas.",
   "6cb81447c13cf3b0": "A pasta do bot não tem lista de tarefas.",
   "ce2f21ed64fe7c82": "A lista de tarefas está em um formato que esta versão não consegue ler.",
-  "5fb8e97c912575f2": "A lista de tarefas está vazia.",
+  "c8b4a83bb12723d0": "Nenhuma tarefa aguardando revisão.",
+  "30649516311ca816": "Nenhuma tarefa aberta.",
   "8e0d3ef2d381d5f3": "Pasta do bot",
   "4fc83d1c1f8d08dc": "Pasta padrão",
   "a146667c98003bd7": "A pasta em que o bot trabalha. Deixe em branco para usar a pasta padrão.",

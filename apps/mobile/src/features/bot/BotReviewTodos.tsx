@@ -105,37 +105,60 @@ function receiveUndo(row: ViewInstance | null, list: ScrollViewInstance | null) 
 export function BotReviewHeader(props: {
   readonly title: string;
   readonly todoIds: ReadonlyArray<string>;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
 }) {
-  const gt = useGT();
   const count = props.todoIds.length;
   return (
     <View
       accessibilityRole="header"
-      className="min-h-14 flex-row items-center gap-2 border-b border-border py-1.5"
+      className="min-h-14 flex-row items-center gap-2 border-b border-border"
     >
-      <Text className="font-t3-semibold text-sm">{props.title}</Text>
-      <Text className="text-sm tabular-nums">
-        {gt({
-          context: "item count on a grouped review to-do row, e.g. 3 items",
-        })`${plural({ count }, { one: part`${{ count }} item`, other: part`${{ count }} items` })}`}
-      </Text>
-      <View className="flex-1" />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded }}
+        onPress={props.onToggle}
+        className="min-w-0 flex-1 flex-row items-center gap-2 self-stretch py-1.5 active:opacity-70"
+      >
+        <Text className="font-t3-semibold text-sm">{props.title}</Text>
+        <Text className="text-sm tabular-nums">{count}</Text>
+      </Pressable>
       {count > 1 ? <BulkClose rowKey={null} title={null} todoIds={props.todoIds} /> : null}
+      <Pressable
+        accessibilityElementsHidden
+        importantForAccessibility="no"
+        onPress={props.onToggle}
+        className="w-8 items-end justify-center self-stretch active:opacity-60"
+      >
+        <Chevron expanded={props.expanded} />
+      </Pressable>
     </View>
   );
 }
 
-export function BotReviewSinglesLabel(props: { readonly count: number }) {
+export function BotReviewSinglesLabel(props: {
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
   const gt = useGT();
   return (
-    <View className="flex-row items-center gap-2 pb-1 pt-4">
-      <Text className="font-t3-semibold text-xs tabular-nums">
-        {gt({
-          context: "heading over the to-dos that belong to no group, with their count",
-        })`In no group: ${{ count: props.count }}`}
-      </Text>
-      <View className="h-px flex-1 bg-foreground-muted/60" />
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: props.expanded }}
+      onPress={props.onToggle}
+      className="min-h-14 justify-end pb-1 active:opacity-70"
+    >
+      <View className="flex-row items-center gap-2">
+        <Text className="font-t3-semibold text-xs tabular-nums">
+          {gt({
+            context: "heading over the to-dos that belong to no group, with their count",
+          })`In no group: ${{ count: props.count }}`}
+        </Text>
+        <View className="h-px flex-1 bg-foreground-muted/60" />
+        <Chevron expanded={props.expanded} />
+      </View>
+    </Pressable>
   );
 }
 
