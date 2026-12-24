@@ -121,7 +121,12 @@ const CORNER_AT_END_STYLE = {
   justifyContent: "flex-end",
 } as const;
 const CORNER_AT_END_SPACER_STYLE = { flexGrow: 1 } as const;
-const ROW_STYLE = { flexDirection: "row", alignItems: "flex-end", marginBottom: 4 } as const;
+const ROW_STYLE = {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "flex-end",
+  marginBottom: 4,
+} as const;
 const STICKER_ROOM_STYLE = { marginTop: 16 } as const;
 const BOT_MARK_STYLE = { width: 15, height: 15, marginLeft: -6, marginBottom: -2 } as const;
 

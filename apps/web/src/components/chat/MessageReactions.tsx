@@ -199,7 +199,7 @@ export function MessageReactionStickers({
       className={cn(
         "flex items-end select-none",
         placement === "row"
-          ? "mb-1"
+          ? "mb-1 flex-wrap"
           : compact
             ? "absolute -left-2 bottom-[calc(100%-0.3125rem)]"
             : "absolute -left-2.5 bottom-[calc(100%-0.5rem)]",
@@ -229,7 +229,7 @@ export function MessageReactionStickers({
                   onClick={() => onReact(emoji, true)}
                   className={cn(
                     className,
-                    "group/sticker cursor-pointer rounded-full hover:scale-110 hover:rotate-0 focus-visible:scale-110 focus-visible:rotate-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                    "group/sticker cursor-pointer rounded-full hover:z-10 hover:scale-110 hover:rotate-0 focus-visible:z-10 focus-visible:scale-110 focus-visible:rotate-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                   )}
                 />
               }

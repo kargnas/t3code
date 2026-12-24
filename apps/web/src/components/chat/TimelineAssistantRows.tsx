@@ -222,6 +222,7 @@ export function SentMessageTimelineRow({
     return (
       <div className="group/sent min-w-0 px-1 py-0.5" data-bot-message-kind="update" {...menu}>
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        {reactionStickers}
         <div className="flex items-start gap-2">
           <BotEmotionDotButton
             className="mt-1"
@@ -230,7 +231,6 @@ export function SentMessageTimelineRow({
             onToggle={() => setInspectorOpen((prev) => !prev)}
           />
           <div className="min-w-0 flex-1">
-            {reactionStickers}
             {/* Sent messages have no message id; citations name their turn item instead. */}
             <AssistantCitationSource
               messageId={MessageId.make(row.id)}

@@ -318,8 +318,7 @@ const USER_OUTER_LAYOUT = {
   alignItems: "flex-end",
   gap: 6,
 } as const;
-// The shapes of one message share a box, so the stickers find the message's top-left corner; with
-// stickers the box leaves room for them above itself.
+// The shapes of one message share a box that leaves room above itself for its stickers.
 const USER_SHAPES_LAYOUT = { alignItems: "flex-end", gap: 6, maxWidth: "100%" } as const;
 const USER_SHAPES_REACTED_LAYOUT = { ...USER_SHAPES_LAYOUT, marginTop: 8 } as const;
 const MOVED_NOTE_LAYOUT = { alignItems: "flex-end", paddingRight: 16 } as const;
@@ -744,6 +743,9 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const reactions = message.projectedItem?.item.reactions;
+  // The list hands a scrolled-in message a row that still holds another message's state, so the
+  // key gives each message its own memory of the stickers it was drawn with.
+  const stickers = <MessageReactions key={message.id} reactions={reactions} placement="corner" />;
   if (isThreadMoveMessage(message)) {
     return (
       <View>
@@ -840,7 +842,10 @@ const UserMessage = memo(function UserMessage(props: {
             }
           >
             {media.length > 0 ? (
-              <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
+              <View>
+                <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
+                {stickers}
+              </View>
             ) : null}
             {fileCards?.map((attachment) => (
               <AttachmentFileCard
@@ -902,7 +907,7 @@ const UserMessage = memo(function UserMessage(props: {
                 />
               </View>
             ) : null}
-            <MessageReactions reactions={reactions} placement="corner" />
+            {media.length > 0 ? null : stickers}
           </View>
         ) : null}
         {modelSwitch ? (
@@ -949,7 +954,11 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {props.entry.followsBotUpdate ? <BotUpdateDivider color={theme.border} /> : null}
-      <MessageReactions reactions={message.projectedItem?.item.reactions} placement="row" />
+      <MessageReactions
+        key={message.id}
+        reactions={message.projectedItem?.item.reactions}
+        placement="row"
+      />
       {hasText ? (
         <MessageMarkdown
           threadRef={threadRef}
@@ -2189,10 +2198,15 @@ function BotEmotionDot(props: {
   );
 }
 
-const STICKERS_ROW_LAYOUT = { flexDirection: "row", alignItems: "flex-end" } as const;
+const STICKERS_ROW_LAYOUT = {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "flex-end",
+} as const;
 // How far a corner sticker lies above and left of the corner it is on.
 const STICKERS_CORNER_LAYOUT = {
-  ...STICKERS_ROW_LAYOUT,
+  flexDirection: "row",
+  alignItems: "flex-end",
   position: "absolute",
   top: -19,
   left: -9,
@@ -2327,6 +2341,7 @@ function SentMessageEntry(props: {
   if (botMessage && !botMessage.final) {
     return (
       <View layout={SENT_MESSAGE_OUTER}>
+        <MessageReactions key={entry.itemId} reactions={entry.reactions} placement="row" />
         <View layout={BOT_UPDATE_ROW_LAYOUT}>
           <BotEmotionDot
             meta={botMessage}
@@ -2335,7 +2350,6 @@ function SentMessageEntry(props: {
             onToggle={() => setInspectorOpen((prev) => !prev)}
           />
           <View layout={BOT_UPDATE_BODY_LAYOUT}>
-            <MessageReactions reactions={entry.reactions} placement="row" />
             <View style={BOT_UPDATE_MUTED_STYLE}>
               <MessageMarkdown
                 threadRef={threadRef}
@@ -2353,7 +2367,7 @@ function SentMessageEntry(props: {
   return (
     <View layout={SENT_MESSAGE_OUTER}>
       {entry.followsBotUpdate ? <BotUpdateDivider color={theme.border} /> : null}
-      <MessageReactions reactions={entry.reactions} placement="row" />
+      <MessageReactions key={entry.itemId} reactions={entry.reactions} placement="row" />
       <MessageMarkdown
         threadRef={threadRef}
         workspaceRoot={workspaceRoot}

@@ -2628,6 +2628,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
   if (!botMessage.final) {
     return (
       <View className="mb-1 px-1">
+        {reactionStickers}
         <View className="flex-row items-start gap-2">
           <BotEmotionDotButton
             className="mt-0.5"
@@ -2636,7 +2637,6 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
             onToggle={() => setInspectorOpen((prev) => !prev)}
           />
           <View className="min-w-0 flex-1">
-            {reactionStickers}
             <View className="opacity-75">
               {markdown(Math.max(120, props.markdownContentWidth - 28), true)}
             </View>
