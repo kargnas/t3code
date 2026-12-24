@@ -5,7 +5,7 @@ import {
   collectInlineContextIds,
   inlineContextReferenceReplacement,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { withReplyReference } from "@t3tools/client-runtime/message-reply";
@@ -93,7 +93,7 @@ import { getAppModelOptionsForInstance } from "../../modelSelection";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../../providerInstances";
 import type { PendingUserInput } from "../../session-logic";
 import { floatingBotOutbox } from "../../state/bot";
-import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { useProject, useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
@@ -416,7 +416,10 @@ export function FloatingBotComposer({
         : gt`Model`;
 
   // The bot's run reads its skills from the thread's folder, so the list is that folder's.
-  const skillCwd = shell?.worktreePath ?? null;
+  const project = useProject(
+    shell === null ? null : scopeProjectRef(environmentId, shell.projectId),
+  );
+  const skillCwd = shell?.worktreePath ?? project?.workspaceRoot ?? null;
   const skills =
     activeInstanceEntry === undefined
       ? NO_SKILLS
@@ -455,6 +458,10 @@ export function FloatingBotComposer({
   // No match shows nothing: the empty text of the main composer points at a `/` list the dock lacks.
   const skillMenuShown =
     !suggestionsHidden && skillTrigger !== null && (skillItems.length > 0 || skillsScanning);
+  // A highlight ends with its list, so the next list opens on its first row.
+  if (!skillMenuShown && (skillHighlight.itemId !== null || skillHighlight.searchKey !== null)) {
+    setSkillHighlight(NO_SKILL_HIGHLIGHT);
+  }
 
   // The window grows as the list opens, and its new headroom then moves the box that holds the
   // tooltip of the highlighted row, but not the list. A list mounted again places it anew.

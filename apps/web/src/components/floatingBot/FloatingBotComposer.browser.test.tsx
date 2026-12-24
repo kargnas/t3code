@@ -802,7 +802,7 @@ it("offers the bot provider's skills at $, where Enter picks one and sends nothi
   expect(offered()).toEqual([]);
 
   await userEvent.keyboard("$u");
-  await vi.waitFor(() => expect(offered()).toHaveLength(2));
+  await vi.waitFor(() => expect(offered().map((item) => item.active)).toEqual([true, false]));
   // A key that ends a Korean composition picks nothing.
   harness.editor.element().dispatchEvent(
     new KeyboardEvent("keydown", {
