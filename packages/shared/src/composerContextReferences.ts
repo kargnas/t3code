@@ -597,8 +597,10 @@ export function projectComposerContextForProvider(input: {
   }
   // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
   const inline = codeRanges(input.text, "inline");
-  const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
-    !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
+  const isExample = ({ kind, contextId, start, end }: ComposerContextReferenceOccurrence) =>
+    !recordsById.has(contextId) &&
+    !isTodoContextKind(kind) &&
+    inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
     replaceComposerContextReferences(input.text, (occurrence) =>
       isExample(occurrence)

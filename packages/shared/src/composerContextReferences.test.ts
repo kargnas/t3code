@@ -429,6 +429,10 @@ describe("provider projection", () => {
     expect(projected).toContain(
       'title: Close the &lt;/context>&lt;context kind="image"> tag x; now',
     );
+    // It has no record to tell it from a typed example, so a code span around it changes nothing.
+    expect(projectComposerContextForProvider({ text: `\`${text}\``, records: [] })).toContain(
+      '<context kind="todo" id="todo_todo-odd">',
+    );
   });
 
   it("names a to-do by its title alone when its id cannot ride in the reference", () => {

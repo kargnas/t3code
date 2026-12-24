@@ -3908,7 +3908,7 @@ function UserMessageContent(props: UserMessageContentProps) {
       return;
     }
     if (isTodoContextKind(reference.kind)) {
-      const mention = collectComposerContextReferences(text).find(
+      const mention = collectComposerContextReferences(body.text).find(
         (ref) => ref.contextId === reference.contextId,
       );
       if (mention) Dialog.alert(mention.label, todoIdOfContextId(mention.contextId) ?? undefined);

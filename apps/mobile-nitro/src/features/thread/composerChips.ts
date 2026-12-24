@@ -9,7 +9,10 @@ import {
   assistantCitationLabel,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  isTodoContextKind,
+} from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
@@ -69,6 +72,8 @@ const PRESENTATIONS = {
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
   secret: { accent: "#009f6e", symbol: "lock", icon: "lock" },
   response: { accent: "#7f8793", symbol: "", icon: null },
+  // A to-do of the bot's list. Its reference names it, so it comes without a record.
+  todo: { accent: "", symbol: "checklist", icon: "list-todo" },
 } as const satisfies Record<string, Look>;
 
 const PULL_REQUEST_PRESENTATIONS = {
@@ -88,6 +93,7 @@ function knownRecord(record: ComposerContextRecord | undefined): KnownRecord | u
 }
 
 function presentation(kind: string, record: KnownRecord | undefined) {
+  if (isTodoContextKind(kind)) return PRESENTATIONS.todo;
   if (record === undefined) return UNAVAILABLE;
   if (record.kind === "file" && videoMimeType(record) !== null) return PRESENTATIONS.video;
   if (record.kind === "file" && imageMimeType(record) !== null) return PRESENTATIONS.image;
@@ -250,7 +256,7 @@ export function composerChips(input: ComposerChipInputs): {
       const known = knownRecord(record);
       return chip(
         reference,
-        record === undefined
+        record === undefined && !isTodoContextKind(reference.kind)
           ? resolve(
               msg({
                 context: "composer chip whose attached context is missing",
