@@ -14014,6 +14014,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Añadida ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Última actividad ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Actualizado ",
     [
@@ -15288,17 +15314,11 @@
   ],
   "1834303e11bbbebd": ["Preguntas · ", ["count"]],
   "4972c994dbd3eaec": ["Tareas · ", ["count"]],
+  "462a91376d591717": ["Revisión · ", ["count"]],
+  "6db1ed14a3d22c55": "Revisión",
+  "727d0d17444d5528": ["Abiertas · ", ["count"]],
+  "a45c11903dd688f5": "Abiertas",
   "7bf3de04eeab472b": [["count"], " completadas"],
-  "ba3880db8ec0556d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " elemento"],
-        "other": [["count"], " elementos"]
-      }
-    ]
-  ],
   "a3e0bf4ae784e313": ["Sin grupo: ", ["count"]],
   "c42b5dcf034898a1": "También puedes cerrar una fila deslizándola a la izquierda. Mantenla pulsada para ver más.",
   "6c2449de6ae80893": ["Cerrar las ", ["count"]],
@@ -15331,7 +15351,8 @@
   "a62c0961954161d4": "No se pudo guardar la lista de tareas.",
   "6cb81447c13cf3b0": "La carpeta del bot no tiene lista de tareas.",
   "ce2f21ed64fe7c82": "La lista de tareas tiene un formato que esta versión no puede leer.",
-  "5fb8e97c912575f2": "La lista de tareas está vacía.",
+  "c8b4a83bb12723d0": "No hay tareas pendientes de revisión.",
+  "30649516311ca816": "No hay tareas abiertas.",
   "8e0d3ef2d381d5f3": "Carpeta del bot",
   "4fc83d1c1f8d08dc": "Carpeta predeterminada",
   "a146667c98003bd7": "La carpeta en la que trabaja el bot. Déjala vacía para usar la carpeta predeterminada.",

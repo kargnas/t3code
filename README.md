@@ -18,7 +18,7 @@ The **Coding** tab shows what the bot started, grouped by repository and status.
 
 ## Answer questions and review to-dos
 
-In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. Choose **Decline** to close just that question and tell the bot immediately. Choose **Ignore** to close it without approving or declining anything, and the bot does not ask it again. In **To-dos**, finished work that waits for your review is boxed by group. Close one item or a whole group with its round check, or the whole section with **Close all**, and press **Undo** within ten seconds to bring it back. Swipe an item to the left to close it at once, on the phone or with two fingers on a Mac trackpad. On web and desktop, unfold an item and press **Go to related message** to see where the bot told you the result.
+In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. Choose **Decline** to close just that question and tell the bot immediately. Choose **Ignore** to close it without approving or declining anything, and the bot does not ask it again. In **To-dos**, each open to-do tells when it was added and when it was last worked on, and finished work that waits for your review is boxed by group. Close one item or a whole group with its round check, or the whole section with **Close all**, and press **Undo** within ten seconds to bring it back. Swipe an item to the left to close it at once, on the phone or with two fingers on a Mac trackpad. On web and desktop, unfold an item and press **Go to related message** to see where the bot told you the result.
 
 <p align="center">
   <img src="./docs/fork-readme/questions.webp" width="364" alt="Questions tab with Pine Loop recommended and a field for a different answer" />
@@ -54,7 +54,7 @@ _The screenshots use fictional projects, conversations, machine names and usage 
 - **Thread list** — Switch between **Projects** and **No project** without losing your place. Show or hide threads started by agents in **No project**.
 - **Web and desktop** — Open the repository from the chat header, jump to queued messages and preview how many older threads a bulk archive will move.
 - **Bot chat** — React to a message with an emoji, and get a 👌 back from the bot in place of a written reply. Reply to any message with a quote that leads back to it, switch between messages and the full timeline, steer an active turn and tuck the desktop panel against a screen edge. In the floating panel and on mobile, [send follow-ups](./docs/user/thread-sidebar.md#talk-to-the-bot) while earlier messages upload and retry a failed message from its bubble.
-- **Mobile** — Search and pin projects, start another thread in the same project from a row’s menu, rewind a prompt into the composer and check the context meter and reasoning level as you type.
+- **Mobile** — Search and pin projects, start another thread in the same project from a row’s menu, rewind a prompt into the composer and check the context meter and reasoning level as you type. In the bot’s work drawer, **To-dos** splits into **Review** and **Open**, and each section folds when you tap its title.
 - **Android** — Keep the connection active in the background and check for APK updates from this fork.
 
 The original project's README and official download links follow below.

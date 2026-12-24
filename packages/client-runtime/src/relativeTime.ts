@@ -152,6 +152,28 @@ export const closedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
     },
   )}`;
 
+export const addedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg({ context: "when a to-do was added to the list" })`Added ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+export const workedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg({ context: "when a to-do was last worked on" })`Worked ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
 export const updatedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
   msg`Updated ${select(
     { unit },

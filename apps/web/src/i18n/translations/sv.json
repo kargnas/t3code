@@ -10045,6 +10045,8 @@
   ],
   "96049c45cbd5f0e5": "Kunde inte läsa in tidigare omgångar. Försök igen.",
   "5e0a0b6a29f0956e": "Går till meddelandet som berättade om resultatet, annars till det som uppgiften kom från",
+  "0ec354e48f84d50a": ["Tillagd: ", ["time"]],
+  "4675e7e7f75adb41": ["Senast bearbetad: ", ["time"]],
   "0014ce0aaf1bd68a": "Skrivskyddad",
   "10ca916def8211d4": "Ange kod",
   "a446e3bda256c2b3": "Anslut för att interagera",
@@ -23807,6 +23809,32 @@
   ],
   "dd64ea6549b72a54": [
     "Stängdes ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "2ff764dca62ef851": [
+    "Tillagd ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Bearbetad ",
     [
       "unit",
       "select",

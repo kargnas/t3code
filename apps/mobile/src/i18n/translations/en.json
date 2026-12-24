@@ -13775,6 +13775,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Added ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Worked ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Updated ",
     [
@@ -15042,17 +15068,11 @@
   ],
   "1834303e11bbbebd": ["Questions · ", ["count"]],
   "4972c994dbd3eaec": ["To-dos · ", ["count"]],
+  "462a91376d591717": ["Review · ", ["count"]],
+  "6db1ed14a3d22c55": "Review",
+  "727d0d17444d5528": ["Open · ", ["count"]],
+  "a45c11903dd688f5": "Open",
   "7bf3de04eeab472b": [["count"], " completed"],
-  "ba3880db8ec0556d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " item"],
-        "other": [["count"], " items"]
-      }
-    ]
-  ],
   "a3e0bf4ae784e313": ["In no group: ", ["count"]],
   "c42b5dcf034898a1": "Swiping a row left closes it too. Hold a row for more.",
   "6c2449de6ae80893": ["Close all ", ["count"]],
@@ -15085,7 +15105,8 @@
   "a62c0961954161d4": "Could not save the to-do list.",
   "6cb81447c13cf3b0": "The bot folder has no to-do list.",
   "ce2f21ed64fe7c82": "The to-do list has a format this version cannot read.",
-  "5fb8e97c912575f2": "The to-do list is empty.",
+  "c8b4a83bb12723d0": "Nothing waits for review.",
+  "30649516311ca816": "No open to-dos.",
   "8e0d3ef2d381d5f3": "Bot folder",
   "4fc83d1c1f8d08dc": "Default folder",
   "a146667c98003bd7": "The folder the bot works in. Leave empty to use the default folder.",

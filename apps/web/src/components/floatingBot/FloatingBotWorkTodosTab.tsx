@@ -1,6 +1,7 @@
 import {
   BOT_TODO_SUMMARY_ORDER,
   botTodoRowKey,
+  botTodoShowsTimes,
   canCloseBotTodo,
   canDeleteBotTodo,
   countBotTodos,
@@ -54,6 +55,7 @@ import { mentionWebBotTodo, useWebBotTodoClose, type useBotTodos } from "../botW
 import { openBotTodoContextMenu } from "../botWork/BotTodoDelete";
 import { useBotTodoMessageLinks } from "../botWork/BotTodoMessage";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "../botWork/BotTodoSwipeRow";
+import { BotTodoTimes } from "../botWork/BotTodoTimes";
 import { Spinner } from "../ui/spinner";
 import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
 import {
@@ -544,7 +546,8 @@ function TodoRow({
   const showDue = due !== null && (!closed || textOpen);
   const showUnder = under !== null && (!closed || textOpen);
   const inlineSummary = closed && !textOpen && summary !== null;
-  const showMetaRow = showUnder || showDue || (summary !== null && !inlineSummary);
+  const showMetaRow =
+    showUnder || showDue || botTodoShowsTimes(todo) || (summary !== null && !inlineSummary);
 
   return (
     <div
@@ -659,6 +662,7 @@ function TodoRow({
               </span>
             ) : null}
             {showDue ? <span>{due}</span> : null}
+            <BotTodoTimes todo={todo} className="gap-x-2.5 [&_svg]:size-2.5" />
             {summary !== null && !inlineSummary ? <TodoSummary counts={summary} /> : null}
           </span>
         ) : null}

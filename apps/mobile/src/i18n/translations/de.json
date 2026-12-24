@@ -14047,6 +14047,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Hinzugefügt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Bearbeitet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Aktualisiert ",
     [
@@ -15320,17 +15346,11 @@
   ],
   "1834303e11bbbebd": ["Fragen · ", ["count"]],
   "4972c994dbd3eaec": ["Aufgaben · ", ["count"]],
+  "462a91376d591717": ["Prüfen · ", ["count"]],
+  "6db1ed14a3d22c55": "Prüfen",
+  "727d0d17444d5528": ["Offen · ", ["count"]],
+  "a45c11903dd688f5": "Offen",
   "7bf3de04eeab472b": [["count"], " erledigt"],
-  "ba3880db8ec0556d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Eintrag"],
-        "other": [["count"], " Einträge"]
-      }
-    ]
-  ],
   "a3e0bf4ae784e313": ["Ohne Gruppe: ", ["count"]],
   "c42b5dcf034898a1": "Auch Wischen nach links schließt eine Zeile. Halte sie gedrückt, um mehr zu sehen.",
   "6c2449de6ae80893": ["Alle ", ["count"], " schließen"],
@@ -15363,7 +15383,8 @@
   "a62c0961954161d4": "Die To-do-Liste konnte nicht gespeichert werden.",
   "6cb81447c13cf3b0": "Im Bot-Ordner gibt es keine To-do-Liste.",
   "ce2f21ed64fe7c82": "Die To-do-Liste hat ein Format, das diese Version nicht lesen kann.",
-  "5fb8e97c912575f2": "Die To-do-Liste ist leer.",
+  "c8b4a83bb12723d0": "Nichts wartet auf Prüfung.",
+  "30649516311ca816": "Keine offenen To-dos.",
   "8e0d3ef2d381d5f3": "Bot-Ordner",
   "4fc83d1c1f8d08dc": "Standardordner",
   "a146667c98003bd7": "Der Ordner, in dem der Bot arbeitet. Leer lassen, um den Standardordner zu verwenden.",

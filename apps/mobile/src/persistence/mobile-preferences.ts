@@ -80,6 +80,8 @@ const ThreadListFilters = Schema.Struct({
 });
 export type ThreadListFilters = typeof ThreadListFilters.Type;
 
+export type BotTodoTab = "review" | "open";
+
 const PullRequestListPreferences = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
   controls: Schema.Record(Schema.String, PullRequestListControls),
@@ -235,6 +237,10 @@ export interface Preferences {
   readonly botWorkLastTab?: BotWorkTab;
   /** `<environment id>:<to-do id>` of each to-do the work drawer shows collapsed. */
   readonly botCollapsedTodos?: readonly string[];
+  /** Unset means the Review tab of the work drawer's to-do list. */
+  readonly botTodoTab?: BotTodoTab;
+  /** Sections of the work drawer's to-do list collapsed or expanded away from how they start. */
+  readonly botTodoToggledSections?: readonly string[];
   /** Per thread key, where a feed that remembers its position was left before its end. */
   readonly threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
   readonly threadSearchHistory?: ReadonlyArray<string>;
@@ -356,6 +362,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     botCleanView?: boolean;
     botWorkLastTab?: BotWorkTab;
     botCollapsedTodos?: readonly string[];
+    botTodoTab?: BotTodoTab;
+    botTodoToggledSections?: readonly string[];
     threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -622,6 +630,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.botCollapsedTodos)) {
     preferences.botCollapsedTodos = uniqueKeys(parsed.botCollapsedTodos);
+  }
+  if (parsed.botTodoTab === "review" || parsed.botTodoTab === "open") {
+    preferences.botTodoTab = parsed.botTodoTab;
+  }
+  if (Array.isArray(parsed.botTodoToggledSections)) {
+    preferences.botTodoToggledSections = uniqueKeys(parsed.botTodoToggledSections);
   }
   if (typeof parsed.threadFeedPositions === "object" && parsed.threadFeedPositions !== null) {
     preferences.threadFeedPositions = Object.fromEntries(

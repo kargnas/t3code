@@ -15078,6 +15078,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Dodano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Pracowano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Zaktualizowano ",
     [
@@ -16443,19 +16469,11 @@
   ],
   "1834303e11bbbebd": ["Pytania · ", ["count"]],
   "4972c994dbd3eaec": ["Zadania · ", ["count"]],
+  "462a91376d591717": ["Do sprawdzenia · ", ["count"]],
+  "6db1ed14a3d22c55": "Do sprawdzenia",
+  "727d0d17444d5528": ["Otwarte · ", ["count"]],
+  "a45c11903dd688f5": "Otwarte",
   "7bf3de04eeab472b": ["Ukończono: ", ["count"]],
-  "ba3880db8ec0556d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " element"],
-        "few": [["count"], " elementy"],
-        "many": [["count"], " elementów"],
-        "other": [["count"], " elementu"]
-      }
-    ]
-  ],
   "a3e0bf4ae784e313": ["Bez grupy: ", ["count"]],
   "c42b5dcf034898a1": "Wiersz można też zamknąć, przesuwając go w lewo. Przytrzymaj go, aby zobaczyć więcej.",
   "6c2449de6ae80893": ["Zamknij wszystkie (", ["count"], ")"],
@@ -16490,7 +16508,8 @@
   "a62c0961954161d4": "Nie udało się zapisać listy zadań.",
   "6cb81447c13cf3b0": "W folderze bota nie ma listy zadań.",
   "ce2f21ed64fe7c82": "Lista zadań ma format, którego ta wersja nie potrafi odczytać.",
-  "5fb8e97c912575f2": "Lista zadań jest pusta.",
+  "c8b4a83bb12723d0": "Nic nie czeka na sprawdzenie.",
+  "30649516311ca816": "Brak otwartych zadań.",
   "8e0d3ef2d381d5f3": "Folder bota",
   "4fc83d1c1f8d08dc": "Folder domyślny",
   "a146667c98003bd7": "Folder, w którym pracuje bot. Zostaw puste, aby użyć folderu domyślnego.",
