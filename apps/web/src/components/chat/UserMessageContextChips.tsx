@@ -45,6 +45,7 @@ import {
   ImageChipButton,
   PULL_REQUEST_CHIP_KINDS,
   PullRequestChip,
+  TodoContextChip,
   UnresolvedChip,
 } from "../contextChipParts";
 import {
@@ -54,7 +55,10 @@ import {
   pullRequestContextKindLabel,
   reviewCommentContextLabel,
 } from "~/lib/composerContextRecords";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  isTodoContextKind,
+} from "@t3tools/shared/composerContextReferences";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
 import { createContextPresentationRegistry } from "../contextPresentationRegistry";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
@@ -642,6 +646,15 @@ export function UserMessageContextReferenceChip(props: {
     contextId: props.reference.contextId as ComposerContextId,
     label: props.reference.label,
   });
+  if (isTodoContextKind(props.reference.kind)) {
+    return (
+      <TodoContextChip
+        label={props.reference.label}
+        contextId={props.reference.contextId}
+        copyMarkdown={copyMarkdown}
+      />
+    );
+  }
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
     reference: props.reference,
     annotationImage: props.annotationImage,

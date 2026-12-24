@@ -68,8 +68,10 @@ import {
   ImageChipButton,
   PULL_REQUEST_CHIP_KINDS,
   PullRequestChip,
+  TodoContextChip,
   UnresolvedChip,
 } from "./contextChipParts";
+import { isTodoContextKind } from "@t3tools/shared/composerContextReferences";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
@@ -715,6 +717,9 @@ export function ComposerContextReferenceChip(props: {
   label: string;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
+  if (isTodoContextKind(props.kind)) {
+    return <TodoContextChip label={props.label} contextId={props.contextId} />;
+  }
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
     label: props.label,
     onRemove: props.onRemove,

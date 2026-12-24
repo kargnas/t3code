@@ -52,6 +52,8 @@ const CONTEXT_CHIP_PRESENTATIONS = {
   secret: { accent: "#009f6e", icon: "lock" },
   // A machine: the record carries only its identity, so every machine wears one glyph.
   environment: { accent: "#3f9a4f", icon: "server" },
+  // A to-do of the bot's list. Its reference names it, so it comes without a record.
+  todo: { accent: "#0096af", icon: "list-todo" },
   // An earlier response the message replies to. Mobile shows it as a plain labelled chip.
   response: { accent: "#7f8793", icon: null },
 } as const satisfies Record<string, ContextChipPresentation>;

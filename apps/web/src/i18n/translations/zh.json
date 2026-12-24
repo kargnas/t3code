@@ -7847,6 +7847,7 @@
   "235efc13ab0959f1": ["打开 ", ["kind"], " ", ["label"], "：", ["title"]],
   "da60b023e109ece8": ["图片附件，", ["name"], "，", ["size"], "，", ["status"]],
   "d8b012879dd4aea8": ["图片附件，", ["name"], "，", ["size"]],
+  "0c1727ec13997ce8": ["待办，", ["label"]],
   "c8cd74c7315ff2e9": ["不可用的上下文：", ["label"]],
   "37f1cbba3275d771": "当前安装使用了正确的架构。",
   "0a9ab095e055f9f1": "这台 Mac 使用 Apple Silicon，但 T3 Code 仍以 Rosetta 运行 Intel 版本。下载可用更新即可切换到原生的 Apple Silicon 版本。",
