@@ -191,6 +191,8 @@ const NOT_REVERTING_CHECKPOINT: RefObject<boolean> = { current: false };
 
 function ignoreContextAction(): void {}
 
+const subscribeToNothing = () => () => {};
+
 /** The `$skill` word at the caret: the only suggestion list the dock offers. */
 function skillTriggerAt(text: string, expandedCursor: number): ComposerTrigger | null {
   const trigger = detectComposerTrigger(text, expandedCursor);
@@ -457,8 +459,8 @@ export function FloatingBotComposer({
   // The window grows as the list opens, and its new headroom then moves the box that holds the
   // tooltip of the highlighted row, but not the list. A list mounted again places it anew.
   const skillListHeadroom = useSyncExternalStore(
-    subscribeFloatingBotHeadroom,
-    getFloatingBotHeadroom,
+    skillMenuShown ? subscribeFloatingBotHeadroom : subscribeToNothing,
+    () => (skillMenuShown ? getFloatingBotHeadroom() : 0),
   );
 
   /** The open list as the editor has it now: a key can arrive before React commits the last edit. */
