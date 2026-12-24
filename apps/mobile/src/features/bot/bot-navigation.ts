@@ -1,9 +1,9 @@
-import { CommonActions } from "@react-navigation/native";
-import type { NavigationState, PartialState } from "@react-navigation/native";
+import { CommonActions, type NavigationState, type PartialState } from "@react-navigation/native";
+
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
-import { isBotThreadId } from "@t3tools/contracts";
 
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
+import { isBotThreadId } from "@t3tools/contracts/baseSchemas";
 
 export const BOT_SHEET_ROUTE = "BotSheet";
 

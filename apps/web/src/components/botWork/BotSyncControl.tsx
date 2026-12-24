@@ -13,13 +13,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  AuthOrchestrationOperateScope,
-  type BotSyncCandidate,
-  type BotSyncStatus,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+
 import { useNavigate } from "@tanstack/react-router";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
@@ -49,6 +43,9 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Separator } from "../ui/separator";
 import { Spinner } from "../ui/spinner";
+import { AuthAccessWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { BotSyncCandidate, BotSyncStatus } from "@t3tools/contracts/botSync";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 function formatAgeLabel(
   gt: ReturnType<typeof useGT>,

@@ -26,7 +26,7 @@ import {
   type KnownBotTodoStatus,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+
 import { useGT } from "gt-react";
 import {
   BanIcon,
@@ -66,6 +66,8 @@ import {
   FloatingBotWorkSectionHeader,
   FloatingBotWorkShowMore,
 } from "./floatingBotWorkPrimitives";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const TODO_INDENT_PX = 14;
 const TODO_INDENT_LEVELS = 5;

@@ -1,9 +1,3 @@
-import {
-  FLOATING_BOT_CONTENT_INSETS,
-  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
-  FLOATING_BOT_MIN_CONTENT_SIZE,
-  type FloatingBotGlassFrame,
-} from "@t3tools/contracts";
 import type * as Electron from "electron";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -54,6 +48,12 @@ import {
   type FloatingBotRevealWindowLike,
   type MacObjcRuntime,
 } from "./FloatingBotGlass.ts";
+import {
+  FLOATING_BOT_CONTENT_INSETS,
+  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
+  FLOATING_BOT_MIN_CONTENT_SIZE,
+  type FloatingBotGlassFrame,
+} from "@t3tools/contracts/ipc";
 
 type FakeObject = Record<string, unknown>;
 

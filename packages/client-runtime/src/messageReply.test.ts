@@ -1,6 +1,5 @@
-import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { Atom, AtomRegistry } from "effect/reactivity";
+
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -12,6 +11,9 @@ import {
   userMessageReplyText,
   withReplyReference,
 } from "./messageReply.ts";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const thread = {
   environmentId: EnvironmentId.make("local"),

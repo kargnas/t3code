@@ -1,5 +1,5 @@
 import type { EnsureBotThreadInput } from "@t3tools/client-runtime/state/projects";
-import { clampManagedRuntimeMode, type EnvironmentId } from "@t3tools/contracts";
+
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -8,6 +8,8 @@ import { readProjects } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../types";
 import { resolveSeededModelSelection } from "./seedDraftModelSelection";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /**
  * What the bot thread starts with, the same as a new No project thread on that machine. Null when

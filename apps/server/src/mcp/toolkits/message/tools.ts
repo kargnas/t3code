@@ -1,16 +1,19 @@
-import { BotEmotionLabel, OrchestratorMcpFailure } from "@t3tools/contracts";
-import { SEND_REACTION_TOOL_NAME } from "@t3tools/shared/botMessageReactions";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
-  SEND_MESSAGE_TOOL_NAME,
   SEND_TO_USER_MAX_LENGTH,
   SEND_TO_USER_TOOL_NAME,
+  SEND_MESSAGE_TOOL_NAME,
 } from "@t3tools/shared/toolOutput";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as BotMessageReactions from "../../../orchestration-v2/BotMessageReactions.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { BotEmotionLabel } from "@t3tools/contracts/baseSchemas";
+import { SEND_REACTION_TOOL_NAME } from "@t3tools/shared/botMessageReactions";
 
 // Claude 5.1+ returns text written before a tool call only as a short summary; tool input arrives intact.
 // It affects only the caller's thread, so read-only sandboxes and plan mode may use it.

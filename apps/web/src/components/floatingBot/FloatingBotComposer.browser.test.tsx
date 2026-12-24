@@ -17,30 +17,10 @@ import {
   type ThreadHistoryMeta,
 } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import {
-  AuthStandardClientScopes,
-  botThreadId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  RunId,
-  RuntimeRequestId,
-  TurnItemId,
-  type AuthSessionState,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-  type ScopedThreadRef,
-  type ServerProvider,
-} from "@t3tools/contracts";
+
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+
 import { useContext, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -80,6 +60,30 @@ import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { FloatingBotComposer } from "./FloatingBotComposer";
 import { FloatingBotFeed } from "./FloatingBotFeed";
+import { AuthStandardClientScopes, type AuthSessionState } from "@t3tools/contracts/auth";
+import {
+  botThreadId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const ENVIRONMENT_ID = EnvironmentId.make("env-floating-bot-test");
 const PROJECT_ID = ProjectId.make("project-floating-bot-test");

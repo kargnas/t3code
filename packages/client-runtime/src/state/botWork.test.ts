@@ -1,25 +1,7 @@
-import {
-  BotCloseTodosError,
-  botThreadId,
-  EnvironmentId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  SourceControlProviderKind,
-  ThreadId,
-  type BotPeerWorkSnapshot,
-  type BotSyncedCodingAgent,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-  type RepositoryIdentity,
-} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+
 import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -109,6 +91,30 @@ import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
+import {
+  BotCloseTodosError,
+  type BotPeerWorkSnapshot,
+  type BotSyncedCodingAgent,
+} from "@t3tools/contracts/botSync";
+import {
+  botThreadId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const todo = (
   id: string,

@@ -2,8 +2,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, useState } from "react";
 
@@ -19,6 +18,7 @@ import { draftRouteIdentity } from "../../threads/thread-route-state";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
 import { readNewThreadProject } from "../../../state/new-thread-project";
+import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 
 type Route = { readonly name: string; readonly params?: object };
 type ThreadRouteParams = ReactNavigation.RootParamList["Thread"];

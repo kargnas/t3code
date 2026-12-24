@@ -2,19 +2,15 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildHomeProjectScopes } from "./homeThreadList";
 import { buildThreadProjectFilterItems, resolveProjectPinState } from "./thread-project-filter";
 import { makeThreadShellFixture } from "../../test-fixtures";
-import { buildThreadListItems } from "../threads/threadList";
+import { buildThreadListItems } from "@t3tools/client-runtime/state/thread-list";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
 function makeProject(
   input: Partial<EnvironmentProject> & Pick<EnvironmentProject, "environmentId" | "id" | "title">,

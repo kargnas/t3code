@@ -6,21 +6,17 @@ import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-tas
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { deriveBotSyncPresentation } from "@t3tools/client-runtime/state/bot-sync";
 import type { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
-import type { EnsureBotThreadInput } from "@t3tools/client-runtime/state/projects";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import {
+  type EnsureBotThreadInput,
+  isScratchProject,
+} from "@t3tools/client-runtime/state/projects";
+
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  botThreadId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  EnvironmentId,
-  ThreadId,
-  type ServerConfig,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { use, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import {
@@ -32,16 +28,7 @@ import {
   View,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, {
-  Easing,
-  Extrapolation,
-  interpolate,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { withUniwind } from "uniwind";
 
@@ -97,6 +84,20 @@ import {
 } from "./BotVerticalRail";
 import { BotSyncSheet } from "./BotSyncSheet";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
+import { botThreadId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import {
+  Easing,
+  Extrapolation,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
 // Critically damped like the desktop's floating bot window, so it settles without a bounce and a
 // released drag carries its speed into the return. A fast flick could still carry the sheet past

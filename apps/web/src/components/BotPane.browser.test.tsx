@@ -1,4 +1,3 @@
-import { botThreadId, EnvironmentId } from "@t3tools/contracts";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
@@ -15,6 +14,7 @@ import { BotBand } from "./sidebar/SidebarBotBand";
 import { CommandDialog } from "./ui/command";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { SidebarProvider } from "./ui/sidebar";
+import { botThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const environmentId = EnvironmentId.make("environment-laptop");
 const target = { environmentId, threadId: botThreadId(environmentId) };

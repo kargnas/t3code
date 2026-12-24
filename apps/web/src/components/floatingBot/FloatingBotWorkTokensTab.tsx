@@ -16,13 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/bot-token-usage";
 import { formatProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
 import { normalizeSubagentStatus } from "@t3tools/client-runtime/state/thread-subagents";
-import type {
-  BotTokenUsageItem,
-  BotTokenUsageSource,
-  BotTokenUsageWindow,
-  EnvironmentId,
-  UsageTokenTotals,
-} from "@t3tools/contracts";
+
 import { formatDayShort, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
@@ -54,6 +48,13 @@ import {
   FloatingBotWorkSectionHeader,
   formatFloatingBotModelName,
 } from "./floatingBotWorkPrimitives";
+import type {
+  BotTokenUsageItem,
+  BotTokenUsageSource,
+  BotTokenUsageWindow,
+} from "@t3tools/contracts/botTokenUsage";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageTokenTotals } from "@t3tools/contracts/usage";
 
 const CHART_HEIGHT_PX = 80;
 const NOT_REPORTED = "–";

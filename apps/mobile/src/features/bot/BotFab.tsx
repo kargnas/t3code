@@ -16,7 +16,7 @@ import {
   resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, type ReactNode } from "react";
 import {
@@ -27,20 +27,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import Animated, {
-  cancelAnimation,
-  Easing,
-  interpolate,
-  LinearTransition,
-  ReduceMotion,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { botEmotionDotClassName } from "../threads/BotEmotionDot";
@@ -55,9 +42,25 @@ import {
 } from "../../state/use-thread-detail";
 import { useThreadQueuedCount } from "../threads/ThreadQueueControl";
 import { threadRowStatusLabel } from "../threads/thread-list-items";
-import { threadHasUnseenCompletion } from "../threads/threadList";
+import { threadHasUnseenCompletion } from "@t3tools/client-runtime/state/thread-list";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 import { openBotSheet } from "./bot-navigation";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  cancelAnimation,
+  Easing,
+  interpolate,
+  LinearTransition,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 
 const CAPSULE_SHADOW: ViewStyle = {
   elevation: 5,

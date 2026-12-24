@@ -1,20 +1,18 @@
-import {
-  BotActiveRunNotice,
-  BotDigest,
-  BotFailoverRole,
-  BotPendingRun,
-  EnvironmentId,
-  IsoDateTime,
-  NonNegativeInt,
-  type BotHaSummary,
-  type BotSyncStatus,
-} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type { ReconcileMode } from "./botDocuments.ts";
+import {
+  BotActiveRunNotice,
+  BotDigest,
+  BotFailoverRole,
+  BotPendingRun,
+  type BotHaSummary,
+  type BotSyncStatus,
+} from "@t3tools/contracts/botSync";
+import { EnvironmentId, IsoDateTime, NonNegativeInt } from "@t3tools/contracts/baseSchemas";
 
 export const DEFAULT_FAILOVER_TIMEOUT_SECONDS = 120;
 export const DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 15;

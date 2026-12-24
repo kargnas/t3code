@@ -1,5 +1,6 @@
+import * as DateTime from "effect/DateTime";
+import type { BotPeerWorkSnapshot } from "@t3tools/contracts/botSync";
 import type {
-  BotPeerWorkSnapshot,
   BotTokenUsage,
   BotTokenUsageHour,
   BotTokenUsageItem,
@@ -7,10 +8,9 @@ import type {
   BotTokenUsageRunningTurn,
   BotTokenUsageSource,
   BotTokenUsageWindow,
-  EnvironmentId,
-  UsageTokenTotals,
-} from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+} from "@t3tools/contracts/botTokenUsage";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageTokenTotals } from "@t3tools/contracts/usage";
 
 export const BOT_TOKEN_USAGE_SOURCES = ["main", "routine", "delegation"] as const;
 export const BOT_TOKEN_USAGE_WINDOWS = ["24h", "7d", "30d"] as const;

@@ -2,18 +2,17 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import type {
-  BotChange,
-  BotDocument,
-  BotSyncSkippedFile,
-  OrchestrationMessageContext,
-  ResponseContextRecord,
-} from "@t3tools/contracts";
+
 import {
   referencedReply,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
+import type { BotChange, BotDocument, BotSyncSkippedFile } from "@t3tools/contracts/botSync";
+import type {
+  OrchestrationMessageContext,
+  ResponseContextRecord,
+} from "@t3tools/contracts/composerContext";
 
 export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 

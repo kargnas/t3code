@@ -1,8 +1,7 @@
 import {
-  BotEmotionLabel,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -18,6 +17,7 @@ import {
   type McpAppReference,
 } from "./mcpApp.ts";
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
+import { BotEmotionLabel } from "@t3tools/contracts/baseSchemas";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 /** The bot's own way to send a message, with the feeling it shows and whether it is the reply. */
@@ -55,6 +55,8 @@ interface ResultEnvelope {
 interface CompactToolOutput {
   isError?: true;
   threadId?: string;
+  /** The link a call that wrote to or launched `threadId` returned, which names its environment. */
+  link?: string;
   messageId?: string;
   taskId?: string;
   scheduledTaskId?: string;
@@ -159,6 +161,14 @@ function readEntries<T>(
   return entries;
 }
 
+/** T3 tools whose call writes to, launches or stops one other thread. */
+export const THREAD_ACTION_TOOLS: ReadonlySet<string> = new Set([
+  "t3_thread_send",
+  "t3_thread_send_attachments",
+  "t3_thread_launch",
+  "t3_thread_interrupt",
+]);
+
 export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
@@ -177,6 +187,13 @@ export function compactDynamicToolOutput(
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
       if (id !== undefined) output[key] = id;
+    }
+    if (
+      THREAD_ACTION_TOOLS.has(resolveT3McpToolId(toolName) ?? "") &&
+      typeof data.link === "string" &&
+      data.link.length <= 2048
+    ) {
+      output.link = data.link;
     }
     if (data.status === "rolled_back") output.status = "rolled_back";
     for (const key of ["linkedCount", "unlinkedCount"] as const) {
@@ -265,6 +282,7 @@ export function compactDynamicToolOutput(
   }
   delete output.threads;
   delete output.threadId;
+  delete output.link;
   delete output.status;
   delete output.guides;
   delete output.checks;

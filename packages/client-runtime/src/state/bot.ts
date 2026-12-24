@@ -1,21 +1,6 @@
-import {
-  botThreadId,
-  isCompactionCommandMessage,
-  type BotEmotionLabel,
-  type BotPeerWorkSnapshot,
-  type BotSyncStatus,
-  type EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-  type RunId,
-  type ScopedThreadRef,
-  type ServerConfig,
-  type ThreadId,
-} from "@t3tools/contracts";
 import { markdownLinksAsText } from "@t3tools/shared/markdownLinks";
 import { botMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { resolveComposerDispatchMode, type ComposerDispatchMode } from "./composerDispatch.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -26,6 +11,24 @@ import {
   type ThreadStructure,
 } from "./models.ts";
 import { resolveActiveThreadRun, threadCanSteer } from "./threadWorkflows.ts";
+import {
+  botThreadId,
+  type BotEmotionLabel,
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isCompactionCommandMessage,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { BotPeerWorkSnapshot, BotSyncStatus } from "@t3tools/contracts/botSync";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 // The bot's conversation never ends, so only the tail is read; the active turn is always there.
 export const BOT_ACTIVITY_TURN_ITEM_TAIL = 40;

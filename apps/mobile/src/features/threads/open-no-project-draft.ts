@@ -5,7 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+
 import { getMessages, msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -16,6 +16,7 @@ import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { workspaceConnections } from "../../state/workspace";
 import { noProjectNewTaskTarget } from "./new-task-project-selection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 let creatingFolder = false;
 

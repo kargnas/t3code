@@ -1,10 +1,10 @@
-import type { BotEmotionLabel } from "@t3tools/contracts";
 import { DEFAULT_MOBILE_THEME_ID, getMobileThemeVariables } from "@t3tools/shared/mobileTheme";
 import {
   MOBILE_THEME_IDS,
   type MobileThemeId,
   type ThemeAppearance,
 } from "@t3tools/shared/themePalettes";
+import type { BotEmotionLabel } from "@t3tools/contracts/baseSchemas";
 
 const SHARED_MOBILE_THEME_ID_SET: ReadonlySet<string> = new Set(MOBILE_THEME_IDS);
 

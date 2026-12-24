@@ -1,14 +1,12 @@
 import { splitMessageReply } from "@t3tools/client-runtime/message-reply";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
-  ChatAttachment,
-  MessageId,
-  ModelSelection,
   OrchestrationMessageContext,
   ResponseContextRecord,
-  RunId,
-  UploadChatAttachment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";

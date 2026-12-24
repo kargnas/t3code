@@ -1,6 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -13,6 +12,8 @@ import {
   summarizeArchiveOlderRun,
   type ArchiveOlderAnchorThread,
 } from "./archiveOlderThreads.logic";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 const envLocal = EnvironmentId.make("env-local");
 const envRemote = EnvironmentId.make("env-remote");

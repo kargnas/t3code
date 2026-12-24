@@ -1,10 +1,10 @@
-import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
-
 import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import type { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
 import { botReplyAssistantItemIdBySentItemId } from "./turnItemPresentation.ts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const MAX_STALE_LOADS = 3;
 

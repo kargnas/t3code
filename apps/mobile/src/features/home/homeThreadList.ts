@@ -3,6 +3,7 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
 
 export {
   buildHomeProjectScopes,
+  homeProjectDisplayNamesByKey,
   homeProjectIconFallbacksByKey,
   sortHomeProjectScopes,
   type HomeProjectScope,

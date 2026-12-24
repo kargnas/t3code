@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { BotTokenUsage as BotTokenUsageSchema, EnvironmentId, ThreadId } from "@t3tools/contracts";
+
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -8,8 +8,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import type * as UsageService from "../usage/UsageService.ts";
-import { createOverrideRateTable, priceUsage } from "../usage/usagePricing.ts";
+import { createOverrideRateTable, priceUsageWithCacheSavings } from "../usage/usagePricing.ts";
 import * as BotTokenUsage from "./BotTokenUsage.ts";
+import { BotTokenUsage as BotTokenUsageSchema } from "@t3tools/contracts/botTokenUsage";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeBotTokenUsage = Schema.encodeEffect(BotTokenUsageSchema);
@@ -398,7 +400,7 @@ it.effect("attributes a bot thread's turns to main, routines, and delegations", 
           status: "cached" as const,
           costsUsd: turns.map((turn) => {
             const { modelCalls, ...record } = turn;
-            const priced = priceUsage(RATES, {
+            const priced = priceUsageWithCacheSavings(RATES, {
               ...record,
               ...(modelCalls === null ? {} : { modelCalls }),
               speed: "standard",
@@ -552,7 +554,7 @@ it.effect(
           Effect.succeed({
             costsUsd: turns.map((turn) => {
               const { modelCalls, ...record } = turn;
-              const priced = priceUsage(RATES, {
+              const priced = priceUsageWithCacheSavings(RATES, {
                 ...record,
                 ...(modelCalls === null ? {} : { modelCalls }),
                 speed: "standard",

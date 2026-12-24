@@ -9,14 +9,9 @@ import {
   type BotTokenUsageMachineOption,
 } from "@t3tools/client-runtime/state/bot-token-usage";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
-import type {
-  BotTokenUsage,
-  BotTokenUsageWindow,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+
 import { useMessages } from "gt-react";
 import { useContext, useEffect } from "react";
 
@@ -31,6 +26,10 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
+import type { BotTokenUsage, BotTokenUsageWindow } from "@t3tools/contracts/botTokenUsage";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 interface PeerTokenUsageSnapshot {
   readonly environmentId: EnvironmentId;

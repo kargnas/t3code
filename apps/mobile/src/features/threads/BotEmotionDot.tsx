@@ -3,7 +3,7 @@ import {
   BOT_EMOTION_TEXT_TONE,
   type BotEmotionTone,
 } from "@t3tools/client-runtime/bot-bubble-colors";
-import type { BotEmotionLabel } from "@t3tools/contracts";
+
 import type { BotSentMessageMeta } from "@t3tools/shared/toolOutput";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -11,6 +11,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import type { BotEmotionLabel } from "@t3tools/contracts/baseSchemas";
 
 const DOT_TONE_CLASS: Readonly<Record<BotEmotionTone, string>> = {
   muted: "bg-foreground-muted",

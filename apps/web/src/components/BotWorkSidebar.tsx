@@ -60,14 +60,7 @@ import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  AuthOrchestrationOperateScope,
-  type BotSyncedCodingAgent,
-  type ContextMenuSource,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
@@ -161,6 +154,11 @@ import { Spinner } from "./ui/spinner";
 import { toastManager } from "./ui/toast";
 import { Toggle } from "./ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { BotSyncedCodingAgent } from "@t3tools/contracts/botSync";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const OPEN_STORAGE_KEY = "t3code:bot-work-sidebar:open";
 const TAB_STORAGE_KEY = "t3code:bot-work-sidebar:last-tab";

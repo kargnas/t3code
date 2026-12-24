@@ -89,21 +89,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  AuthOrchestrationOperateScope,
-  hasAnyThreadDeliveryStatus,
-  isManagedSettingPath,
-  MessageId,
-  type BotSyncedCodingAgent,
-  type EnvironmentId,
-  type NodeId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import {
   useDeferredValue,
@@ -124,17 +114,7 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, {
-  Easing,
-  LinearTransition,
-  ReduceMotion,
-  runOnJS,
-  useAnimatedStyle,
-  useDerivedValue,
-  useSharedValue,
-  withTiming,
-  type SharedValue,
-} from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -211,6 +191,30 @@ import { BotTodoTimeLabelsRow, useBotTodoTimeLabels } from "./BotTodoTimes";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
 import { mentionMobileBotTodo, useBotTodos, useMobileBotTodoClose } from "./botTodoClose";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { hasAnyThreadDeliveryStatus } from "@t3tools/contracts/threadDeliveryStatus";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import {
+  MessageId,
+  type EnvironmentId,
+  type NodeId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { BotSyncedCodingAgent } from "@t3tools/contracts/botSync";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import {
+  Easing,
+  LinearTransition,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
 
 const OPEN_MS = 280;
 const CLOSE_MS = 220;

@@ -8,18 +8,21 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { resolveSettledThreadTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+
 import {
   isBotThreadId,
   ProjectId,
   type EnvironmentId,
-  type OrchestrationV2ArchiveOlderAnchorStatus,
-  type OrchestrationV2ArchiveOlderThreadsInput,
-  type OrchestrationV2ArchiveOlderThreadsResult,
-  type OrchestrationV2ArchiveOlderThreadsSkipped,
-  type OrchestrationV2ArchiveOlderThreadsTarget,
-  type ScopedProjectRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ArchiveOlderAnchorStatus,
+  OrchestrationV2ArchiveOlderThreadsInput,
+  OrchestrationV2ArchiveOlderThreadsResult,
+  OrchestrationV2ArchiveOlderThreadsSkipped,
+  OrchestrationV2ArchiveOlderThreadsTarget,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 
 /** Threads per call to a server that takes `limit`; Stop waits for at most one such call. */
 export const ARCHIVE_OLDER_BATCH_SIZE = 100;

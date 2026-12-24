@@ -3,12 +3,13 @@ import {
   BOT_EMOTION_TEXT_TONE,
   type BotEmotionTone,
 } from "@t3tools/client-runtime/bot-bubble-colors";
-import type { BotEmotionLabel } from "@t3tools/contracts";
+
 import { formatBotMessageInspectorText, type BotSentMessageMeta } from "@t3tools/shared/toolOutput";
 import { useGT } from "gt-react";
 
 import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { BotEmotionLabel } from "@t3tools/contracts/baseSchemas";
 
 const DOT_TONE_CLASS: Readonly<Record<BotEmotionTone, string>> = {
   muted: "bg-muted-foreground",

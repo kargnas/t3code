@@ -1,16 +1,3 @@
-import {
-  botThreadId,
-  EnvironmentId,
-  NodeId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type BotPeerWorkSnapshot,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -18,6 +5,21 @@ import { scopeThreadRef } from "../environment/index.ts";
 import { deriveBotWorkAgents, orderBotQuestionsForTimeline } from "./botAgents.ts";
 import { botQuestionsByMessage, parseBotQuestionGroups, type BotQuestion } from "./botWork.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import {
+  botThreadId,
+  EnvironmentId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { BotPeerWorkSnapshot } from "@t3tools/contracts/botSync";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 
 const envPrimary = EnvironmentId.make("environment-mbp4");
 const envPeer = EnvironmentId.make("environment-mbp3");
@@ -73,6 +75,7 @@ function makeThreadShell(input: {
     latestRunCompletedAt: utc(input.updatedAt),
     latestRunError: null,
     lastVisitedAt: null,
+    pendingRuntimeRequest: null,
     pendingApprovalCount: 0,
     pendingUserInputCount: 0,
     pendingSecretRequestCount: 0,

@@ -1,18 +1,18 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import {
-  ChatAttachmentId,
-  ComposerContextId,
-  EnvironmentId,
   MessageId,
   RunId,
+  EnvironmentId,
   ThreadId,
   TurnItemId,
-  type ChatAttachment,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  ComposerContextId,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
-} from "@t3tools/contracts";
-import { responseContextRecord } from "@t3tools/client-runtime/message-reply";
+} from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { composerContentWithReply } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
@@ -30,6 +30,7 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
+import { responseContextRecord } from "@t3tools/client-runtime/message-reply";
 
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => false }));

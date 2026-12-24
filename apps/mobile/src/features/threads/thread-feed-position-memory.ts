@@ -1,13 +1,21 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
-import { AsyncResult } from "effect/reactivity";
-import { createContext, use, useEffect, useEffectEvent, useRef, useState } from "react";
-import type { RefObject } from "react";
+
+import {
+  createContext,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { subscribeAppState } from "../../lib/appState";
 import { updatePreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { resolveThreadFeedPosition, type ThreadFeedPosition } from "./thread-feed-scroll-position";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 const RESTORE_TIMEOUT_MS = 3000;
 

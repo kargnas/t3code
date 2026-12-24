@@ -14,17 +14,17 @@ import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import {
-  type BotShortcutTarget,
-  type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
+  type BotShortcutTarget,
   type FloatingBotContentSize,
   type FloatingBotResizeRequest,
   type FloatingBotGesture,
   type FloatingBotNativeGlassKind,
-  DEFAULT_CLIENT_SETTINGS,
   FLOATING_BOT_DEFAULT_CONTENT_SIZE,
   FloatingBotGesture as FloatingBotGestureSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";

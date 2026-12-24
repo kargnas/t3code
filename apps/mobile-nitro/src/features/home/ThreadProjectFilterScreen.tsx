@@ -12,7 +12,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";
@@ -39,6 +39,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard, impactHaptic } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const SUBTITLE_MAX_CHARS = 38;
 function middleEllipsis(text: string): string {

@@ -6,13 +6,14 @@ import {
   createPairedBotTokensSupportedAtom,
   createPairedBotWorkSourcesAtom,
 } from "@t3tools/client-runtime/state/bot";
-import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { botSync } from "./botSync";
 import { mobilePreferencesAtom } from "./preferences";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 const botEnvironmentIdAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);

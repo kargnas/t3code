@@ -1,16 +1,3 @@
-import {
-  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
-  MAX_THREAD_DELIVERY_STATUS_CONDITION_LENGTH,
-  MAX_THREAD_DELIVERY_STATUS_LABEL_LENGTH,
-  MAX_THREAD_DELIVERY_STATUS_RULES,
-  THREAD_DELIVERY_STATUS_BUILTIN_ICONS,
-  THREAD_DELIVERY_STATUS_TONES,
-  threadDeliveryStatusRulesEqual,
-  type ThreadDeliveryStatusBuiltinIcon,
-  type ThreadDeliveryStatusIcon,
-  type ThreadDeliveryStatusRule,
-  type ThreadDeliveryStatusTone,
-} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
@@ -38,6 +25,19 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import {
+  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+  MAX_THREAD_DELIVERY_STATUS_CONDITION_LENGTH,
+  MAX_THREAD_DELIVERY_STATUS_LABEL_LENGTH,
+  MAX_THREAD_DELIVERY_STATUS_RULES,
+  THREAD_DELIVERY_STATUS_BUILTIN_ICONS,
+  THREAD_DELIVERY_STATUS_TONES,
+  threadDeliveryStatusRulesEqual,
+  type ThreadDeliveryStatusBuiltinIcon,
+  type ThreadDeliveryStatusIcon,
+  type ThreadDeliveryStatusRule,
+  type ThreadDeliveryStatusTone,
+} from "@t3tools/contracts/threadDeliveryStatus";
 
 const STATUS_EMOJIS = [
   "🚀",

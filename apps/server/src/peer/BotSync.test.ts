@@ -2,32 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
-import {
-  BOT_SQLITE_PATH,
-  BOT_SYNC_CANDIDATES_ROUTE,
-  BOT_SYNC_PEER_WORK_ROUTE,
-  BOT_SYNC_ROUTE,
-  BOT_SYNC_STATUS_ROUTE,
-  BotSyncPeerWorkResponse,
-  CommandId,
-  ComposerContextId,
-  DEFAULT_MODEL,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ScheduledTaskId,
-  ThreadId,
-  TurnItemId,
-  botThreadId,
-  EventId,
-  type BotMessageReaction,
-  type BotSyncResult,
-  type EnvironmentId,
-  type OrchestrationV2DomainEvent,
-  type ResponseContextRecord,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -68,6 +43,33 @@ import type { Negotiate } from "./BotNegotiation.ts";
 import * as BotSync from "./BotSync.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import {
+  BOT_SQLITE_PATH,
+  BOT_SYNC_CANDIDATES_ROUTE,
+  BOT_SYNC_PEER_WORK_ROUTE,
+  BOT_SYNC_ROUTE,
+  BOT_SYNC_STATUS_ROUTE,
+  BotSyncPeerWorkResponse,
+  type BotSyncResult,
+} from "@t3tools/contracts/botSync";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+  botThreadId,
+  EventId,
+  type BotMessageReaction,
+  type EnvironmentId,
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import { DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
 const encodePolicy = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePeerWorkResponse = Schema.decodeUnknownEffect(BotSyncPeerWorkResponse);

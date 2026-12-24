@@ -1,11 +1,11 @@
+import { msg } from "gt-react";
+
+import type { MessageResolver } from "~/i18n/messages";
 import type {
   BotTokenUsageItem,
   BotTokenUsageSource,
   BotTokenUsageWindow,
-} from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import type { MessageResolver } from "~/i18n/messages";
+} from "@t3tools/contracts/botTokenUsage";
 
 // Tints toward white rather than the background, which would sink them into a dark theme.
 const primary = (percent: number) => `color-mix(in oklab, var(--primary) ${percent}%, white)`;

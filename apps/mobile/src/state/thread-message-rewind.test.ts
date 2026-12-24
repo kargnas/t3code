@@ -1,14 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  CheckpointId,
-  CheckpointScopeId,
-  EnvironmentId,
-  MessageId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
 
 const mocks = vi.hoisted(() => ({
   runtime: vi.fn(),
@@ -82,6 +74,15 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 import { appAtomRegistry } from "./atom-registry";
 import { rewindUserMessage } from "./thread-message-rewind";
 import { rewindingThreadKeysAtom, sendingThreadKeysAtom } from "./thread-composer-operations";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 const messageId = MessageId.make("message");

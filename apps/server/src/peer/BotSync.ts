@@ -1,38 +1,3 @@
-import {
-  AuthAccessReadScope,
-  AuthAccessWriteScope,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  BOT_SQLITE_PATH,
-  BOT_SYNC_CANDIDATES_ROUTE,
-  BOT_SYNC_FAILOVER_ROUTE,
-  BOT_SYNC_PAIR_ROUTE,
-  BOT_SYNC_PEER_WORK_ROUTE,
-  BOT_SYNC_ROUTE,
-  BOT_SYNC_STATUS_ROUTE,
-  BOT_SYNC_SYNC_NOW_ROUTE,
-  BOT_SYNC_UNPAIR_ROUTE,
-  BotSyncCandidatesResult,
-  BotSyncFailoverInput,
-  BotSyncPairInput,
-  BotSyncPeerWorkResponse,
-  BotSyncRequest,
-  BotSyncResult,
-  BotSyncStatus,
-  CommandId,
-  DEFAULT_MODEL,
-  EnvironmentId,
-  PeerLinkError,
-  ProviderInstanceId,
-  botThreadId,
-  type AuthEnvironmentScope,
-  type BotHaSummary,
-  type BotMessage,
-  type BotProposal,
-  type BotSyncedMessageReactions,
-  type BotSyncSkippedFile,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
@@ -50,15 +15,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
-import {
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpIncomingMessage,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+
 import { parse, type ParseError } from "jsonc-parser";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -85,6 +42,48 @@ import * as GitSync from "./botGitSync.ts";
 import * as ScheduledSync from "./botScheduledSync.ts";
 import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
 import * as WorkSync from "./botWorkSync.ts";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
+  BOT_SQLITE_PATH,
+  BOT_SYNC_CANDIDATES_ROUTE,
+  BOT_SYNC_FAILOVER_ROUTE,
+  BOT_SYNC_PAIR_ROUTE,
+  BOT_SYNC_PEER_WORK_ROUTE,
+  BOT_SYNC_ROUTE,
+  BOT_SYNC_STATUS_ROUTE,
+  BOT_SYNC_SYNC_NOW_ROUTE,
+  BOT_SYNC_UNPAIR_ROUTE,
+  BotSyncCandidatesResult,
+  BotSyncFailoverInput,
+  BotSyncPairInput,
+  BotSyncPeerWorkResponse,
+  BotSyncRequest,
+  BotSyncResult,
+  BotSyncStatus,
+  type BotHaSummary,
+  type BotMessage,
+  type BotProposal,
+  type BotSyncedMessageReactions,
+  type BotSyncSkippedFile,
+} from "@t3tools/contracts/botSync";
+import { CommandId, EnvironmentId, botThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { PeerLinkError } from "@t3tools/contracts/peerLink";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 const budget = 8 * 1024 * 1024;
 // A reaction reaches the other device within a few syncs, so only recent changes travel each time.

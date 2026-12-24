@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef, TurnItemId } from "@t3tools/contracts";
+
 import { msg, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Alert } from "react-native";
@@ -9,6 +9,8 @@ import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ReactToMessageContext } from "../threads/MessageReactions";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { TurnItemId } from "@t3tools/contracts/baseSchemas";
 
 /**
  * Lets the user react to the bot's messages, on a server that keeps reactions and with the grant

@@ -1,23 +1,5 @@
-import {
-  botThreadId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  RunId,
-  TurnItemId,
-  type BotPeerWorkSnapshot,
-  type BotSyncStatus,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ServerConfig,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -44,6 +26,27 @@ import {
   resolveBotSyncCandidates,
 } from "./botSync.ts";
 import type { ThreadStructure } from "./models.ts";
+import {
+  botThreadId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { BotPeerWorkSnapshot, BotSyncStatus } from "@t3tools/contracts/botSync";
+import type {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 describe("resolveBotTarget", () => {
   const laptop = EnvironmentId.make("environment-laptop");

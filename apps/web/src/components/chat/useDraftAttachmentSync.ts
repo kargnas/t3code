@@ -1,4 +1,3 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 
 import {
@@ -15,6 +14,8 @@ import {
   fileFitsUploadLimit,
 } from "./composerAttachmentFiles";
 import { serializeComposerImages } from "./composerImagePersistence";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /**
  * Keeps a draft's attachments uploaded and its images saved, for every composer that shows the

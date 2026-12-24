@@ -6,18 +6,7 @@ import {
   resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
-import {
-  FLOATING_BOT_CONTENT_INSETS,
-  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
-  type FloatingBotGesture,
-  type FloatingBotGlassFrame,
-  type FloatingBotInteractiveRect,
-  type FloatingBotResizeEdge,
-  type FloatingBotStash,
-  type OrchestrationV2TurnItem,
-  type ResponseContextRecord,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { AlertCircleIcon, BotIcon, XIcon } from "lucide-react";
@@ -134,6 +123,18 @@ import { SharedTooltipProvider, SharedTooltipTrigger } from "./ui/shared-tooltip
 import { Spinner } from "./ui/spinner";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { keybindingSearchAnchorId } from "./settings/settingsSearch";
+import {
+  FLOATING_BOT_CONTENT_INSETS,
+  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
+  type FloatingBotGesture,
+  type FloatingBotGlassFrame,
+  type FloatingBotInteractiveRect,
+  type FloatingBotResizeEdge,
+  type FloatingBotStash,
+} from "@t3tools/contracts/ipc";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const DRAG_THRESHOLD_PX = 3;
 const DRAG_BAR_HEIGHT_PX = 28;

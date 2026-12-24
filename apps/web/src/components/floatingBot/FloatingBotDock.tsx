@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/bot";
 import { deriveBotSyncPresentation } from "@t3tools/client-runtime/state/bot-sync";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+
 import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -40,6 +40,8 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /** The pointer handlers that make a dock's bare surface move the panel. */
 export type FloatingBotDockDragHandlers = Pick<

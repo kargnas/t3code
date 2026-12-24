@@ -12,28 +12,10 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EMPTY_THREAD_HISTORY_META } from "@t3tools/client-runtime/state/threads";
-import {
-  AuthStandardClientScopes,
-  BotCloseTodosError,
-  botThreadId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-  type AuthSessionState,
-  type BotTokenUsage,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -75,6 +57,28 @@ import { BotWorkSidebar } from "../BotWorkSidebar";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { toastManager } from "../ui/toast";
 import { FloatingBotWorkSidebar } from "./FloatingBotWorkSidebar";
+import { AuthStandardClientScopes, type AuthSessionState } from "@t3tools/contracts/auth";
+import { BotCloseTodosError } from "@t3tools/contracts/botSync";
+import {
+  botThreadId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { BotTokenUsage } from "@t3tools/contracts/botTokenUsage";
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const ENVIRONMENT_ID = EnvironmentId.make("env-floating-work-test");
 const BOT_THREAD_ID = botThreadId(ENVIRONMENT_ID);

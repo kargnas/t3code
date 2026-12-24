@@ -19,14 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { threadSupportsProviderHandoff } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  type ModelSelection,
-  type ProviderInstanceId,
-  type ScopedThreadRef,
-  type ServerProviderSkill,
-} from "@t3tools/contracts";
+
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   toKindScopedComposerContextId,
@@ -175,6 +168,12 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { FLOATING_BOT_DOCK_DRAG_CLASS, type FloatingBotDockDragHandlers } from "./FloatingBotDock";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 
 const EMPTY_PROVIDERS: ReadonlyArray<never> = [];
 const NO_SKILLS: ReadonlyArray<ServerProviderSkill> = [];

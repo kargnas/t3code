@@ -1,5 +1,5 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -7,6 +7,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { requireOptionalNativeModule } from "expo";
 import { type M, getMessages, mSource, msg } from "gt-react-native";
 import { Platform } from "react-native";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 interface ConnectionHoldModule {
   holdConnection?(title: string, text: string, holdMs: number): boolean;

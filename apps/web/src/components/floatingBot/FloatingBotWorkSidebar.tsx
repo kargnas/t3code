@@ -43,13 +43,7 @@ import {
   resolveSubagentPillSegment,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadSupportsProviderHandoff } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  AuthOrchestrationOperateScope,
-  hasAnyThreadDeliveryStatus,
-  type ModelSelection,
-  type ProviderInstanceId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+
 import {
   buildProviderOptionSelectionsFromDescriptors,
   createModelSelection,
@@ -128,6 +122,11 @@ import { FloatingBotWorkQuestionsTab } from "./FloatingBotWorkQuestionsTab";
 import { FloatingBotWorkTodosTab } from "./FloatingBotWorkTodosTab";
 import { FloatingBotWorkTokensTab } from "./FloatingBotWorkTokensTab";
 import { FloatingBotElapsedDuration, FloatingBotSegmentedBar } from "./floatingBotWorkPrimitives";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { hasAnyThreadDeliveryStatus } from "@t3tools/contracts/threadDeliveryStatus";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const EMPTY_PROVIDERS: ReadonlyArray<never> = [];
 const TAB_ORDER: ReadonlyArray<BotWorkTab> = ["coding", "questions", "todos"];

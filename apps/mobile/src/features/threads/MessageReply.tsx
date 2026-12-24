@@ -6,19 +6,12 @@ import {
   type BotReplySource,
 } from "@t3tools/client-runtime/message-reply";
 import { botMessageSourceId } from "@t3tools/client-runtime/state/bot-work";
-import {
-  isBotThreadId,
-  MessageId,
-  type EnvironmentId,
-  type ResponseContextRecord,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+
 import * as Haptics from "expo-haptics";
 import { type M, msg, useMessages } from "gt-react-native";
 import { createContext, use, useState } from "react";
 import { Pressable, View, type ColorValue, type DimensionValue } from "react-native";
-import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -28,6 +21,15 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { requestThreadMessageJump } from "./threadMessageJump";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import {
+  isBotThreadId,
+  MessageId,
+  type EnvironmentId,
+  type ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 
 /** Starts a reply in the conversation's composer; only the bot's conversation sets it. */
 export const StartReplyContext = createContext<((reply: ResponseContextRecord) => void) | null>(

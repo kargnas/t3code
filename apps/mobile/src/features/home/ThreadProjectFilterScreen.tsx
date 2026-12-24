@@ -7,7 +7,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
@@ -43,6 +43,7 @@ import {
   type ProjectPinState,
   type ThreadProjectFilterListItem,
 } from "./thread-project-filter";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 
 function ProjectFilterRow(props: {
   readonly scope: HomeProjectScope;

@@ -9,7 +9,7 @@ import {
   type BotTodoTree,
 } from "@t3tools/client-runtime/state/bot-work";
 import { runAtomCommand, settlePromise } from "@t3tools/client-runtime/state/runtime";
-import type { ContextMenuItem, ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
+
 import { getMessages, msg, part, plural } from "gt-react";
 
 import { newMessageId } from "../../lib/utils";
@@ -19,6 +19,8 @@ import { readThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { toastManager } from "../ui/toast";
 import { isBotTodoMessageMissing, type BotTodoMessageLinks } from "./BotTodoMessage";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const webBotTodoDeleteBatcher = createBotTodoDeleteBatcher({
   registry: appAtomRegistry,

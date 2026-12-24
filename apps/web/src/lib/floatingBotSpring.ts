@@ -1,17 +1,15 @@
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+
+import { effectiveShortcutsForCommand } from "../keybindings";
+import { surfaceShortcutKey } from "./surfaceShortcutKey";
 import type {
   FloatingBotContentSize,
   FloatingBotFeedMask,
   FloatingBotGlassFrame,
   FloatingBotGlassRect,
   FloatingBotInteractiveRect,
-  KeybindingShortcut,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
-
-import { isMacPlatform } from "@t3tools/shared/keybindings";
-
-import { effectiveShortcutsForCommand } from "../keybindings";
-import { surfaceShortcutKey } from "./surfaceShortcutKey";
+} from "@t3tools/contracts/ipc";
+import type { KeybindingShortcut, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 const FLOATING_BOT_EXPANDED_CONTENT_HEIGHT = 572;
 const FLOATING_BOT_EXPANDED_EXTRA_HEIGHT = 236;

@@ -1,10 +1,10 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as BotMessageReactions from "../../../orchestration-v2/BotMessageReactions.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { MessageToolkit } from "./tools.ts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 
 const NO_MESSAGE_TO_REACT_TO = {
   turn_start:

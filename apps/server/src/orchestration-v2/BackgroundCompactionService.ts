@@ -1,13 +1,13 @@
 import {
-  isBotThreadId,
-  type OrchestrationV2DomainEvent,
   type ProviderSessionId,
   type ProviderThreadId,
   type ProviderTurnId,
   type RunAttemptId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  isBotThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

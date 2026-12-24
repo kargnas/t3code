@@ -4,11 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import {
-  BotCloseTodosError,
-  type BotCloseTodosInput,
-  type BotCloseTodosResult,
-} from "@t3tools/contracts";
+
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,6 +14,11 @@ import * as Schema from "effect/Schema";
 
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { checkDirectory } from "./botDocuments.ts";
+import {
+  BotCloseTodosError,
+  type BotCloseTodosInput,
+  type BotCloseTodosResult,
+} from "@t3tools/contracts/botSync";
 
 const TODO_CLOSED_QUESTION_REASON = "연결된 할 일이 닫혔습니다.";
 const isBotCloseTodosError = Schema.is(BotCloseTodosError);

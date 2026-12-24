@@ -1,13 +1,3 @@
-import {
-  botThreadId,
-  EnvironmentId,
-  EventId,
-  MessageId,
-  type OrchestrationV2DomainEvent,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
 import { shownBotMessageReactions } from "@t3tools/shared/botMessageReactions";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -16,17 +6,23 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  makePersistenceLayers,
-  makeRun,
-  makeThread,
-  runEvent,
-} from "../../testkit/PersistenceFixtures.ts";
+import { makeRun, makeThread, runEvent } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as BotMessageReactions from "./BotMessageReactions.ts";
 import * as EventSink from "./EventSink.ts";
 import { importedMessageEvents } from "./importedHistory.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import {
+  botThreadId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 
 const threadId = botThreadId(EnvironmentId.make("env-reactions"));
 

@@ -1,9 +1,11 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { botMessageSourceId } from "@t3tools/client-runtime/state/bot-work";
-import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
+
 import { create } from "zustand";
 
 import { revealThreadPopout } from "./threadPopoutStore";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /** A message the bot's conversation scrolls to and rings, asked for by a question, a to-do or a reply. */
 export interface BotMessageJump {

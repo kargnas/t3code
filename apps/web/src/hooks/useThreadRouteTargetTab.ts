@@ -1,12 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
-import type { ScopedProjectRef, ServerConfig } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useProject, useQuietThreadShell } from "../state/entities";
 import { serverEnvironment } from "../state/server";
 import type { ThreadRouteTarget } from "../threadRoutes";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
 
 const NO_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null).pipe(
   Atom.withLabel("project-thread-list-tab:no-config"),

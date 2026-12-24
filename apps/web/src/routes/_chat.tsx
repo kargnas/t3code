@@ -1,5 +1,5 @@
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
-import { isBotThreadId } from "@t3tools/contracts";
+
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { Activity, useLayoutEffect, useState } from "react";
 
@@ -13,7 +13,7 @@ import {
   type ThreadTabViews,
 } from "../components/sidebar/threadTabMemory";
 import { SidebarInset } from "../components/ui/sidebar";
-import { resolveThreadRouteTarget } from "../threadRoutes";
+import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import {
@@ -23,7 +23,8 @@ import {
 import { useThreadRouteTargetTab } from "../hooks/useThreadRouteTargetTab";
 import { cn } from "../lib/utils";
 import { useUiStateStore } from "../uiStateStore";
-import type { ThreadRouteTarget } from "../threadRoutes";
+
+import { isBotThreadId } from "@t3tools/contracts/baseSchemas";
 
 const THREAD_LIST_TABS = ["projects", "no-project"] as const satisfies readonly ThreadListTab[];
 

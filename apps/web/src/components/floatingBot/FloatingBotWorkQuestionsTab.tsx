@@ -4,7 +4,7 @@ import {
   type BotQuestion,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -25,6 +25,7 @@ import {
   FloatingBotWorkSectionHeader,
   FloatingBotWorkShowMore,
 } from "./floatingBotWorkPrimitives";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /**
  * Modeled on mobile's `BotQuestionsPage`: Waiting / Sent / collapsible Closed sections, jumping to

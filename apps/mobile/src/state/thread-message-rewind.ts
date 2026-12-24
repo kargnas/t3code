@@ -1,10 +1,3 @@
-import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  type EnvironmentId,
-  type MessageId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   deriveMessageRevertTargets,
@@ -40,6 +33,9 @@ import { getQueuedRunEdit } from "./queued-run-edit";
 import { threadOutboxManager } from "./thread-outbox";
 import { rewindingThreadKeysAtom, sendingThreadKeysAtom } from "./thread-composer-operations";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, type EnvironmentId, type MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 function readRewindTarget(threadRef: ScopedThreadRef, messageId: MessageId) {
   const key = scopedThreadKey(threadRef);

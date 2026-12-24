@@ -11,7 +11,7 @@ import {
   type BotTodoHeldClose,
   type BotTodoTree,
 } from "@t3tools/client-runtime/state/bot-work";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
   CheckCheckIcon,
@@ -48,6 +48,7 @@ import { openBotTodoContextMenu } from "./BotTodoDelete";
 import { ShowBotTodoMessageButton, type BotTodoMessageLinks } from "./BotTodoMessage";
 import { BotTodoSwipeRow } from "./BotTodoSwipeRow";
 import { BotTodoTimes } from "./BotTodoTimes";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /** The bot pane's sidebar, or the floating bot's smaller and translucent one. */
 const LOOKS = {

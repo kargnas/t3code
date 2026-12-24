@@ -30,12 +30,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
   CircleCheckIcon,
@@ -71,6 +66,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 
 const NO_BOT_WORKSPACE_ROOT = Atom.make<string | null>(null);
 const NO_BOT_FILE_REVISION = Atom.make(0);

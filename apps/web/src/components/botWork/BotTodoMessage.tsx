@@ -3,7 +3,7 @@ import {
   findBotTodoMessage,
   type BotTodo,
 } from "@t3tools/client-runtime/state/bot-work";
-import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
+
 import { useGT } from "gt-react";
 import { MessageSquareTextIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -19,6 +19,8 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { useBotFileRevision } from "./BotQuestions";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 export interface BotTodoMessageLinks {
   /** The to-do whose message is being looked for, or null. */

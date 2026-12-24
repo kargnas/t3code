@@ -4,17 +4,7 @@ import {
   messageReplyOpening,
   responseContextRecord,
 } from "@t3tools/client-runtime/message-reply";
-import {
-  type BotMessageReaction,
-  botThreadId,
-  type EnvironmentId,
-  isBotThreadId,
-  MessageId,
-  type OrchestrationV2TurnItem,
-  type ResponseContextRecord,
-  type ScopedThreadRef,
-  type TurnItemId,
-} from "@t3tools/contracts";
+
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { T, useGT } from "gt-react";
 import { ReplyIcon, XIcon } from "lucide-react";
@@ -40,6 +30,17 @@ import {
   useReactToBotMessage,
 } from "./MessageReactions";
 import { TimelineRowCtx } from "./timelineRowContext";
+import {
+  type BotMessageReaction,
+  botThreadId,
+  type EnvironmentId,
+  isBotThreadId,
+  MessageId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /** A message of the bot's conversation that a reply can be about. */
 export interface ReplyableMessage {

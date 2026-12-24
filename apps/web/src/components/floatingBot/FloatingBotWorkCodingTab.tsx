@@ -25,7 +25,7 @@ import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import type { BotSyncedCodingAgent, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+
 import { useRouter } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { useGT, useMessages } from "gt-react";
@@ -61,6 +61,9 @@ import {
   FloatingBotWorkShowMore,
   formatFloatingBotModelName,
 } from "./floatingBotWorkPrimitives";
+import type { BotSyncedCodingAgent } from "@t3tools/contracts/botSync";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const isoOf = (value: DateTime.Utc | null) => (value === null ? null : DateTime.formatIso(value));
 

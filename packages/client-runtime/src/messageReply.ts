@@ -1,10 +1,3 @@
-import type {
-  ComposerContextRecord,
-  EnvironmentId,
-  OrchestrationMessageContext,
-  ResponseContextRecord,
-  ThreadId,
-} from "@t3tools/contracts";
 import {
   type AssistantTextSelector,
   createAssistantTextSelector,
@@ -29,6 +22,12 @@ import {
   type BotHistorySource,
   type BotMessageSearch,
 } from "./state/botHistorySearch.ts";
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+  ResponseContextRecord,
+} from "@t3tools/contracts/composerContext";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const REPLY_LABEL_MAX_CHARS = 64;
 /** How much of a message a reply carries: enough to recognise it, not to resend it. */

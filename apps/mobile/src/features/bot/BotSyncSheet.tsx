@@ -12,12 +12,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  AuthOrchestrationOperateScope,
-  type BotSyncCandidate,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+
 import { useNavigation } from "@react-navigation/native";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -41,6 +36,9 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { openSettings } from "../settings/settings-navigation";
+import { AuthAccessWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { BotSyncCandidate } from "@t3tools/contracts/botSync";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 function formatAgeLabel(
   gt: ReturnType<typeof useGT>,

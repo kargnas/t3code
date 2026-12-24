@@ -1,10 +1,3 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type BotPeerWorkSnapshot,
-  type BotTokenUsage,
-  type BotTokenUsageItem,
-} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -13,6 +6,9 @@ import {
   botTokenUsageFromPeerSnapshot,
   mergeBotTokenUsages,
 } from "./botTokenUsage.ts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BotPeerWorkSnapshot } from "@t3tools/contracts/botSync";
+import type { BotTokenUsage, BotTokenUsageItem } from "@t3tools/contracts/botTokenUsage";
 
 const totals = (input: number, cacheRead: number, cacheWrite: number, output: number) => ({
   uncachedInputTokens: input,

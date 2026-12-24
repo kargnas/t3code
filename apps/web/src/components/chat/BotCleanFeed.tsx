@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+
 import { T, useGT } from "gt-react";
 import { BellRingIcon } from "lucide-react";
 import { createContext, type ComponentProps, type RefObject, use, useRef } from "react";
@@ -16,6 +16,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import type { ThreadTimeline } from "./ThreadTimeline";
 import { PendingApprovalCard } from "./TimelinePendingApprovalRow";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
 const ignore = () => {};
 

@@ -1,10 +1,3 @@
-import {
-  BotBranch,
-  BotProposal,
-  botThreadId,
-  type BotMessage,
-  type EnvironmentId,
-} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -12,6 +5,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { digest, sensitive } from "./botDocuments.ts";
+import { BotBranch, BotProposal, type BotMessage } from "@t3tools/contracts/botSync";
+import { botThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 export type Negotiate = (prompt: string) => Effect.Effect<BotProposal, Error>;
 const queue = Schema.fromJsonString(Schema.Array(BotBranch));
