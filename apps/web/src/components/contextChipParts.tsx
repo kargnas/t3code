@@ -1,6 +1,14 @@
 import type { EnvironmentId, ProjectId, PullRequestContextMetadata } from "@t3tools/contracts";
+import { todoIdOfContextId } from "@t3tools/shared/composerContextReferences";
 import { useGT } from "gt-react";
-import { CircleDashedIcon, FilmIcon, ImageIcon, PaperclipIcon, RefreshCwIcon } from "lucide-react";
+import {
+  CircleDashedIcon,
+  FilmIcon,
+  ImageIcon,
+  ListTodoIcon,
+  PaperclipIcon,
+  RefreshCwIcon,
+} from "lucide-react";
 import { type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 
 import { PULL_REQUEST_STATE_PRESENTATION } from "~/components/pullRequest/pullRequestIcons";
@@ -240,6 +248,25 @@ export function FileChip(props: {
       }
       label={props.tooltip}
       className="whitespace-pre-wrap"
+    />
+  );
+}
+
+/** A mentioned to-do of the bot's list. Its reference names all of it, so no record is looked up. */
+export function TodoContextChip(props: {
+  label: string;
+  contextId: string;
+  copyMarkdown?: string;
+}) {
+  const gt = useGT();
+  return (
+    <ContextChipShell
+      kind="mention"
+      icon={<ListTodoIcon />}
+      label={props.label}
+      aria-label={gt`To-do, ${{ label: props.label }}`}
+      data-markdown-copy={props.copyMarkdown}
+      tooltip={todoIdOfContextId(props.contextId) ?? undefined}
     />
   );
 }

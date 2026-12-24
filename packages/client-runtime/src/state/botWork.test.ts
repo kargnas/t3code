@@ -71,7 +71,6 @@ import {
   findReviewBotTodo,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
-  formatBotTodoMention,
   groupBotAgentsByRepository,
   isBotDeletedTodosMessage,
   isBotLaunchedThread,
@@ -2171,27 +2170,17 @@ describe("bot review to-do closing", () => {
     ]);
   });
 
-  it("formats and appends bot to-do mentions cleanly without duplicating existing mentions", () => {
+  it("mentions a to-do as one context reference, once per to-do", () => {
     const single = { id: "todo-fix-1", title: "  Fix   login bug \n" };
     const group = { id: "rg-cleanup", title: "PR #137 cleanup items" };
+    const chip = "[Fix login bug](t3-context://v1/todo/todo_todo-fix-1)";
 
-    expect(formatBotTodoMention(single)).toBe("[todo-fix-1] Fix login bug");
-    expect(formatBotTodoMention({ id: "todo-empty", title: "   " })).toBe("[todo-empty]");
-
-    expect(appendBotTodoMention("", single)).toBe("[todo-fix-1] Fix login bug ");
-    expect(appendBotTodoMention("이거 확인해줘", single)).toBe(
-      "이거 확인해줘\n[todo-fix-1] Fix login bug ",
+    expect(appendBotTodoMention("", single)).toBe(`${chip} `);
+    expect(appendBotTodoMention("이거 확인해줘", single)).toBe(`이거 확인해줘 ${chip} `);
+    expect(appendBotTodoMention(`${chip} `, group)).toBe(
+      `${chip} [PR #137 cleanup items](t3-context://v1/todo/todo_rg-cleanup) `,
     );
-    expect(appendBotTodoMention("[todo-fix-1] Fix login bug ", group)).toBe(
-      "[todo-fix-1] Fix login bug\n[rg-cleanup] PR #137 cleanup items ",
-    );
-    // Re-mentioning the same item does not duplicate it.
-    expect(appendBotTodoMention("[todo-fix-1] Fix login bug ", single)).toBe(
-      "[todo-fix-1] Fix login bug ",
-    );
-    expect(appendBotTodoMention("[todo-fix-1] Fix login bug", single)).toBe(
-      "[todo-fix-1] Fix login bug ",
-    );
+    expect(appendBotTodoMention(`${chip} 확인`, single)).toBe(`${chip} 확인`);
   });
 });
 

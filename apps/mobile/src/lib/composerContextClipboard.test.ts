@@ -327,6 +327,16 @@ describe("rewind content preparation", () => {
       ),
     ).rejects.toThrow("missing bytes");
   });
+  it("restores a to-do mention, which travels without a record", async () => {
+    const text = "[Fix login](t3-context://v1/todo/todo_todo-fix-1) do it";
+    const result = await prepareRewindComposerContent(
+      { text, context: undefined, attachments: [] },
+      EnvironmentId.make("source"),
+      { attachments: [], context: undefined },
+      new AbortController().signal,
+    );
+    expect(result.text).toBe(text);
+  });
   it("preflights context limits before downloading", async () => {
     await expect(
       prepareRewindComposerContent(

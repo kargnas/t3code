@@ -141,6 +141,8 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
   formatComposerContextReference,
+  isTodoContextKind,
+  todoIdOfContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
@@ -3886,11 +3888,14 @@ function UserMessageContent(props: UserMessageContentProps) {
   const body = splitUserMessageFileQuotes(liveText, props.context?.records);
   const { text, secrets } = linkPastedSecretReferences(
     replaceComposerContextReferences(body.text, (ref) => {
-      const available = props.context?.records.some((record) => record.contextId === ref.contextId);
+      const available =
+        isTodoContextKind(ref.kind) ||
+        props.context?.records.some((record) => record.contextId === ref.contextId);
       const label = available
         ? displayLabel(ref.label, ref.contextId)
         : gt`${{ label: ref.label }} (unavailable)`;
-      return `[${label}](t3-context://v1/${ref.kind}/${ref.contextId})`;
+      // The label is literal text, and Markdown would read a `<tag>` in it as HTML and drop it.
+      return `[${label.replace(/</g, "\\<")}](t3-context://v1/${ref.kind}/${ref.contextId})`;
     }),
   );
   const onLinkPress = (href: string) => {
@@ -3900,6 +3905,13 @@ function UserMessageContent(props: UserMessageContentProps) {
       const secret = secrets[Number(reference.contextId)];
       if (secret)
         Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, messages));
+      return;
+    }
+    if (isTodoContextKind(reference.kind)) {
+      const mention = collectComposerContextReferences(body.text).find(
+        (ref) => ref.contextId === reference.contextId,
+      );
+      if (mention) Dialog.alert(mention.label, todoIdOfContextId(mention.contextId) ?? undefined);
       return;
     }
     const record = props.context?.records.find(
@@ -3942,8 +3954,8 @@ function UserMessageContent(props: UserMessageContentProps) {
             const reference = parseComposerContextHref(href);
             if (!reference)
               return props.linkHandlers.fileContextMenu(href, checkpoints, props.reply);
-            // A saved key has nothing to open or copy beyond its name.
-            if (reference.kind === "secret") return undefined;
+            // A saved key and a to-do have nothing to open or copy beyond their names.
+            if (reference.kind === "secret" || isTodoContextKind(reference.kind)) return undefined;
             const record = props.context?.records.find(
               (item) => item.contextId === reference.contextId,
             );
