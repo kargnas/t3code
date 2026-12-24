@@ -359,6 +359,8 @@ const SAMPLE_TODOS_JSON = JSON.stringify([
     text: "Confirm width resize and CSS backdrop fallback on Windows.",
     status: "doing",
     dueAt: null,
+    createdAt: "2020-01-01T00:00:00.000Z",
+    workedAt: "2020-01-02T00:00:00.000Z",
   },
   {
     id: "todo-review-group",
@@ -751,6 +753,8 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   // To-dos tab shows Open, Waiting for review (3-level nested review group + Close all), and auto-closed badge in Closed
   await userEvent.click(screen.getByRole("tab", { name: /To-dos · 2/ }));
   await expect.element(screen.getByText("Verify Windows glass fallback")).toBeVisible();
+  await expect.element(screen.getByText(/^Added \d+d ago$/)).toBeVisible();
+  await expect.element(screen.getByText(/^Worked \d+d ago$/)).toBeVisible();
   await expect.element(screen.getByText("PR #137 cleanup items")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Close all 2", exact: true }))
