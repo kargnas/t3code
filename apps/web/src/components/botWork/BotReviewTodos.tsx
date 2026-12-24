@@ -553,6 +553,7 @@ function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed
             {renderRuns?.(todo.id)}
           </>
         ) : null}
+        <BotTodoTimes todo={todo} className={style.small} />
         <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
           <span
             className={cn("flex min-w-0 items-center gap-1.5 text-muted-foreground", style.small)}
@@ -580,7 +581,6 @@ function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed
                     })`Group of ${{ count }}`}
             </span>
           </span>
-          <BotTodoTimes todo={todo} className={style.small} />
           {count > 1 ? (
             <span className="ms-auto flex">
               <BulkClose rowKey={node.key} title={todo.title} todoIds={closeIds} />
