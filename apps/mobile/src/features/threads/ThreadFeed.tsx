@@ -3894,7 +3894,8 @@ function UserMessageContent(props: UserMessageContentProps) {
       const label = available
         ? displayLabel(ref.label, ref.contextId)
         : gt`${{ label: ref.label }} (unavailable)`;
-      return `[${label}](t3-context://v1/${ref.kind}/${ref.contextId})`;
+      // The label is literal text, and Markdown would read a `<tag>` in it as HTML and drop it.
+      return `[${label.replace(/</g, "\\<")}](t3-context://v1/${ref.kind}/${ref.contextId})`;
     }),
   );
   const onLinkPress = (href: string) => {
