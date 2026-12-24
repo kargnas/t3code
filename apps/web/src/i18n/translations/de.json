@@ -8645,6 +8645,7 @@
   "235efc13ab0959f1": [["kind"], " ", ["label"], " öffnen: ", ["title"]],
   "da60b023e109ece8": ["Bildanhang, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Bildanhang, ", ["name"], ", ", ["size"]],
+  "0c1727ec13997ce8": ["To-do, ", ["label"]],
   "c8cd74c7315ff2e9": ["Nicht verfügbarer Kontext, ", ["label"]],
   "37f1cbba3275d771": "Diese Installation verwendet die richtige Architektur.",
   "0a9ab095e055f9f1": "Dieser Mac hat Apple Silicon, aber T3 Code läuft noch als Intel-Build unter Rosetta. Lade das verfügbare Update herunter, um zum nativen Apple-Silicon-Build zu wechseln.",

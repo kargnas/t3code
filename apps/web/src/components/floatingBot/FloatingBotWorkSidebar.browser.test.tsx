@@ -771,8 +771,8 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   }
   expect(levels).toBe(3);
 
-  // Right-clicking a Waiting for review item offers "Mention this", which inserts a mention into
-  // the bot composer without sending a message or closing the item.
+  // Right-clicking a Waiting for review item offers "Mention this", which inserts a mention chip
+  // into the bot composer without sending a message or closing the item.
   leafButton
     .element()
     .dispatchEvent(
@@ -781,7 +781,7 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   await expect.element(page.getByRole("menuitem", { name: "Mention this" })).toBeVisible();
   await userEvent.click(page.getByRole("menuitem", { name: "Mention this" }));
   expect(useComposerDraftStore.getState().getComposerDraft(fixture.botRef)?.prompt ?? "").toBe(
-    "[todo-review-2] Unify bot token rollup helpers ",
+    "[Unify bot token rollup helpers](t3-context://v1/todo/todo_todo-review-2) ",
   );
   expect(onFocusComposer).toHaveBeenCalledTimes(1);
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
@@ -795,7 +795,7 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   await expect.element(page.getByRole("menuitem", { name: "Mention this" })).toBeVisible();
   await userEvent.click(page.getByRole("menuitem", { name: "Mention this" }));
   expect(useComposerDraftStore.getState().getComposerDraft(fixture.botRef)?.prompt ?? "").toBe(
-    "[todo-review-2] Unify bot token rollup helpers\n[todo-review-group] PR #137 cleanup items ",
+    "[Unify bot token rollup helpers](t3-context://v1/todo/todo_todo-review-2) [PR #137 cleanup items](t3-context://v1/todo/todo_todo-review-group) ",
   );
   expect(onFocusComposer).toHaveBeenCalledTimes(2);
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
@@ -886,7 +886,7 @@ it("closes the whole review section with a way back, and sends it when the page 
   await expect.element(page.getByRole("menuitem", { name: "Mention this" })).toBeVisible();
   await userEvent.click(page.getByRole("menuitem", { name: "Mention this" }));
   expect(useComposerDraftStore.getState().getComposerDraft(fixture.botRef)?.prompt ?? "").toBe(
-    "[todo-review-group] PR #137 cleanup items ",
+    "[PR #137 cleanup items](t3-context://v1/todo/todo_todo-review-group) ",
   );
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
 

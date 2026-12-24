@@ -13,7 +13,11 @@ import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  isTodoContextKind,
+  todoIdOfContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { resolveComposerChipRange } from "@t3tools/shared/composerInlineTokens";
 import {
   collectAssistantCitations,
@@ -308,6 +312,11 @@ export function ComposerEditor({
           const [secret] = pastedSecretReferenceFiles(selection.source);
           if (secret) {
             Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
+            return;
+          }
+          const [mention] = collectComposerContextReferences(selection.source);
+          if (mention && isTodoContextKind(mention.kind)) {
+            Dialog.alert(mention.label, todoIdOfContextId(mention.contextId) ?? undefined);
             return;
           }
           const model = enrichedModelReference(selection.source, models);
