@@ -68,7 +68,7 @@ const EMOTION_ICON: Readonly<Record<Exclude<BotEmotionLabel, "neutral">, AppSymb
   thinking: "ellipsis.bubble",
   surprised: "bolt",
   concerned: "exclamationmark.triangle",
-  sad: "cloud.rain",
+  sad: "cloud",
   apologetic: "exclamationmark.circle",
 };
 

@@ -42,7 +42,6 @@ import IconCheck from "@tabler/icons-react-native/IconCheck";
 import IconChecklist from "@tabler/icons-react-native/IconChecklist";
 import IconChecks from "@tabler/icons-react-native/IconChecks";
 import IconCloud from "@tabler/icons-react-native/IconCloud";
-import IconCloudRain from "@tabler/icons-react-native/IconCloudRain";
 import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
 import IconChevronLeft from "@tabler/icons-react-native/IconChevronLeft";
 import IconChevronRight from "@tabler/icons-react-native/IconChevronRight";
@@ -233,7 +232,6 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   tag: IconTag,
   ticket: IconTicket,
   cloud: IconCloud,
-  "cloud.rain": IconCloudRain,
   cube: IconBox,
   "chevron.down": IconChevronDown,
   "character.cursor.ibeam": IconCursorText,
