@@ -5,6 +5,7 @@ import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
   botQuestionAnswersSendingAtom,
+  botQuestionDismissal,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionKey,
@@ -15,7 +16,6 @@ import {
   botTodoFileRevisionAtom,
   droppedBotAnswerKeys,
   findBotQuestionMessage,
-  isDeclinedBotQuestion,
   pendingBotQuestionDrafts,
   sendBotQuestionAnswers,
   withoutBotAnswersSent,
@@ -42,6 +42,7 @@ import {
   CircleHelpIcon,
   CirclePauseIcon,
   CircleXIcon,
+  EyeOffIcon,
   MessageSquareTextIcon,
   SendIcon,
 } from "lucide-react";
@@ -241,6 +242,7 @@ export function useBotQuestionAnswers(input: {
     unlock,
     send: () => send(answers),
     decline: (question: BotQuestion) => send([{ question, declined: true }]),
+    ignore: (question: BotQuestion) => send([{ question, ignored: true }]),
   };
 }
 
@@ -432,6 +434,44 @@ function ShowMessageButton({ link }: { readonly link: QuestionMessageLink }) {
   );
 }
 
+/** One way to set a question aside, with a tooltip that tells it from the other two. */
+function QuestionAction({
+  label,
+  hint,
+  questionTextId,
+  disabled,
+  onClick,
+}: {
+  readonly label: string;
+  readonly hint: string;
+  readonly questionTextId: string;
+  readonly disabled: boolean;
+  readonly onClick: () => void;
+}) {
+  const hintId = useId();
+  return (
+    <>
+      <SharedTooltipTrigger
+        label={hint}
+        render={
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-describedby={`${questionTextId} ${hintId}`}
+            disabled={disabled}
+            onClick={onClick}
+          />
+        }
+      >
+        {label}
+      </SharedTooltipTrigger>
+      <span id={hintId} className="sr-only">
+        {hint}
+      </span>
+    </>
+  );
+}
+
 /** The bot's number for a question, which its messages cite (`#12`). */
 function QuestionText({ question }: { readonly question: BotQuestion }) {
   return (
@@ -563,23 +603,29 @@ export function PendingQuestionRow({
               <span className="me-auto text-2xs text-muted-foreground tabular-nums">
                 <RelativeTimeLabel timestamp={question.askedAt} />
               </span>
-              <Button
-                size="xs"
-                variant="ghost"
+              <QuestionAction
+                label={gt`Answer later`}
+                hint={gt`Keeps the question open and leaves it out of the next send.`}
+                questionTextId={textId}
                 disabled={disabled}
                 onClick={() => onChange({ skipped: true })}
-              >
-                {gt`Answer later`}
-              </Button>
-              <Button
-                size="xs"
-                variant="ghost"
-                aria-describedby={textId}
-                disabled={disabled}
-                onClick={() => void answers.decline(question)}
-              >
-                {gt({ context: "decline a bot question" })`Decline`}
-              </Button>
+              />
+              <span className="flex max-w-full flex-wrap justify-end gap-1.5">
+                <QuestionAction
+                  label={gt({ context: "ignore a bot question" })`Ignore`}
+                  hint={gt`Closes the question without an answer. Nothing is approved or declined, and the bot will not ask it again.`}
+                  questionTextId={textId}
+                  disabled={disabled}
+                  onClick={() => void answers.ignore(question)}
+                />
+                <QuestionAction
+                  label={gt({ context: "decline a bot question" })`Decline`}
+                  hint={gt`Declines what the bot suggests and closes the question.`}
+                  questionTextId={textId}
+                  disabled={disabled}
+                  onClick={() => void answers.decline(question)}
+                />
+              </span>
             </span>
           </>
         )}
@@ -600,7 +646,8 @@ export function ClosedQuestionRow({
 }) {
   const gt = useGT();
   const cancelled = question.status === "cancelled";
-  const Icon = cancelled ? CircleXIcon : CircleCheckIcon;
+  const dismissal = botQuestionDismissal(question);
+  const Icon = dismissal === "ignored" ? EyeOffIcon : cancelled ? CircleXIcon : CircleCheckIcon;
   return (
     <li className="flex list-none items-start gap-2 px-2 py-1.5">
       <span className={cn("flex shrink-0 items-center", compact ? "h-4" : "h-5")}>
@@ -621,15 +668,17 @@ export function ClosedQuestionRow({
         </span>
         <span className="flex min-w-0 items-start gap-1.5 text-2xs text-muted-foreground">
           <span className="min-w-0 flex-1 wrap-anywhere">
-            {isDeclinedBotQuestion(question)
+            {dismissal === "declined"
               ? gt({ context: "the user declined a bot question" })`Declined`
-              : cancelled
-                ? question.closeReason === null
-                  ? gt`Cancelled`
-                  : gt`Cancelled: ${{ reason: question.closeReason }}`
-                : question.answer === null
-                  ? gt`Answered`
-                  : gt`Answer: ${{ answer: question.answer }}`}
+              : dismissal === "ignored"
+                ? gt({ context: "the user ignored a bot question" })`Ignored`
+                : cancelled
+                  ? question.closeReason === null
+                    ? gt`Cancelled`
+                    : gt`Cancelled: ${{ reason: question.closeReason }}`
+                  : question.answer === null
+                    ? gt`Answered`
+                    : gt`Answer: ${{ answer: question.answer }}`}
           </span>
           <span className="shrink-0 tabular-nums">
             <RelativeTimeLabel timestamp={question.resolvedAt ?? question.askedAt} />

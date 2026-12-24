@@ -6,6 +6,7 @@ import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
   botQuestionAnswersSendingAtom,
+  botQuestionDismissal,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionKey,
@@ -15,7 +16,6 @@ import {
   botQuestionsWaiting,
   botTodoFileRevisionAtom,
   droppedBotAnswerKeys,
-  isDeclinedBotQuestion,
   pendingBotQuestionDrafts,
   sendBotQuestionAnswers,
   withoutBotAnswersSent,
@@ -260,6 +260,7 @@ export function useBotQuestionAnswers(input: {
     unlock,
     send: () => send(answers),
     decline: (question: BotQuestion) => send([{ question, declined: true }]),
+    ignore: (question: BotQuestion) => send([{ question, ignored: true }]),
   };
 }
 
@@ -505,16 +506,28 @@ export function PendingBotQuestionRow(props: {
               <Button
                 tone="text"
                 label={gt`Answer later`}
+                accessibilityHint={gt`Keeps the question open and leaves it out of the next send.`}
                 disabled={disabled}
                 onPress={() => onChange({ skipped: true })}
               />
-              <Button
-                tone="text"
-                label={gt({ context: "decline a bot question" })`Decline`}
-                accessibilityLabel={gt`Decline question #${{ id: key }}`}
-                disabled={disabled}
-                onPress={() => void answers.decline(question)}
-              />
+              <View className="max-w-full flex-row flex-wrap justify-end gap-y-1">
+                <Button
+                  tone="text"
+                  label={gt({ context: "ignore a bot question" })`Ignore`}
+                  accessibilityLabel={gt`Ignore question #${{ id: key }}`}
+                  accessibilityHint={gt`Closes the question without an answer. Nothing is approved or declined, and the bot will not ask it again.`}
+                  disabled={disabled}
+                  onPress={() => void answers.ignore(question)}
+                />
+                <Button
+                  tone="text"
+                  label={gt({ context: "decline a bot question" })`Decline`}
+                  accessibilityLabel={gt`Decline question #${{ id: key }}`}
+                  accessibilityHint={gt`Declines what the bot suggests and closes the question.`}
+                  disabled={disabled}
+                  onPress={() => void answers.decline(question)}
+                />
+              </View>
             </View>
           </>
         )}
@@ -531,12 +544,19 @@ export function ClosedBotQuestionRow(props: {
   const { question } = props;
   const gt = useGT();
   const cancelled = question.status === "cancelled";
+  const dismissal = botQuestionDismissal(question);
 
   return (
     <View className="flex-row gap-3 py-3">
       <View className="h-5 justify-center">
         <SymbolView
-          name={cancelled ? "slash.circle" : "checkmark.circle.fill"}
+          name={
+            dismissal === "ignored"
+              ? "eye.slash"
+              : cancelled
+                ? "slash.circle"
+                : "checkmark.circle.fill"
+          }
           size={16}
           tintColorClassName={cancelled ? "accent-icon-subtle" : "accent-adaptive-emerald-600-400"}
         />
@@ -559,15 +579,17 @@ export function ClosedBotQuestionRow(props: {
         {props.messageLink?.missing ? <MessageMissing /> : null}
         <View className="flex-row items-start justify-between gap-2">
           <Text textRole="label" className="min-w-0 flex-1 text-foreground-muted">
-            {isDeclinedBotQuestion(question)
+            {dismissal === "declined"
               ? gt({ context: "the user declined a bot question" })`Declined`
-              : cancelled
-                ? question.closeReason === null
-                  ? gt`Cancelled`
-                  : gt`Cancelled: ${{ reason: question.closeReason }}`
-                : question.answer === null
-                  ? gt`Answered`
-                  : gt`Answer: ${{ answer: question.answer }}`}
+              : dismissal === "ignored"
+                ? gt({ context: "the user ignored a bot question" })`Ignored`
+                : cancelled
+                  ? question.closeReason === null
+                    ? gt`Cancelled`
+                    : gt`Cancelled: ${{ reason: question.closeReason }}`
+                  : question.answer === null
+                    ? gt`Answered`
+                    : gt`Answer: ${{ answer: question.answer }}`}
           </Text>
           <Text textRole="label" className="shrink-0 tabular-nums text-foreground-muted">
             <RelativeTime timestamp={question.resolvedAt ?? question.askedAt} />
