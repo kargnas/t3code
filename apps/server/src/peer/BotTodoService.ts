@@ -40,6 +40,8 @@ interface SqliteTodoRow {
   readonly auto_closed: number | null;
   readonly auto_close_reason: string | null;
   readonly review_group: number | null;
+  readonly created_at: string | null;
+  readonly worked_at: string | null;
 }
 
 interface SqliteQuestionRow {
@@ -183,6 +185,8 @@ function shownSqliteTodo(row: SqliteTodoRow): Record<string, unknown> {
     if (row.auto_close_reason !== null) item.autoCloseReason = row.auto_close_reason;
   }
   if (row.review_group === 1) item.reviewGroup = true;
+  if (row.created_at !== null) item.createdAt = row.created_at;
+  if (row.worked_at !== null) item.workedAt = row.worked_at;
   return item;
 }
 
@@ -228,6 +232,8 @@ function closeTodosInSqlite(
         hasColumn("auto_closed") ? "auto_closed" : "NULL AS auto_closed",
         hasColumn("auto_close_reason") ? "auto_close_reason" : "NULL AS auto_close_reason",
         hasColumn("review_group") ? "review_group" : "NULL AS review_group",
+        hasColumn("created_at") ? "created_at" : "NULL AS created_at",
+        hasColumn("worked_at") ? "worked_at" : "NULL AS worked_at",
       ].join(", ");
 
       const readAllRows = () =>

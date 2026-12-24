@@ -30,6 +30,7 @@ import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
+import { BotTodoTimeLabelsRow, BotTodoTimes, useBotTodoTimeLabels } from "./BotTodoTimes";
 import { botTodoRowDismissalKey } from "./botTodoClose";
 
 /** Where a tree line runs, from the left edge of the rows it holds. */
@@ -589,6 +590,8 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
             </View>
           ) : null}
         </View>
+        {/* Under the count, which the text button above reaches with its hit slop. */}
+        <BotTodoTimes todo={todo} />
       </View>
     </View>
   );
@@ -636,6 +639,7 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
   const { todo, closeIds } = node;
   const { accessibility, menu } = useRowActions(node);
   const [open, setOpen] = useState(false);
+  const times = useBotTodoTimeLabels(todo);
   const close = () => onHold({ rowKey: node.key, title: todo.title, todoIds: closeIds });
   return (
     <View className="flex-row">
@@ -646,7 +650,12 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ expanded: open }}
-            accessibilityLabel={[todo.title, todo.content]
+            accessibilityLabel={[
+              todo.title,
+              todo.content,
+              times?.added ?? null,
+              times?.worked ?? null,
+            ]
               .filter((text) => text !== null)
               .join(", ")}
             {...accessibility}
@@ -662,6 +671,7 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
                 {todo.content}
               </Text>
             )}
+            <BotTodoTimeLabelsRow labels={times} />
           </Pressable>,
         )}
         {node.under === null ? null : <Under title={node.under} />}

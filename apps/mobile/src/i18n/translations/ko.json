@@ -13195,6 +13195,30 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전 등록"],
+        "minutes": [["count"], "분 전 등록"],
+        "now": "방금 등록",
+        "other": [["count"], "일 전 등록"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전 작업"],
+        "minutes": [["count"], "분 전 작업"],
+        "now": "방금 작업",
+        "other": [["count"], "일 전 작업"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     [
       "unit",

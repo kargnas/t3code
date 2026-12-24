@@ -9930,6 +9930,8 @@
   "d5604fd43cb6d42a": ["Open this thread on ", ["label"], " to see this visual."],
   "96049c45cbd5f0e5": "Could not load earlier turns. Try again.",
   "5e0a0b6a29f0956e": "Goes to the message that told you the result, or else to the one this to-do came from",
+  "0ec354e48f84d50a": ["Added ", ["time"]],
+  "4675e7e7f75adb41": ["Last worked on ", ["time"]],
   "0014ce0aaf1bd68a": "Read-only",
   "10ca916def8211d4": "Enter code",
   "a446e3bda256c2b3": "Connect to interact",
@@ -23668,6 +23670,32 @@
   ],
   "dd64ea6549b72a54": [
     "Closed ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "2ff764dca62ef851": [
+    "Added ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Worked ",
     [
       "unit",
       "select",

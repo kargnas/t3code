@@ -14055,6 +14055,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Ajoutée ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Dernière activité ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Mis à jour ",
     [

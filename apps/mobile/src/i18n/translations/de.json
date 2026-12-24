@@ -14047,6 +14047,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Hinzugefügt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Bearbeitet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Aktualisiert ",
     [

@@ -13998,6 +13998,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Adicionada ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Última atividade ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Atualizado ",
     [
