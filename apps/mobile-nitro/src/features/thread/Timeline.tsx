@@ -2173,6 +2173,17 @@ function botEmotionColor(emotion: BotEmotionLabel | undefined, theme: Theme): st
   }
 }
 
+// A shape for each tone, the same as in apps/mobile, so the tone does not rest on its color alone.
+const BOT_EMOTION_ICON: Readonly<Record<Exclude<BotEmotionLabel, "neutral">, string>> = {
+  happy: "face.smiling",
+  excited: "star",
+  thinking: "ellipsis.bubble",
+  surprised: "bolt",
+  concerned: "exclamationmark.triangle",
+  sad: "cloud",
+  apologetic: "exclamationmark.circle",
+};
+
 function BotUpdateDivider(props: { readonly color: string }) {
   return <View layout={BOT_UPDATE_DIVIDER_LAYOUT} style={{ background: props.color }} />;
 }
@@ -2184,16 +2195,21 @@ function BotEmotionDot(props: {
   readonly onToggle: () => void;
 }) {
   const theme = useTheme();
-  const color = botEmotionColor(props.meta.emotion, theme);
+  const { emotion } = props.meta;
+  const color = botEmotionColor(emotion, theme);
   return (
     <Pressable
       onPress={props.onToggle}
       layout={props.compact ? BOT_UPDATE_DOT_PRESSABLE_LAYOUT : BOT_DOT_PRESSABLE_LAYOUT}
     >
-      <View
-        layout={props.expanded ? BOT_DOT_EXPANDED_LAYOUT : BOT_DOT_LAYOUT}
-        style={{ background: color, cornerRadius: 999 }}
-      />
+      {emotion === undefined || emotion === "neutral" ? (
+        <View
+          layout={props.expanded ? BOT_DOT_EXPANDED_LAYOUT : BOT_DOT_LAYOUT}
+          style={{ background: color, cornerRadius: 999 }}
+        />
+      ) : (
+        <Icon name={BOT_EMOTION_ICON[emotion]} size={13} color={color} />
+      )}
     </Pressable>
   );
 }

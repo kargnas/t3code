@@ -89,7 +89,12 @@ import {
 import { BotMessageReactions } from "./BotMessageReactions";
 import { BotMessageReplies } from "./BotMessageReplies";
 import { BotQuestionsInTimeline } from "./BotQuestions";
-import { BotGlassPillSurface, BotVerticalRail, useBotChromeIndicators } from "./BotVerticalRail";
+import {
+  BotGlassPillSurface,
+  BotMessagesOnlyToggle,
+  BotVerticalRail,
+  useBotChromeIndicators,
+} from "./BotVerticalRail";
 import { BotSyncSheet } from "./BotSyncSheet";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
 
@@ -111,6 +116,8 @@ const FLOATING_HEADER_HEIGHT = 68;
 const COMPACT_CHIP_HEADER_HEIGHT = 50;
 const DOCKED_PILL_HEADER_HEIGHT = 60;
 const HOST_BAR = { hostBar: true } as const;
+// The iOS menu view takes no class name, and the pill has to give way to the toggle beside it.
+const MACHINE_MENU_STYLE = { flexShrink: 1, minWidth: 0 } as const;
 
 type BotSheetParams = { readonly environmentId: string; readonly threadId: string };
 
@@ -556,7 +563,7 @@ function BotMachineMenu(props: {
   return (
     <Menu
       accessibilityLabel={gt`Choose the bot's machine`}
-      className="max-w-full"
+      style={MACHINE_MENU_STYLE}
       actions={[
         ...machines.map((environment) => ({
           id: JSON.stringify(environment.environmentId),
@@ -602,7 +609,7 @@ function BotMachineCornerHeader(props: {
     <View
       pointerEvents="box-none"
       onLayout={props.onLayout}
-      className="absolute inset-x-0 top-0 z-10 flex-row items-center"
+      className="absolute inset-x-0 top-0 z-10 flex-row items-center gap-2"
       style={{ paddingTop: props.topPadding, paddingLeft: props.leftPadding, paddingRight: 12 }}
     >
       <BotMachineMenu
@@ -646,6 +653,10 @@ function BotMachineCornerHeader(props: {
           )
         }
       </BotMachineMenu>
+      <BotMessagesOnlyToggle
+        className={props.compact ? "size-9" : "size-10"}
+        iconSize={props.compact ? 15 : 16}
+      />
     </View>
   );
 }
@@ -693,7 +704,10 @@ function BotFloatingHeader(props: {
             <SymbolView name="xmark" size={17} tintColorClassName="accent-foreground" />
           </Pressable>
         </BotGlassPillSurface>
-        <View pointerEvents="box-none" className="min-w-0 flex-1 items-center px-2">
+        <View
+          pointerEvents="box-none"
+          className="min-w-0 flex-1 flex-row items-center justify-center gap-2 px-2"
+        >
           <BotMachineMenu
             environmentId={props.environmentId}
             onSelectMachine={props.onSelectMachine}
@@ -724,6 +738,7 @@ function BotFloatingHeader(props: {
               </BotGlassPillSurface>
             )}
           </BotMachineMenu>
+          <BotMessagesOnlyToggle className="size-11" iconSize={17} />
         </View>
         <BotWorkButton
           environmentId={props.environmentId}

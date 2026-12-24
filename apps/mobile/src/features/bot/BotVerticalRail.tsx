@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
@@ -15,7 +16,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
+import { botCleanViewAtom } from "../../state/bot";
 import { useQuietThreadShell } from "../../state/entities";
+import { saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotQuestions } from "./BotQuestions";
 import { useBotTodos } from "./botTodoClose";
@@ -56,6 +60,42 @@ export function BotGlassPillSurface(props: {
     >
       {props.children}
     </View>
+  );
+}
+
+/**
+ * Switches the bot's conversation between its messages only and every step of its runs, as the
+ * toggle in the desktop pane's composer does. The icon is the view that shows now.
+ */
+export function BotMessagesOnlyToggle(props: {
+  readonly className: string;
+  readonly iconSize: number;
+}) {
+  const gt = useGT();
+  const messagesOnly = useAtomValue(botCleanViewAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  return (
+    <BotGlassPillSurface
+      active={messagesOnly}
+      className={cn("shrink-0 items-center justify-center", props.className)}
+    >
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel={gt`Messages only`}
+        accessibilityState={{ checked: messagesOnly }}
+        onPress={() => void savePreferences({ botCleanView: !messagesOnly })}
+        className={cn(
+          "items-center justify-center rounded-full active:opacity-70",
+          props.className,
+        )}
+      >
+        <SymbolView
+          name={messagesOnly ? "bubble.left.and.bubble.right" : "list.bullet.indent"}
+          size={props.iconSize}
+          tintColorClassName={messagesOnly ? "accent-primary-text" : "accent-foreground"}
+        />
+      </Pressable>
+    </BotGlassPillSurface>
   );
 }
 
