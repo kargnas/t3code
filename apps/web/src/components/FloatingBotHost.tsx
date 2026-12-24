@@ -156,6 +156,8 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
   '[data-slot="combobox-popup"][data-open]',
   '[data-slot="autocomplete-popup"][data-open]',
   '[data-context-menu="true"]',
+  // The composer's skill list: it lies above the dock, where the dock's window passes presses on.
+  '[data-composer-drawer-layer="true"]',
 ].join(",");
 
 const DOCK_CONTROL_SELECTOR =
@@ -1973,6 +1975,10 @@ function FloatingBotAirFloatShell({
       editorRef={editorRef}
       draggable={desktopPanel}
       dragHandlers={dockDragHandlers}
+      suggestionsHidden={!open || stash !== null || workLayout.narrowOverlay}
+      {...(desktopPanel
+        ? { suggestionsTop: FLOATING_BOT_CONTENT_INSETS.top + DRAG_BAR_HEIGHT_PX + 6 }
+        : {})}
       menu={menu}
       workToggle={workToggle}
       closeButton={closeButton}
