@@ -13873,6 +13873,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Tillagd ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Bearbetad ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Uppdaterades ",
     [

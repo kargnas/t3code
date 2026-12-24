@@ -206,6 +206,7 @@ import {
   BotTodoCloseError,
   SwipeToCloseTodo,
 } from "./BotReviewTodos";
+import { BotTodoTimeLabelsRow, useBotTodoTimeLabels } from "./BotTodoTimes";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
 import { mentionMobileBotTodo, useBotTodos, useMobileBotTodoClose } from "./botTodoClose";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
@@ -1534,7 +1535,9 @@ function TodoRow(props: {
   const showDue = due !== null && (!closed || textOpen);
   const showUnder = under !== null && (!closed || textOpen);
   const inlineSummary = closed && !textOpen && summary !== null;
-  const showMetaRow = showUnder || showDue || (summary !== null && !inlineSummary);
+  const times = useBotTodoTimeLabels(todo);
+  const showMetaRow =
+    showUnder || showDue || times !== null || (summary !== null && !inlineSummary);
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [
       {
@@ -1570,6 +1573,8 @@ function TodoRow(props: {
         closed ? todo.autoCloseReason : null,
         showContent ? todo.content : null,
         showDue ? due : null,
+        times?.added ?? null,
+        times?.worked ?? null,
         closed ? closedTime : null,
         summaryLabel,
       ]
@@ -1654,6 +1659,7 @@ function TodoRow(props: {
               {due}
             </Text>
           ) : null}
+          <BotTodoTimeLabelsRow labels={times} />
           {summary !== null && !inlineSummary ? <TodoSummary counts={summary} /> : null}
         </View>
       ) : null}

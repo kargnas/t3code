@@ -260,6 +260,43 @@ describe("BotTodoService", () => {
       }),
   );
 
+  it.effect("mirrors when a to-do was added and last worked on once the store keeps them", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(FIXED_NOW));
+      const dir = yield* makeTempBotDir;
+      const workspaceDir = NodePath.join(dir, "workspace");
+      yield* Effect.promise(() => NodeFSP.mkdir(workspaceDir, { recursive: true, mode: 0o700 }));
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(workspaceDir, "bot.sqlite"));
+      try {
+        db.exec(SCHEMA_SQL);
+        db.exec("ALTER TABLE todos ADD COLUMN created_at TEXT;");
+        db.exec("ALTER TABLE todos ADD COLUMN worked_at TEXT;");
+        const insertTodo = db.prepare(
+          "INSERT INTO todos (id, text, status, created_at, worked_at) VALUES (?, ?, ?, ?, ?)",
+        );
+        insertTodo.run("todo-timed", "Timed", "doing", ARCHIVED_OLD_ISO, FIXED_NOW_ISO);
+        insertTodo.run("todo-untimed", "Untimed", "open", null, null);
+        insertTodo.run("todo-review", "Review", "review", ARCHIVED_OLD_ISO, null);
+      } finally {
+        db.close();
+      }
+
+      const service = BotTodoService.makeForBotFolder(Effect.succeedSome(dir));
+      yield* service.closeTodos({ todoIds: ["todo-review"] });
+
+      const todos = (yield* Effect.promise(async () =>
+        JSON.parse(await NodeFSP.readFile(NodePath.join(dir, "TODO.json"), "utf8")),
+      )) as Array<Record<string, unknown>>;
+      const timesOf = (id: string) => {
+        const record = todos.find((item) => item.id === id);
+        return [record?.createdAt, record?.workedAt];
+      };
+      expect(timesOf("todo-timed")).toEqual([ARCHIVED_OLD_ISO, FIXED_NOW_ISO]);
+      expect(timesOf("todo-untimed")).toEqual([undefined, undefined]);
+      expect(timesOf("todo-review")).toEqual([ARCHIVED_OLD_ISO, undefined]);
+    }),
+  );
+
   it.effect(
     "closes nested reviewGroups atomically in JSON-only mode when bot.sqlite is absent",
     () =>

@@ -13287,6 +13287,30 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に追加"],
+        "minutes": [["count"], "分前に追加"],
+        "now": "たった今追加",
+        "other": [["count"], "日前に追加"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に作業"],
+        "minutes": [["count"], "分前に作業"],
+        "now": "たった今作業",
+        "other": [["count"], "日前に作業"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     [
       "unit",

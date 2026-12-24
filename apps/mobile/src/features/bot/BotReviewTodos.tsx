@@ -30,6 +30,7 @@ import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
+import { BotTodoTimes } from "./BotTodoTimes";
 import { botTodoRowDismissalKey } from "./botTodoClose";
 
 /** Where a tree line runs, from the left edge of the rows it holds. */
@@ -523,6 +524,7 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
           </Pressable>
         )}
         {!contextOnly && (textOpen || textIsTitle) ? <DueTime dueAt={todo.dueAt} /> : null}
+        <BotTodoTimes todo={todo} />
         <View
           pointerEvents="box-none"
           className={cn(
@@ -642,6 +644,7 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
           </Pressable>,
         )}
         {node.under === null ? null : <Under title={node.under} />}
+        <BotTodoTimes todo={todo} />
         {open ? (
           <View className="gap-1 pb-2">
             <DueTime dueAt={todo.dueAt} />

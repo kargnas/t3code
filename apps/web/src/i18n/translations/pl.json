@@ -11101,6 +11101,8 @@
   "d5604fd43cb6d42a": ["Otwórz ten wątek na ", ["label"], ", aby zobaczyć ten element wizualny."],
   "96049c45cbd5f0e5": "Nie udało się wczytać wcześniejszych tur. Spróbuj ponownie.",
   "5e0a0b6a29f0956e": "Przechodzi do wiadomości z wynikiem, a jeśli jej nie ma, do tej, od której zaczęło się to zadanie",
+  "0ec354e48f84d50a": ["Dodano: ", ["time"]],
+  "4675e7e7f75adb41": ["Ostatnia praca: ", ["time"]],
   "0014ce0aaf1bd68a": "Tylko do odczytu",
   "10ca916def8211d4": "Wpisz kod",
   "a446e3bda256c2b3": "Połącz się, aby wejść w interakcję",
@@ -25689,6 +25691,32 @@
   ],
   "dd64ea6549b72a54": [
     "Zamknięto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "2ff764dca62ef851": [
+    "Dodano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Pracowano ",
     [
       "unit",
       "select",

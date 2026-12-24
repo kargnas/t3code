@@ -15078,6 +15078,32 @@
       }
     ]
   ],
+  "2ff764dca62ef851": [
+    "Dodano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Pracowano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
   "0ae5631a48a3f69f": [
     "Zaktualizowano ",
     [

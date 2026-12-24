@@ -94,6 +94,10 @@ const BotTodoRecord = Schema.Struct({
   reviewedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The `send_message` call that told the user the result, by its `tool_use_id`. */
   messageToolUseId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** When the to-do was added. Omitted or null on a record from before the bot folder kept it. */
+  createdAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** When the bot or one of its agents last worked on it. Omitted or null when none has. */
+  workedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 type BotTodoRecord = typeof BotTodoRecord.Type;
 
@@ -120,6 +124,13 @@ export interface BotTodo {
   readonly reviewedAt: string | null;
   /** The `send_message` call that told the user the result, or null when unrecorded. */
   readonly messageToolUseId: string | null;
+  /** When it was added, or null when unrecorded. */
+  readonly createdAt: string | null;
+  /**
+   * When it, or a to-do under it, was last worked on or went to review, or null when unrecorded.
+   * A close leaves it as it is, because the user closes a reviewed to-do.
+   */
+  readonly workedAt: string | null;
   /** A read-only ancestor shown to locate review items from another section. */
   readonly contextOnly?: true;
   /** The last added first. */
@@ -140,6 +151,10 @@ export interface BotTodoTree {
 export const isBotTodoClosed = (status: BotTodoStatus) =>
   status === "done" || status === "cancelled";
 
+/** Whether a row tells when its to-do was added or last worked on: an unclosed one with a time. */
+export const botTodoShowsTimes = (todo: Pick<BotTodo, "status" | "createdAt" | "workedAt">) =>
+  !isBotTodoClosed(todo.status) && (todo.createdAt !== null || todo.workedAt !== null);
+
 const isBotTodoReview = (status: BotTodoStatus) => status === "review";
 
 const isBotTodoOpen = (status: BotTodoStatus) =>
@@ -152,6 +167,15 @@ const todoHeading = ({ title, text }: BotTodoRecord): Pick<BotTodo, "title" | "c
 
 const validTimestamp = (value: string | null | undefined): string | null =>
   value != null && value.trim().length > 0 && !Number.isNaN(Date.parse(value)) ? value : null;
+
+const latestTimestamp = (values: ReadonlyArray<string | null>): string | null =>
+  values.reduce<string | null>(
+    (latest, value) =>
+      value !== null && (latest === null || Date.parse(value) > Date.parse(latest))
+        ? value
+        : latest,
+    null,
+  );
 
 const todoClosedAt = (record: BotTodoRecord): string | null =>
   isBotTodoClosed(record.status)
@@ -254,6 +278,8 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
   const place = (record: BotTodoRecord): BotTodo[] => {
     if (placed.has(record.id)) return [];
     placed.add(record.id);
+    const children = (childrenOf.get(record.id) ?? []).flatMap(place).reverse();
+    const reviewedAt = validTimestamp(record.reviewedAt);
     return [
       {
         id: record.id,
@@ -264,9 +290,15 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
         autoClosed: todoAutoClosed(record),
         autoCloseReason: todoAutoCloseReason(record),
         reviewGroup: record.reviewGroup === true,
-        reviewedAt: validTimestamp(record.reviewedAt),
+        reviewedAt,
         messageToolUseId: record.messageToolUseId ?? null,
-        children: (childrenOf.get(record.id) ?? []).flatMap(place).reverse(),
+        createdAt: validTimestamp(record.createdAt),
+        workedAt: latestTimestamp([
+          validTimestamp(record.workedAt),
+          reviewedAt,
+          ...children.map((child) => child.workedAt),
+        ]),
+        children,
       },
     ];
   };

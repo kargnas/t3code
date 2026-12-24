@@ -17,6 +17,7 @@ import {
   botThreadAgent,
   botTodoRowKey,
   botTodoRunsFile,
+  botTodoShowsTimes,
   canCloseBotTodo,
   canDeleteBotTodo,
   countBotTodos,
@@ -140,6 +141,7 @@ import { mentionWebBotTodo, useBotTodos, useWebBotTodoClose } from "./botWork/Bo
 import { openBotTodoContextMenu } from "./botWork/BotTodoDelete";
 import { useBotTodoMessageLinks } from "./botWork/BotTodoMessage";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "./botWork/BotTodoSwipeRow";
+import { BotTodoTimes } from "./botWork/BotTodoTimes";
 import {
   formatBotMessageTimestamp,
   is24HourFromTimestampFormat,
@@ -1959,7 +1961,8 @@ function TodoRow(props: {
   const showDueAt = todo.dueAt !== null && (!closed || textOpen);
   const showUnder = under !== null && (!closed || textOpen);
   const inlineSummary = closed && !textOpen && summary !== null;
-  const showMetaRow = showUnder || showDueAt || (summary !== null && !inlineSummary);
+  const showMetaRow =
+    showUnder || showDueAt || botTodoShowsTimes(todo) || (summary !== null && !inlineSummary);
   return (
     <div
       className={cn("flex items-start gap-1 ps-0.5 pe-2", closed ? "py-0.5" : "py-1.5")}
@@ -2065,6 +2068,7 @@ function TodoRow(props: {
                 {formatDateTimeTimestamp(todo.dueAt, timestampFormat)}
               </time>
             ) : null}
+            <BotTodoTimes todo={todo} />
             {summary !== null && !inlineSummary ? <TodoSummary counts={summary} /> : null}
           </span>
         ) : null}

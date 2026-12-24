@@ -54,6 +54,7 @@ import {
   botTodoRowKey,
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
+  botTodoShowsTimes,
   canCloseBotTodo,
   canDeleteBotTodo,
   collectBotTodosToClose,
@@ -121,6 +122,9 @@ const todo = (
     readonly autoClosed?: boolean | null;
     readonly autoCloseReason?: string | null;
     readonly reviewGroup?: boolean | null;
+    readonly reviewedAt?: string | null;
+    readonly createdAt?: string | null;
+    readonly workedAt?: string | null;
   } = {},
 ) => ({ id, parentId, text: `text of ${id}`, status, dueAt: null, ...extra });
 
@@ -322,6 +326,39 @@ describe("parseBotTodoTree", () => {
     });
     expect(heading({ title: "Same", text: "Same" })).toEqual({ title: "Same", content: null });
     expect(heading({ text: "First\nsecond" })).toEqual({ title: "First\nsecond", content: null });
+  });
+
+  it("reads when a to-do was added, and its last work from itself and the to-dos under it", () => {
+    const tree = listOf(
+      todo("group", "doing", null, {
+        createdAt: "2026-12-20T01:00:00.000Z",
+        workedAt: "2026-12-20T02:00:00.000Z",
+      }),
+      todo("in-review", "review", "group", { reviewedAt: "2026-12-21T05:00:00.000Z" }),
+      todo("closed", "done", "group", {
+        workedAt: "2026-12-22T03:00:00.000Z",
+        closedAt: "2026-12-23T09:00:00.000Z",
+      }),
+      todo("untimed", "open", null, { createdAt: "not-a-date", workedAt: null }),
+    );
+    const [untimed, group] = tree.activeRoots;
+    const closed = group?.children.find((child) => child.id === "closed");
+
+    // The user closes a reviewed to-do, so a close is no work: the group has the work of 12-22.
+    expect([group?.createdAt, group?.workedAt]).toEqual([
+      "2026-12-20T01:00:00.000Z",
+      "2026-12-22T03:00:00.000Z",
+    ]);
+    expect([untimed?.createdAt, untimed?.workedAt]).toEqual([null, null]);
+    expect(tree.review.map((row) => [row.id, row.contextOnly, row.workedAt])).toEqual([
+      ["group", true, "2026-12-22T03:00:00.000Z"],
+    ]);
+    expect(tree.review[0]?.children.map((row) => [row.id, row.createdAt, row.workedAt])).toEqual([
+      ["in-review", null, "2026-12-21T05:00:00.000Z"],
+    ]);
+    expect(
+      [group, untimed, closed].map((row) => row !== undefined && botTodoShowsTimes(row)),
+    ).toEqual([true, false, false]);
   });
 
   it("reads closedAt on closed to-dos, falls back to statusAt, and leaves legacy or open items empty", () => {

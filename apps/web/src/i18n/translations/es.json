@@ -10085,6 +10085,8 @@
   "d5604fd43cb6d42a": ["Abre este hilo en ", ["label"], " para ver este elemento visual."],
   "96049c45cbd5f0e5": "No se pudieron cargar los turnos anteriores. Vuelve a intentarlo.",
   "5e0a0b6a29f0956e": "Va al mensaje que te informó del resultado o, si no lo hay, al que dio origen a esta tarea",
+  "0ec354e48f84d50a": ["Añadida: ", ["time"]],
+  "4675e7e7f75adb41": ["Última actividad: ", ["time"]],
   "0014ce0aaf1bd68a": "Solo lectura",
   "10ca916def8211d4": "Introducir código",
   "a446e3bda256c2b3": "Conectar para interactuar",
@@ -23974,6 +23976,32 @@
   ],
   "dd64ea6549b72a54": [
     "Cerrado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "2ff764dca62ef851": [
+    "Añadida ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "aa5b6d414b2ea177": [
+    "Última actividad ",
     [
       "unit",
       "select",

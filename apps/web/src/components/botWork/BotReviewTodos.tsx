@@ -47,6 +47,7 @@ import { Spinner } from "../ui/spinner";
 import { openBotTodoContextMenu } from "./BotTodoDelete";
 import { ShowBotTodoMessageButton, type BotTodoMessageLinks } from "./BotTodoMessage";
 import { BotTodoSwipeRow } from "./BotTodoSwipeRow";
+import { BotTodoTimes } from "./BotTodoTimes";
 
 /** The bot pane's sidebar, or the floating bot's smaller and translucent one. */
 const LOOKS = {
@@ -579,6 +580,7 @@ function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed
                     })`Group of ${{ count }}`}
             </span>
           </span>
+          <BotTodoTimes todo={todo} className={style.small} />
           {count > 1 ? (
             <span className="ms-auto flex">
               <BulkClose rowKey={node.key} title={todo.title} todoIds={closeIds} />
@@ -661,6 +663,7 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
           )}
         </button>
         {node.under === null ? null : <Under title={node.under} />}
+        <BotTodoTimes todo={todo} className={style.small} />
         {open ? (
           <>
             {todo.dueAt === null ? null : <DueTime dueAt={todo.dueAt} />}
