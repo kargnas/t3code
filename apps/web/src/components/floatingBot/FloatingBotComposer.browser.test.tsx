@@ -36,6 +36,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   type ScopedThreadRef,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -60,6 +61,7 @@ import {
 } from "~/state/bot";
 import { botSync } from "~/state/botSync";
 import { useQuietThreadShell } from "~/state/entities";
+import { environmentPresentations } from "~/state/presentation";
 import {
   primaryServerKeybindingsAtom,
   providersByEnvironmentIgnoringCheckedAtAtom,
@@ -466,6 +468,7 @@ async function mountComposerTest(options: {
   readonly shell: EnvironmentThreadShell;
   readonly projection: EnvironmentThreadStructure | null;
   readonly firstReply?: Promise<void>;
+  readonly providers?: ReadonlyArray<ServerProvider>;
 }) {
   useComposerDraftStore.getState().clearComposerContent(BOT_THREAD_REF);
   const stack = new AsyncDisposableStack();
@@ -494,6 +497,16 @@ async function mountComposerTest(options: {
       return Effect.succeed({ sequence: captured.length });
     }),
   );
+
+  if (options.providers !== undefined) {
+    const real = environmentPresentations.providersByEnvironmentAtom;
+    environmentPresentations.providersByEnvironmentAtom = Atom.make(
+      new Map([[ENVIRONMENT_ID, options.providers]]),
+    );
+    stack.defer(() => {
+      environmentPresentations.providersByEnvironmentAtom = real;
+    });
+  }
 
   const registry = createComposerRegistry();
   stack.defer(() => registry.dispose());
@@ -746,6 +759,66 @@ it("retries the same request before the next one and leaves Korean composition i
   );
   expect(harness.captured[0]).toEqual(harness.captured[1]);
   expect(useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.prompt).toBe("한글");
+});
+
+it("offers the bot provider's skills at $, where Enter picks one and sends nothing", async () => {
+  const skill = (name: string) => ({ name, path: `/skills/${name}/SKILL.md`, enabled: true });
+  await using harness = await mountComposerTest({
+    shell: makeBotShell({ status: "completed", activeRunId: null }),
+    projection: null,
+    providers: [
+      {
+        instanceId: CLAUDE_INSTANCE,
+        driver: CLAUDE_DRIVER,
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-20T07:00:00.000Z",
+        models: [
+          { slug: MODEL_SELECTION.model, name: "Model", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [skill("ui-buffet"), skill("unslop"), skill("review")],
+      },
+    ],
+  });
+  const offered = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-composer-item-id]")].map((item) => ({
+      name: item.dataset.composerItemId!.split(":").at(-1)!,
+      active: item.getAttribute("aria-selected") === "true",
+    }));
+  const draft = () => useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.prompt;
+
+  await harness.editor.click();
+  await userEvent.keyboard("$u");
+  await vi.waitFor(() => expect(offered().map((item) => item.active)).toEqual([true, false]));
+  const second = offered()[1]!.name;
+  await userEvent.keyboard("{ArrowDown}");
+  await vi.waitFor(() => expect(offered().find((item) => item.active)?.name).toBe(second));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(draft()).toBe(`$${second} `));
+  expect(offered()).toEqual([]);
+
+  await userEvent.keyboard("$u");
+  await vi.waitFor(() => expect(offered().map((item) => item.active)).toEqual([true, false]));
+  // A key that ends a Korean composition picks nothing.
+  harness.editor.element().dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Tab",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(offered()).toEqual([]));
+  expect(harness.captured).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(harness.captured.map((turn) => turn.message.text)).toEqual([`$${second} $u`]),
+  );
 });
 
 it("keeps idle sends auto and queues when steering is unavailable (compact or stop in flight)", async () => {
