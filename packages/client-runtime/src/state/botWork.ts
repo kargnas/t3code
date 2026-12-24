@@ -14,6 +14,7 @@ import {
   type RunId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { todoContextReference } from "@t3tools/shared/composerContextReferences";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -21,6 +22,7 @@ import { Atom, type AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
 
+import { ensureInlineContextReferences } from "../composerEditor/inlineContextReferences.ts";
 import { errorDisplayMessage, type Marked } from "../errors/index.ts";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
@@ -1150,26 +1152,12 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 export const isBotDeletedTodosMessage = (text: string | undefined) =>
   text?.startsWith(`${BOT_DELETED_TODOS_MARKER}\n`) === true;
 
-/** Formats one to-do as an unambiguous inline mention for the bot composer. */
-export function formatBotTodoMention(todo: Pick<BotTodo, "id" | "title">): string {
-  const title = oneLine(todo.title);
-  return title.length > 0 ? `[${todo.id}] ${title}` : `[${todo.id}]`;
-}
-
-/** Appends a to-do mention to a composer prompt without duplicating an existing mention of its id. */
+/** Adds a to-do's mention chip to a composer prompt, once per to-do. */
 export function appendBotTodoMention(
   currentPrompt: string,
   todo: Pick<BotTodo, "id" | "title">,
 ): string {
-  const mention = formatBotTodoMention(todo);
-  const tag = `[${todo.id}]`;
-  if (currentPrompt.includes(tag)) {
-    return currentPrompt.length === 0 || /\s$/.test(currentPrompt)
-      ? currentPrompt
-      : `${currentPrompt} `;
-  }
-  const trimmedEnd = currentPrompt.trimEnd();
-  return trimmedEnd.length === 0 ? `${mention} ` : `${trimmedEnd}\n${mention} `;
+  return ensureInlineContextReferences(currentPrompt, [todoContextReference(todo)]);
 }
 
 export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {

@@ -8022,6 +8022,7 @@
   "235efc13ab0959f1": [["kind"], " ", ["label"], " 열기: ", ["title"]],
   "da60b023e109ece8": ["이미지 첨부 파일, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["이미지 첨부 파일, ", ["name"], ", ", ["size"]],
+  "0c1727ec13997ce8": ["할 일, ", ["label"]],
   "c8cd74c7315ff2e9": ["사용할 수 없는 컨텍스트, ", ["label"]],
   "37f1cbba3275d771": "이 설치는 올바른 아키텍처를 사용하고 있습니다.",
   "0a9ab095e055f9f1": "이 Mac은 Apple Silicon을 사용하지만 T3 Code는 아직 Rosetta에서 Intel 빌드로 실행 중입니다. 사용 가능한 업데이트를 다운로드하여 네이티브 Apple Silicon 빌드로 전환하세요.",
