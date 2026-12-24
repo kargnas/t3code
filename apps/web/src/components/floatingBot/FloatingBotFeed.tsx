@@ -67,7 +67,8 @@ import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown
 import { BotQuestionCard, useBotQuestionsByMessage } from "../botWork/BotQuestions";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
 import {
-  MessageReactionChips,
+  hasMessageReactionStickers,
+  MessageReactionStickers,
   type ReactToBotMessage,
   useReactionMenu,
   useReactToBotMessage,
@@ -1226,6 +1227,8 @@ function FeedBandBlurFilter({
   );
 }
 
+// The stickers reach above the bubble they are on; this keeps them clear of the bubble before it.
+const STICKER_ROOM_CLASS_NAME = { pane: "mt-2", panel: "mt-3" } as const;
 const BUBBLE_ACTIONS_CLASS_NAME =
   "absolute flex items-center gap-0.5 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 focus-within:opacity-100";
 const BUBBLE_ACTION_CLASS_NAME =
@@ -1600,9 +1603,18 @@ function FloatingBotUserBubble({
             ? "max-w-[84%] px-3.5 py-2 text-sm leading-relaxed"
             : "max-w-[min(82%,calc(100%-4rem))] px-2.5 py-1.5 text-xs leading-snug",
           bubble.pending && "opacity-75",
+          hasMessageReactionStickers(bubble.reactions) &&
+            STICKER_ROOM_CLASS_NAME[pane ? "pane" : "panel"],
         )}
         {...menu}
       >
+        <MessageReactionStickers
+          reactions={bubble.reactions}
+          onReact={null}
+          placement="corner"
+          end
+          compact={!pane}
+        />
         {reply === null ? null : (
           <span
             className={cn(
@@ -1683,11 +1695,6 @@ function FloatingBotUserBubble({
           className={cn("text-inherit", !pane && "floating-bot-md text-xs! leading-snug!")}
         />
         {bubble.pending ? <BotPendingDelivery bubble={bubble} threadRef={threadRef} /> : null}
-        <MessageReactionChips
-          reactions={bubble.reactions}
-          onReact={null}
-          className="mt-1.5 justify-end"
-        />
       </div>
       <BotBubbleTimestamp
         createdAt={bubble.createdAt}
@@ -1785,9 +1792,17 @@ function FloatingBotAssistantBubble({
             pane
               ? "max-w-[clamp(84%,calc(100%-5.5rem),86%)] px-3.5 py-2 text-sm leading-relaxed"
               : "max-w-[78%] px-2.5 py-1.5 text-xs leading-snug",
+            hasMessageReactionStickers(bubble.reactions) &&
+              STICKER_ROOM_CLASS_NAME[pane ? "pane" : "panel"],
           )}
           {...menu}
         >
+          <MessageReactionStickers
+            reactions={bubble.reactions}
+            onReact={react?.onReact ?? null}
+            placement="corner"
+            compact={!pane}
+          />
           <div
             {...{ [REPLY_SOURCE_ATTRIBUTE]: "" }}
             className={cn("min-w-0", bubble.botMessage?.final === false && "opacity-80")}
@@ -1837,11 +1852,6 @@ function FloatingBotAssistantBubble({
               {react === null ? null : <BubbleReactButton react={react} />}
             </span>
           ) : null}
-          <MessageReactionChips
-            reactions={bubble.reactions}
-            onReact={react?.onReact ?? null}
-            className="mt-1.5"
-          />
         </div>
         <BotBubbleTimestamp
           createdAt={bubble.createdAt}
