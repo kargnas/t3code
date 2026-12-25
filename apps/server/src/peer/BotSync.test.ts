@@ -937,6 +937,10 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
       ordinal: 1,
       status: "queued",
       userMessageId: MessageId.make("msg-q1"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "model-at-queue-time",
+      },
     });
     const secretRun = makeRun(threadId, RunId.make("run-q2"), now, {
       ordinal: 2,
@@ -963,6 +967,7 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
             streaming: false,
             createdBy: "user",
             creationSource: "web",
+            followsThreadSelection: true,
             createdAt: now,
             updatedAt: now,
           },
@@ -996,6 +1001,10 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
     );
     expect(pendingRuns).toHaveLength(1);
     expect(pendingRuns[0]!.text).toBe("Continue deployment checklist");
+    const shell = yield* Context.get(bot.context, ProjectionStore.ProjectionStoreV2).getThreadShell(
+      threadId,
+    );
+    expect(pendingRuns[0]!.modelSelection).toEqual(shell!.modelSelection);
     expect(Option.isSome(Option.some(pendingRuns[0]!.key))).toBe(true);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

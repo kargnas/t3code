@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { queuedRunModelSelection } from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -481,7 +482,7 @@ export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(
       activeRunNotice: null as BotActiveRunNotice | null,
     };
   }
-  const { runs, messages, turnItems } = yield* store.getThreadRecords(
+  const { thread, runs, messages, turnItems } = yield* store.getThreadRecords(
     threadId,
     ["runs", "messages", "turnItems"],
     { turnItemTypes: ["user_message"] },
@@ -512,7 +513,7 @@ export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(
         ...(scheduledTaskId ? { scheduledTaskId } : {}),
         createdBy: userMessage.createdBy,
         creationSource: userMessage.creationSource,
-        modelSelection: run.modelSelection,
+        modelSelection: queuedRunModelSelection({ thread, messages }, run),
         runtimeMode: shell.runtimeMode,
         interactionMode: shell.interactionMode,
       });

@@ -85,7 +85,12 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.create(t1, { modelSelection: codexModel })),
         Story.when(Thread.send(t1, "limited")),
         Story.turnStarts(t1, "limited"),
-        Story.when(Thread.queue(t1, "queued-codex", { modelSelection: codexModel })),
+        // A pick of its own, so the message waits for codex instead of following the thread.
+        Story.when(
+          Thread.queue(t1, "queued-codex", {
+            modelSelection: { ...codexModel, model: "gpt-5.4-mini" },
+          }),
+        ),
         Story.emit(
           Provider.turnFailed(t1, {
             message: "Usage limit reached",
@@ -183,6 +188,130 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  const providerWake = {
+    createdBy: "agent",
+    creationSource: "provider",
+    notification: {
+      source: { kind: "background_task" },
+      outcome: "updated",
+      summary: "Background activity updated",
+    },
+  } as const;
+  it.effect.each([
+    [
+      "a scheduled delivery",
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        scheduledTaskId: ScheduledTaskId.make("task:behind-wake"),
+      },
+    ],
+    [
+      "a completion notice",
+      {
+        createdBy: "agent",
+        creationSource: "server",
+        notification: { source: { kind: "system" }, outcome: "completed", summary: "Done" },
+      },
+    ],
+    ["a t3_thread_send message", { createdBy: "agent", creationSource: "mcp" }],
+    ["the user's message", { modelSelection: codexModel }],
+  ] as const)(
+    "starts a background wake and %s behind it on the model set while they waited",
+    ([, send]) => {
+      const picked = { ...codexModel, model: "gpt-5.5" };
+      const story = Story.make({
+        name: "queue-follows-thread-model",
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" } },
+      });
+      const t1 = Thread.ref("follows-thread-model");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "wake", providerWake), Thread.queue(t1, "behind it", send)),
+        Story.when(Thread.setModel(t1, picked)),
+        Story.call(story.providers.codex.applyModelSelection, { threadId: t1 }),
+        Story.succeed(story.providers.codex.applyModelSelection),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /wake/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /behind it/),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            {
+              wake: p.runs[1]?.modelSelection.model,
+              behindIt: p.runs[2]?.modelSelection.model,
+              thread: p.thread.modelSelection.model,
+            },
+            { wake: picked.model, behindIt: picked.model, thread: picked.model },
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("starts a queued message on the other model the user picked for it", () => {
+    const pickedForMessage = { ...codexModel, model: "gpt-5.5" };
+    const pickedLater = { ...codexModel, model: "gpt-5.6" };
+    const story = Story.make({
+      name: "queue-keeps-message-pick",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" } },
+    });
+    const t1 = Thread.ref("keeps-message-pick");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "waiting", { modelSelection: pickedForMessage })),
+      Story.when(Thread.setModel(t1, pickedLater)),
+      Story.call(story.providers.codex.applyModelSelection, { threadId: t1 }),
+      Story.succeed(story.providers.codex.applyModelSelection),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /waiting/),
+      Story.projection(t1, (p) => assert.deepEqual(p.runs[1]?.modelSelection, pickedForMessage)),
+    );
+  });
+
+  it.effect("drains a wake on the provider the thread left without moving the thread back", () => {
+    const story = Story.make({
+      name: "queue-wake-after-switch",
+      defaultModel: claudeModel,
+      providers: { claude: { driver: "claudeAgent" }, codex: { driver: "codex" } },
+    });
+    const t1 = Thread.ref("wake-after-switch");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "on codex", { modelSelection: codexModel })),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "wake", providerWake)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
+      Story.succeed(story.providers.claude.unloadThread),
+      Story.call(story.providers.codex.startTurn, { threadId: t1, text: /on codex/ }),
+      Story.succeed(story.providers.codex.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(story.providers.claude.startTurn, { threadId: t1, text: /wake/ }),
+      Story.succeed(story.providers.claude.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.projection(t1, (p) => assert.deepEqual(p.thread.modelSelection, codexModel)),
+
+      // The message belongs on the thread's provider, so it waits instead of cutting the wake off.
+      Story.when(
+        Thread.send(t1, "agent msg", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          deliveryIntent: "auto",
+        }),
+      ),
+      Story.runs(t1, ["completed", "completed", "running", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
+      Story.succeed(story.providers.claude.unloadThread),
+      Story.call(story.providers.codex.startTurn, { threadId: t1, text: /agent msg/ }),
+      Story.succeed(story.providers.codex.startTurn),
+    );
+  });
+
   it.effect("places held queued messages after a continuation that started first", () => {
     const story = Story.make({ name: "queue-continuation-order" });
     const t1 = Thread.ref("continuation-order");
@@ -225,15 +354,7 @@ describe("Spec: Queue and Holds", () => {
       return story(
         Story.runningTurn(t1, "active"),
         Story.when(
-          Thread.queue(t1, "provider-wake", {
-            createdBy: "agent",
-            creationSource: "provider",
-            notification: {
-              source: { kind: "background_task" },
-              outcome: "updated",
-              summary: "Background activity updated",
-            },
-          }),
+          Thread.queue(t1, "provider-wake", providerWake),
           Thread.queue(t1, "queued-user"),
         ),
         // Wake notifications stay ahead of user-queued messages.

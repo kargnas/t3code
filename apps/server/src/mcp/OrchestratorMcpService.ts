@@ -124,6 +124,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
+import { queuedRunModelSelection } from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -4386,13 +4387,32 @@ const make = Effect.gen(function* () {
         firstPage,
       );
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
-      const recentRuns =
-        effectiveRunLimit === 0
-          ? []
-          : target.runs
-              .toSorted((left, right) => right.ordinal - left.ordinal)
-              .slice(0, effectiveRunLimit)
-              .map((run) => threadRun(target, run));
+      const newestRuns = target.runs
+        .toSorted((left, right) => right.ordinal - left.ordinal)
+        .slice(0, effectiveRunLimit);
+      const queuedMessageIds = newestRuns.flatMap((run) =>
+        run.status === "queued" ? [run.userMessageId] : [],
+      );
+      const { messages: queuedMessages } =
+        queuedMessageIds.length === 0
+          ? { messages: [] }
+          : yield* threadManagement
+              .getThreadRecords(shell.id, ["messages"], { messageIds: queuedMessageIds })
+              .pipe(Effect.mapError(threadManagementFailure));
+      const recentRuns = newestRuns.map((run) =>
+        threadRun(
+          target,
+          run.status === "queued"
+            ? {
+                ...run,
+                modelSelection: queuedRunModelSelection(
+                  { thread: target.thread, messages: queuedMessages },
+                  run,
+                ),
+              }
+            : run,
+        ),
+      );
       const { items, start } = timelineItemsWithinBudget(
         {
           thread,

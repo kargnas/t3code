@@ -116,7 +116,7 @@ import {
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -1352,12 +1352,24 @@ function followsCurrentConversation(
   );
 }
 
-function queuedRunModelSelection(
+/** A buffered provider wake prompts nothing, so like the messages above it never chooses a model. */
+function choosesModel(message: Parameters<typeof followsCurrentConversation>[0]): boolean {
+  return (
+    !followsCurrentConversation(message) &&
+    !(message !== undefined && isBufferedProviderNotification(message))
+  );
+}
+
+/** The model a queued run would start on now; `run.modelSelection` is the one from queue time. */
+export function queuedRunModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): ModelSelection {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  return followsCurrentConversation(message)
+  if (choosesModel(message)) return run.modelSelection;
+  // Only the instance that buffered a wake's output can drain it.
+  return followsCurrentConversation(message) ||
+    projection.thread.modelSelection.instanceId === run.modelSelection.instanceId
     ? projection.thread.modelSelection
     : run.modelSelection;
 }
@@ -1367,11 +1379,8 @@ function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): ModelSelection {
   return (
-    queuedRunsInDeliveryOrder(projection).findLast(
-      (run) =>
-        !followsCurrentConversation(
-          projection.messages.find((message) => message.id === run.userMessageId),
-        ),
+    queuedRunsInDeliveryOrder(projection).findLast((run) =>
+      choosesModel(projection.messages.find((message) => message.id === run.userMessageId)),
     )?.modelSelection ?? projection.thread.modelSelection
   );
 }
@@ -3553,15 +3562,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rewindStarts.set(threadId, start);
         return;
       }
-      const selectionChanged = !modelSelectionsEqual(
-        projection.thread.modelSelection,
-        queuedRun.modelSelection,
-      );
+      const isWake = isBufferedProviderNotification(queuedMessage);
+      const selectionChanged =
+        !isWake &&
+        !modelSelectionsEqual(projection.thread.modelSelection, queuedRun.modelSelection);
       const activeProviderDiffers =
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
       // The picker may already have moved ahead of the native conversation.
-      const switchFromActiveProvider = followsCurrent && activeProviderDiffers;
+      const switchFromActiveProvider = !isWake && !selectionChanged && activeProviderDiffers;
       // Another provider is handed what ran since it last saw the thread, so a provider switch
       // reads the whole history before planning the handoff.
       if (
@@ -7174,7 +7183,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getRunningTurnContext(command.threadId)
         .pipe(mapDispatchError(command));
       const providerSessionId = providerThread?.providerSessionId;
-      if (providerThread !== undefined && providerTurn !== undefined && providerSessionId) {
+      if (
+        providerThread?.providerInstanceId === command.modelSelection.instanceId &&
+        providerTurn !== undefined &&
+        providerSessionId
+      ) {
         const session = yield* providerSessions.get(providerSessionId).pipe(
           Effect.mapError(
             (cause) =>
@@ -9658,13 +9671,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steer that switches provider needs a new turn. A provider that cannot restart its
     // turn for new input takes it after the turn, like a provider that cannot steer at all.
     // An explicit steer that Stop reached still fails below.
-    if (dispatchMode.type === "steer_active" && command.modelSelection !== undefined) {
+    if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
       if (
         target !== undefined &&
         isActiveRun(target) &&
-        target.providerInstanceId !== command.modelSelection.instanceId &&
+        target.providerInstanceId !== modelSelection.instanceId &&
         !(yield* stopReachedRun(command, command.threadId, target.id))
       ) {
         // Before the provider session starts, the adapter's capabilities stand in for its own.
@@ -9674,7 +9687,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.flatMap((adapter) => adapter.getCapabilities()),
             mapDispatchError(command),
           )).turns;
-        if (providerSwitchWaitsForTurn(turns)) {
+        // Only a wake runs on another provider than its thread, and a message must not cut it off.
+        if (
+          modelSelection.instanceId === projection.thread.modelSelection.instanceId ||
+          providerSwitchWaitsForTurn(turns)
+        ) {
           dispatchMode = { type: "queue_after_active" };
         }
       }
@@ -9955,13 +9972,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
     const incomingMessage = { ...command, delegatedCompletion };
-    // A message that names no model runs on the thread's pick when it starts, not a copy from now.
+    // Clients name the composer's model on every message, so only one that differs from what the
+    // message would run on anyway is a pick. The rest run on the thread's pick when they start.
+    const names = (selection: ModelSelection) =>
+      command.modelSelection === undefined ||
+      draftModelPickMatchesThread(command.modelSelection, selection);
+    // A steer put its model on the thread, so another one there now was picked after it.
+    const picksModel = names(projection.thread.modelSelection)
+      ? !names(queueTailModelSelection(projection))
+      : steerFollowUpSource === undefined;
     const followsThreadSelection =
-      command.modelSelection === undefined &&
-      (command.scheduledTaskId !== undefined ||
-        (shouldQueue &&
-          !followsCurrentConversation(incomingMessage) &&
-          !isBufferedProviderNotification(incomingMessage)));
+      (command.modelSelection === undefined && command.scheduledTaskId !== undefined) ||
+      (shouldQueue && !picksModel && choosesModel(incomingMessage));
     if (
       shouldQueue &&
       // A steer whose run ended keeps the thread's selection, as it did before it queued.
@@ -9969,8 +9991,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       steerWhenReadyRunId === undefined &&
       command.modelSelection === undefined &&
       queuedRunStop === undefined &&
-      !followsCurrentConversation(incomingMessage) &&
-      !isBufferedProviderNotification(incomingMessage)
+      choosesModel(incomingMessage)
     ) {
       const tail = queueTailModelSelection(projection);
       // A queued run can name an instance removed from settings since; it fails when it starts.
@@ -15399,7 +15420,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const snoozeBlocker = Effect.fn("orchestrationV2.snoozeBlocker")(function* (
     command: OrchestrationV2ServerCommand,
-    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "runtimeRequests">,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
   ) {
     if (
       projection.runtimeRequests.some(
@@ -15438,7 +15459,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const heldBehindLimit =
       limitRecords !== null &&
       userRuns.every((run) =>
-        usageLimitHoldsQueue({ ...limitRecords, runs: projection.runs }, run.providerInstanceId),
+        usageLimitHoldsQueue(
+          { ...limitRecords, runs: projection.runs },
+          queuedRunModelSelection({ thread: projection.thread, messages: queuedMessages }, run)
+            .instanceId,
+        ),
       );
     if (userRuns.length > 0 && !heldBehindLimit) {
       return "has a queued run";
