@@ -1850,6 +1850,80 @@ it.live("routines survive a takeover and the way back", () =>
   }).pipe(Effect.provide(layerPair)),
 );
 
+it.live("a pair that one machine ends is over on both, and one of them keeps the routines on", () =>
+  Effect.gen(function* () {
+    const { a: main, b: backup, time, settle } = yield* openPair();
+    const paired = Effect.all([main.status, backup.status]).pipe(
+      Effect.map((statuses) => statuses.map(({ enabled }) => enabled)),
+    );
+    const routines = () => [...main.routines(), ...backup.routines()];
+    const runOnMain = ["Check bot tasks: on", "Check bot tasks: off"];
+
+    yield* backup.unpair;
+    expect(yield* paired).toEqual([false, false]);
+    expect(routines()).toEqual(runOnMain);
+    expect(yield* backup.mayStart).toBe(true);
+
+    // The backup is off when the main machine ends the pair, and hears of it from the answers.
+    yield* main.pairWith(backup.id);
+    yield* backup.setPluggedIn(false);
+    yield* main.unpair;
+    yield* backup.setPluggedIn(true);
+    yield* settle(1);
+    expect(yield* paired).toEqual([false, true]);
+    yield* settle(1);
+    expect(yield* paired).toEqual([false, false]);
+    expect(routines()).toEqual(runOnMain);
+
+    // The same, but the backup ends the pair before it has heard anything.
+    yield* main.pairWith(backup.id);
+    yield* backup.setPluggedIn(false);
+    yield* main.unpair;
+    yield* time.advance(61_000);
+    yield* backup.unpair;
+    expect(routines()).toEqual(runOnMain);
+
+    // The main machine is gone.
+    yield* backup.setPluggedIn(true);
+    yield* main.pairWith(backup.id);
+    yield* main.setPluggedIn(false);
+    yield* time.advance(61_000);
+    yield* backup.unpair;
+    expect(routines()).toEqual(["Check bot tasks: on", "Check bot tasks: on"]);
+    yield* main.setPluggedIn(true);
+    yield* settle();
+    expect(yield* paired).toEqual([false, false]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a backup without a link to the main machine can end the pair too", () =>
+  Effect.gen(function* () {
+    const { a: main, b: backup, settle } = yield* openPair({ links: "a-to-b" });
+    yield* backup.unpair;
+    expect(backup.routines()).toEqual(["Check bot tasks: off"]);
+    yield* settle();
+    expect((yield* main.status).enabled).toBe(false);
+    expect(main.routines()).toEqual(["Check bot tasks: on"]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a machine that was asked to pair, but not in the end, turns its routines on again", () =>
+  Effect.gen(function* () {
+    const { a: main, b: asked, settle } = yield* openPair({ paired: false });
+    const fs = yield* FileSystem.FileSystem;
+    const routine = botRoutine(asked.id, asked.projectId, { prompt: "own" });
+    asked.tasks.set(routine.id, routine);
+    asked.before.compare = Effect.fail(new BotSync.Refused({ status: 500 }));
+    yield* main.pairWith(asked.id);
+    expect(asked.routines()).toEqual(["own: off"]);
+    // As if the answer had come too late.
+    yield* fs.remove(`${main.bot.stateDir}/bot-sync.jsonc`);
+    yield* settle();
+    expect((yield* asked.status).enabled).toBe(false);
+    expect(asked.routines()).toEqual(["own: on"]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
 it.live(
   "pairs bidirectionally, moves only by hand while the primary is out, steps the old primary down on return, and hands back cleanly",
   () =>
@@ -3241,25 +3315,32 @@ it.live(
       expect(yield* originRes.json).toEqual({ error: "origin not allowed" });
 
       // Authenticated peer link not approved in bot-sync.jsonc -> 403
-      const unapprovedRes = yield* HttpClient.withScope(httpClient).execute(
+      const sendApply = HttpClient.withScope(httpClient).execute(
         HttpClientRequest.post(`${peerB.url}${BOT_SYNC_ROUTE}`).pipe(
           HttpClientRequest.setHeaders({ authorization: `Bearer ${resolvedB.token}` }),
           HttpClientRequest.bodyText(applyPayload, "application/json"),
         ),
       );
+      const approve = (sessionId: string) =>
+        fs.writeFileString(
+          path.join(hostB.stateDir, "bot-sync.jsonc"),
+          encodePolicy({
+            folder: hostB.root,
+            outbound: [],
+            inbound: [{ environmentId: a.environmentId, sessionId }],
+            preferredPrimary: a.environmentId,
+          }),
+        );
+      const unpairedRes = yield* sendApply;
+      expect(unpairedRes.status).toBe(403);
+      expect(yield* unpairedRes.json).toEqual({ error: "not paired" });
+      yield* approve("another-session");
+      const unapprovedRes = yield* sendApply;
       expect(unapprovedRes.status).toBe(403);
       expect(yield* unapprovedRes.json).toEqual({ error: "peer session not approved" });
 
       // Approve the peer link on both sides; internal apply error must return 500 + reason, not 403.
-      yield* fs.writeFileString(
-        path.join(hostB.stateDir, "bot-sync.jsonc"),
-        encodePolicy({
-          folder: hostB.root,
-          outbound: [],
-          inbound: [{ environmentId: a.environmentId, sessionId: sessionOnB }],
-          preferredPrimary: a.environmentId,
-        }),
-      );
+      yield* approve(sessionOnB);
       yield* fs.writeFileString(
         path.join(hostA.stateDir, "bot-sync.jsonc"),
         encodePolicy({
@@ -3270,12 +3351,7 @@ it.live(
         }),
       );
 
-      const internalErrRes = yield* HttpClient.withScope(httpClient).execute(
-        HttpClientRequest.post(`${peerB.url}${BOT_SYNC_ROUTE}`).pipe(
-          HttpClientRequest.setHeaders({ authorization: `Bearer ${resolvedB.token}` }),
-          HttpClientRequest.bodyText(applyPayload, "application/json"),
-        ),
-      );
+      const internalErrRes = yield* sendApply;
       expect(internalErrRes.status).toBe(500);
       expect(yield* internalErrRes.json).toEqual({
         error: "OrchestratorCommandPreviouslyRejectedError",

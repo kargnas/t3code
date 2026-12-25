@@ -191,6 +191,10 @@ const readPeerErrorCause = Effect.fnUntraced(function* (
     : response.status;
 });
 
+/** The answer to a machine that still has the pair after this one ended it. */
+const NOT_PAIRED = "not paired";
+const saysNotPaired = (error: Refused) => failureKind(error) === `HTTP 403: ${NOT_PAIRED}`;
+
 const ensureBotThread = Effect.fn("BotSync.ensureThread")(function* (input: {
   readonly id: EnvironmentId;
   readonly botFolder: Effect.Effect<Option.Option<string>>;
@@ -1012,6 +1016,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const movesUnderWay = yield* Ref.make(0);
   /** Since when this machine has waited to hear who leads, or null while it knows. */
   const unsureSinceMs = yield* Ref.make<number | null>(null);
+  /** How often in a row the peer answered that it has no pair with this machine. */
+  const notPairedAnswers = yield* Ref.make(0);
 
   // Runtime monitor state (not persisted; reinitialized cleanly on boot).
   const startedAtMs = yield* Clock.currentTimeMillis;
@@ -1524,6 +1530,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     });
     yield* stateLock.withPermit(saveState(state));
     yield* Ref.set(unsureSinceMs, null);
+    yield* Ref.set(notPairedAnswers, 0);
     yield* settle();
     return state;
   });
@@ -1535,6 +1542,18 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     yield* Failover.removeHaState(input.stateDir).pipe(Effect.provide(services));
     yield* WorkSync.removePeerWorkSnapshots(input.stateDir).pipe(Effect.provide(services));
     yield* settle();
+  });
+
+  /**
+   * A backup turns its routines on again, unless the peer runs them: it has had them since the first
+   * sync, and it is still there. The caller holds `lock`.
+   */
+  const endPair = Effect.fn("BotSync.endPair")(function* (pairing: Pairing, peerIsThere: boolean) {
+    const { role, lastSyncAt, lastPeerContactAt } = yield* readState(pairing);
+    yield* forgetPair;
+    if (role === "standby" && !(peerIsThere && lastSyncAt !== null)) {
+      yield* alignRoutines(true, lastPeerContactAt);
+    }
   });
 
   /** Runs to its end even when the client or the peer that asked for it has gone. */
@@ -1636,17 +1655,16 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       }
 
       const pairing = yield* readPolicy;
-      if (
-        !pairing?.inbound.some(
-          (entry) => entry.environmentId === request.from && entry.sessionId === caller.sessionId,
-        )
-      ) {
+      if (pairing?.peer !== request.from) {
+        return yield* new Refused({ status: 403, cause: NOT_PAIRED });
+      }
+      if (!pairing.inbound.some(({ sessionId }) => sessionId === caller.sessionId)) {
         return yield* new Refused({ status: 403, cause: "peer session not approved" });
       }
       const reply = emptyReply(request.from, pairing.folder);
 
       if (request.type === "pair-remove") {
-        yield* forgetPair;
+        yield* endPair(pairing, true);
         return reply;
       }
 
@@ -1746,9 +1764,18 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           ...news,
         },
         10,
-      ).pipe(Effect.option);
-      if (Option.isSome(answer)) {
-        yield* hear(pairing, answer.value);
+      ).pipe(Effect.result);
+      if (answer._tag === "Success") {
+        yield* Ref.set(notPairedAnswers, 0);
+        yield* hear(pairing, answer.success);
+        return;
+      }
+      const refusals = yield* Ref.updateAndGet(notPairedAnswers, (count) =>
+        saysNotPaired(answer.failure) ? count + 1 : 0,
+      );
+      // Not at the first one: a machine that sets up a pair saves it after the one it asks.
+      if (refusals > 1) {
+        yield* orBusy(lock)(endPair(pairing, true));
         return;
       }
     }
@@ -1985,17 +2012,21 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const unpair = Effect.fn("BotSync.unpair")(
     function* () {
       const pairing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
-      if (pairing?.outbound.includes(pairing.peer)) {
-        yield* postToPeer(
-          pairing.peer,
-          { type: "pair-remove", from: id, to: pairing.peer },
-          8,
-        ).pipe(Effect.ignore);
+      if (pairing === null) {
+        yield* forgetPair;
+        return yield* getStatus();
       }
-      yield* forgetPair;
+      const { peerConnection } = yield* getStatus();
+      const { peer, outbound } = pairing;
+      const knows =
+        outbound.includes(peer) &&
+        (yield* postToPeer(peer, { type: "pair-remove", from: id, to: peer }, 8).pipe(
+          Effect.match({ onSuccess: () => true, onFailure: saysNotPaired }),
+        ));
+      yield* endPair(pairing, knows || peerConnection === "connected");
       return yield* getStatus();
     },
-    (effect) => lock.withPermit(effect),
+    (effect) => toTheEnd(lock.withPermit(effect)),
     Effect.mapError(refused),
   );
 
