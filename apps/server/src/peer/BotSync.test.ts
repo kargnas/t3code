@@ -95,6 +95,12 @@ const replyRecord = (text: string, suffix = ""): ResponseContextRecord => ({
     suffix,
   },
 });
+const HIDDEN_MEMORY_FILES = [
+  "memory/projects/kargnas/.session.json",
+  "memory/projects/kargnas/.agents/.session.json",
+  "memory/projects/kargnas/.secrets/notes.md",
+  "memory/projects/.owner.json",
+];
 const REPLY_LINK = "[Report](t3-context://v1/response/response_report)";
 
 const open = Effect.fn("test.openBot")(function* (
@@ -443,6 +449,11 @@ it.live(
               yield* fs.makeDirectory(left.file("scripts"), { recursive: true });
               yield* fs.makeDirectory(left.file("workspace/tracking"), { recursive: true });
               yield* fs.makeDirectory(left.file("workspace/backup"), { recursive: true });
+              for (const repository of [".agents", ".secrets"]) {
+                yield* fs.makeDirectory(left.file(`memory/projects/kargnas/${repository}`), {
+                  recursive: true,
+                });
+              }
 
               // Operational bot files that MUST sync
               yield* fs.writeFileString(left.file("AGENTS.md"), "# Bot rules");
@@ -455,6 +466,10 @@ it.live(
                 JSON.stringify({ version: 1, questions: [] }),
               );
               yield* fs.writeFileString(left.file("prompts/work.yml"), "mode: autonomous\n");
+              yield* fs.writeFileString(
+                left.file("memory/projects/kargnas/.agents/MEMORY.md"),
+                "- [Skills](skills.md)\n",
+              );
               yield* fs.writeFileString(
                 left.file(".claude/hooks.mjs"),
                 "export const check = ({ token }) => ({ token: Boolean(token) });\n",
@@ -475,6 +490,9 @@ it.live(
                 '{"sid":"1"}',
               );
               yield* fs.writeFileString(left.file("workspace/backup/old.json"), "skip");
+              for (const name of HIDDEN_MEMORY_FILES) {
+                yield* fs.writeFileString(left.file(name), "{}");
+              }
               yield* fs.writeFileString(left.file("key.txt"), "api_key=private");
               yield* fs.writeFileString(
                 left.file("scripts/leaked.mjs"),
@@ -505,6 +523,9 @@ it.live(
               expect(yield* fs.readFileString(right.file("prompts/work.yml"))).toBe(
                 "mode: autonomous\n",
               );
+              expect(
+                yield* fs.readFileString(right.file("memory/projects/kargnas/.agents/MEMORY.md")),
+              ).toBe("- [Skills](skills.md)\n");
               expect(yield* fs.readFileString(right.file(".claude/hooks.mjs"))).toContain(
                 "Boolean(token)",
               );
@@ -552,6 +573,7 @@ it.live(
                 ".claude/settings.local.json",
                 "workspace/tracking/.watch-session.json",
                 "workspace/backup/old.json",
+                ...HIDDEN_MEMORY_FILES,
                 "key.txt",
                 "scripts/leaked.mjs",
                 "outside",
@@ -686,6 +708,7 @@ it.live(
         { path: "link/escape.txt", expected: null, text: "received" },
         { path: ".env", expected: null, text: "SECRET=1" },
         { path: ".claude/settings.local.json", expected: null, text: "{}" },
+        ...HIDDEN_MEMORY_FILES.map((path) => ({ path, expected: null, text: "{}" })),
         { path: "workspace/bot.sqlite-wal", expected: null, text: "raw" },
         { path: "workspace/tracking/.watch-session.json", expected: null, text: "{}" },
         { path: "note.md", expected: null, text: "hello", executable: true },

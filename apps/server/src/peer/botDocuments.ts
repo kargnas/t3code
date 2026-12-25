@@ -61,6 +61,8 @@ const PROSE_EXT = /\.(?:txt|md|markdown|csv|tsv|rst)$/i;
 const ALLOWED_EXT = /\.(?:txt|md|markdown|csv|tsv|rst|json|jsonc|yml|yaml|mjs|js|cjs|ts|mts|sh)$/i;
 const ROOT_DOTFILES = new Set([".gitignore", ".env.example"]);
 const WORKSPACE_STATE_DOTFILES = new Set([".rules.json", ".send-guard.json"]);
+/** The bot keeps its notes on a repository in `memory/projects/<owner>/<repository>/`. */
+const REPOSITORY_OWNER_MEMORY = /^memory\/projects\/[^/]+$/;
 
 /** Directories whose contents stay strictly local (git metadata, deps, rolling backups, task scratch). */
 const SKIPPED_DIRS = new Set([".git", "node_modules", ".DS_Store", "tmp"]);
@@ -81,16 +83,23 @@ const PRIVATE_SEGMENT =
 
 const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i;
 
-function validSegment(part: string, depth: number, parentRel: string): boolean {
+function validSegment(
+  part: string,
+  depth: number,
+  parentRel: string,
+  isDirectory: boolean,
+): boolean {
   if (!part || part === "." || part === ".." || /[ .]$/.test(part)) return false;
   if (WINDOWS_RESERVED.test(part) || SKIPPED_DIRS.has(part)) return false;
+  let name = part;
   if (part.startsWith(".")) {
     if (depth === 0 && (part === ".claude" || ROOT_DOTFILES.has(part))) return true;
     if (parentRel === "workspace/state" && WORKSPACE_STATE_DOTFILES.has(part)) return true;
-    return false;
+    if (!isDirectory || !REPOSITORY_OWNER_MEMORY.test(parentRel)) return false;
+    name = part.slice(1);
   }
-  if (!/^[\p{L}\p{M}\p{N}_-][\p{L}\p{M}\p{N}_ .()-]*$/u.test(part)) return false;
-  if (PRIVATE_SEGMENT.test(part)) return false;
+  if (!/^[\p{L}\p{M}\p{N}_-][\p{L}\p{M}\p{N}_ .()-]*$/u.test(name)) return false;
+  if (PRIVATE_SEGMENT.test(name)) return false;
   return true;
 }
 
@@ -100,7 +109,7 @@ function allowed(name: string): boolean {
   if (parts.length > 12) return false;
   for (let i = 0; i < parts.length; i += 1) {
     const parentRel = parts.slice(0, i).join("/");
-    if (!validSegment(parts[i]!, i, parentRel)) return false;
+    if (!validSegment(parts[i]!, i, parentRel, i < parts.length - 1)) return false;
   }
   if (SKIPPED_REL_PREFIXES.some((prefix) => name === prefix || name.startsWith(prefix + "/"))) {
     return false;
@@ -201,7 +210,7 @@ export async function scan(root: string) {
       ) {
         continue;
       }
-      if (!validSegment(entry.name, parts.length, parentRel)) {
+      if (!validSegment(entry.name, parts.length, parentRel, entry.isDirectory())) {
         if (entry.isSymbolicLink()) blocked.push(digest(relPath));
         continue;
       }
