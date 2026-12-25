@@ -411,6 +411,7 @@ const layerTest = Layer.mergeAll(
   EffectOutbox.layer,
   ThreadCommandExecutor.layer,
   BotLease.layer,
+  IdAllocator.layer,
 ).pipe(
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -4642,6 +4643,95 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* lease.setUntil(Infinity);
       yield* orchestrator.startWaitingRun(threadId);
       assert.equal((yield* thread.runFor("routine")).status, "starting");
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("Stop drops a message the bot has not read, a move to another machine keeps it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const { derive } = yield* IdAllocator.IdAllocatorV2;
+      const lease = yield* BotLease.BotLease;
+      const threadId = botThreadId(EnvironmentId.make("lease-steer"));
+      const thread = yield* queueTestThread(threadId);
+      const stopWithUnread = Effect.fnUntraced(function* (key: string, leaseUntil: number) {
+        yield* thread.send(key, "user", true);
+        const run = yield* thread.runFor(key);
+        const now = yield* DateTime.now;
+        const messageId = MessageId.make(`${threadId}:message:${key}-unread`);
+        const place = { threadId, runId: run.id, nodeId: run.rootNodeId };
+        const message = {
+          createdBy: "user",
+          creationSource: "web",
+          text: "One more thing.",
+          attachments: [],
+          updatedAt: now,
+        } as const;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${messageId}:sent`),
+              type: "message.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...place,
+                ...message,
+                id: messageId,
+                role: "user",
+                streaming: false,
+                createdAt: now,
+              },
+            },
+            {
+              id: EventId.make(`${messageId}:unread`),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...place,
+                ...message,
+                id: derive.userTurnItem({ messageId }),
+                type: "user_message",
+                messageId,
+                inputIntent: "steer",
+                status: "pending",
+                providerThreadId: run.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                title: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+        yield* lease.setUntil(leaseUntil);
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make(`${threadId}:stop:${key}`),
+          threadId,
+          runId: run.id,
+        });
+        yield* thread.end(key, "completed", "", { status: "interrupted" });
+        const outcome = yield* eventSink.stream({ threadId, afterSequence: 0 }).pipe(
+          Stream.filterMap(({ event }) =>
+            (event.type === "run.created" && event.payload.userMessageId === messageId) ||
+            (event.type === "turn-item.updated" &&
+              event.payload.id === derive.userTurnItem({ messageId }) &&
+              event.payload.status === "cancelled")
+              ? Result.succeed(event.payload.status)
+              : Result.failVoid,
+          ),
+          Stream.runHead,
+        );
+        return Option.getOrThrow(outcome);
+      });
+
+      assert.equal(yield* stopWithUnread("stopped", Infinity), "cancelled");
+      assert.equal(yield* stopWithUnread("moved", 0), "queued");
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

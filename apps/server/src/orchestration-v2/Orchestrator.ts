@@ -4591,6 +4591,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  /** Not when the bot moves to another machine: its turn is stopped, and what waits goes along. */
+  const stopDropsSteers = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
+    return (
+      !(yield* botLease.isOver(threadId)) &&
+      (yield* projectionStore.hasRunInterruptRequest(threadId, runId))
+    );
+  });
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -4639,10 +4647,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const firstSteer = firstSteers.get(message.id);
       // Stop drops user steers. An unread launch result joins the held queue instead.
-      if (
-        item.type === "user_message" &&
-        (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
-      ) {
+      if (item.type === "user_message" && (yield* stopDropsSteers(threadId, run.id))) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
           {
@@ -9044,7 +9049,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       stoppedFollowUp =
-        source !== undefined && (yield* stopReachedRun(command, command.threadId, source.id));
+        source !== undefined &&
+        (yield* stopDropsSteers(command.threadId, source.id).pipe(mapDispatchError(command)));
       if (
         source === undefined ||
         command.dispatchMode.type !== "queue_after_active" ||
