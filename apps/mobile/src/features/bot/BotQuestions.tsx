@@ -58,6 +58,12 @@ import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
+import {
+  BotQuestionInlineText,
+  useBotQuestionLinks,
+  useBotQuestionTextParts,
+  type BotQuestionLinks,
+} from "./BotQuestionLinks";
 import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { MessageId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -288,6 +294,7 @@ export function BotQuestionCard(props: {
     pending: groups?.pending ?? NO_QUESTIONS,
     shown: questions,
   });
+  const links = useBotQuestionLinks(botRef);
   if (answers.visible.length === 0) return null;
 
   return (
@@ -298,9 +305,9 @@ export function BotQuestionCard(props: {
           className={cn("px-3.5", index > 0 && "border-t border-border-subtle")}
         >
           {question.status === "pending" ? (
-            <PendingBotQuestionRow question={question} answers={answers} inline />
+            <PendingBotQuestionRow question={question} answers={answers} links={links} inline />
           ) : (
-            <ClosedBotQuestionRow question={question} inline />
+            <ClosedBotQuestionRow question={question} links={links} inline />
           )}
         </View>
       ))}
@@ -314,6 +321,7 @@ export function BotQuestionCard(props: {
           <SendBotAnswersButton answers={answers} />
         </View>
       )}
+      {links.preview}
     </View>
   );
 }
@@ -375,6 +383,7 @@ export function SendBotAnswersButton(props: { readonly answers: BotQuestionAnswe
 /** The bot's number for a question, which its messages cite (`#12`). */
 function QuestionText(props: {
   readonly question: BotQuestion;
+  readonly links: BotQuestionLinks;
   readonly className?: string;
   readonly cancelled?: boolean;
   readonly numberOfLines?: number;
@@ -387,18 +396,64 @@ function QuestionText(props: {
       <Text className={cn("tabular-nums text-foreground-muted", props.cancelled && "line-through")}>
         {`#${botQuestionKey(props.question)} `}
       </Text>
-      {props.question.text}
+      <BotQuestionInlineText
+        text={props.question.text}
+        links={props.links}
+        struck={props.cancelled ?? false}
+      />
     </Text>
+  );
+}
+
+function QuestionOption(props: {
+  readonly option: string;
+  readonly links: BotQuestionLinks;
+  readonly recommended: boolean;
+  readonly selected: boolean;
+  readonly separated: boolean;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const { option, links } = props;
+  const gt = useGT();
+  const parts = useBotQuestionTextParts(option, links.environmentId);
+  const optionLinks = parts.flatMap(({ link }) => (link === null ? [] : [link]));
+  return (
+    <ListChoiceRow
+      label={parts.map(({ source, link }) => link?.label ?? source).join("")}
+      labelContent={<BotQuestionInlineText text={option} links={links} />}
+      selected={props.selected}
+      separated={props.separated}
+      disabled={props.disabled}
+      meta={
+        props.recommended ? (
+          <Text textRole="label" className="text-primary-text">
+            {gt({ context: "the answer the bot suggests" })`Recommended`}
+          </Text>
+        ) : undefined
+      }
+      onPress={props.onPress}
+      // VoiceOver cannot focus a link inside the accessible row.
+      accessibilityActions={optionLinks.map((link, index) => ({
+        name: String(index),
+        label: gt`Open ${{ name: link.label }}`,
+      }))}
+      onAccessibilityAction={({ nativeEvent }) => {
+        const link = optionLinks[Number(nativeEvent.actionName)];
+        if (link !== undefined) links.open(link.url);
+      }}
+    />
   );
 }
 
 export function PendingBotQuestionRow(props: {
   readonly question: BotQuestion;
   readonly answers: BotQuestionAnswers;
+  readonly links: BotQuestionLinks;
   readonly inline?: boolean;
   readonly messageLink?: BotQuestionMessageLink;
 }) {
-  const { question, answers } = props;
+  const { question, answers, links } = props;
   const gt = useGT();
   const key = botQuestionKey(question);
   const draft = answers.drafts.get(key);
@@ -418,6 +473,7 @@ export function PendingBotQuestionRow(props: {
         <View className="flex-row items-start gap-2">
           <QuestionText
             question={question}
+            links={links}
             className={cn(
               "min-w-0 flex-1 text-sm",
               state === "open" ? "text-foreground" : "text-foreground-muted",
@@ -433,13 +489,16 @@ export function PendingBotQuestionRow(props: {
         {props.messageLink?.missing ? <MessageMissing /> : null}
         {question.reason === null ? null : (
           <Text textRole="label" className="text-foreground-muted">
-            {question.reason}
+            <BotQuestionInlineText text={question.reason} links={links} />
           </Text>
         )}
         {state === "sent" ? (
           <>
             <Text textRole="label" className="text-foreground-muted">
-              {gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
+              <BotQuestionInlineText
+                text={gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
+                links={links}
+              />
             </Text>
             <Button
               tone="text"
@@ -472,19 +531,14 @@ export function PendingBotQuestionRow(props: {
                 )}
               >
                 {question.options.map((option, index) => (
-                  <ListChoiceRow
+                  <QuestionOption
                     key={option}
-                    label={option}
+                    option={option}
+                    links={links}
+                    recommended={option === question.recommended}
                     selected={option === picked}
                     separated={index > 0}
                     disabled={disabled}
-                    meta={
-                      option === question.recommended ? (
-                        <Text textRole="label" className="text-primary-text">
-                          {gt({ context: "the answer the bot suggests" })`Recommended`}
-                        </Text>
-                      ) : undefined
-                    }
                     onPress={() => onChange({ choice: option, custom: "" })}
                   />
                 ))}
@@ -536,10 +590,11 @@ export function PendingBotQuestionRow(props: {
 
 export function ClosedBotQuestionRow(props: {
   readonly question: BotQuestion;
+  readonly links: BotQuestionLinks;
   readonly inline?: boolean;
   readonly messageLink?: BotQuestionMessageLink;
 }) {
-  const { question } = props;
+  const { question, links } = props;
   const gt = useGT();
   const cancelled = question.status === "cancelled";
   const dismissal = botQuestionDismissal(question);
@@ -563,6 +618,7 @@ export function ClosedBotQuestionRow(props: {
         <View className="flex-row items-start gap-2">
           <QuestionText
             question={question}
+            links={links}
             cancelled={cancelled}
             numberOfLines={props.inline ? undefined : 4}
             className="min-w-0 flex-1 text-sm text-foreground-muted"
@@ -577,17 +633,22 @@ export function ClosedBotQuestionRow(props: {
         {props.messageLink?.missing ? <MessageMissing /> : null}
         <View className="flex-row items-start justify-between gap-2">
           <Text textRole="label" className="min-w-0 flex-1 text-foreground-muted">
-            {dismissal === "declined"
-              ? gt({ context: "the user declined a bot question" })`Declined`
-              : dismissal === "ignored"
-                ? gt({ context: "the user ignored a bot question" })`Ignored`
-                : cancelled
-                  ? question.closeReason === null
-                    ? gt`Cancelled`
-                    : gt`Cancelled: ${{ reason: question.closeReason }}`
-                  : question.answer === null
-                    ? gt`Answered`
-                    : gt`Answer: ${{ answer: question.answer }}`}
+            <BotQuestionInlineText
+              text={
+                dismissal === "declined"
+                  ? gt({ context: "the user declined a bot question" })`Declined`
+                  : dismissal === "ignored"
+                    ? gt({ context: "the user ignored a bot question" })`Ignored`
+                    : cancelled
+                      ? question.closeReason === null
+                        ? gt`Cancelled`
+                        : gt`Cancelled: ${{ reason: question.closeReason }}`
+                      : question.answer === null
+                        ? gt`Answered`
+                        : gt`Answer: ${{ answer: question.answer }}`
+              }
+              links={links}
+            />
           </Text>
           <Text textRole="label" className="shrink-0 tabular-nums text-foreground-muted">
             <RelativeTime timestamp={question.resolvedAt ?? question.askedAt} />

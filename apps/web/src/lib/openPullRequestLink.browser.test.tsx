@@ -38,10 +38,11 @@ vi.mock("../state/server", async (original) => {
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
+import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { useOpenChangeRequestLink } from "./openPullRequestLink";
+import { useOpenChangeRequestLink, useOpenPrLink } from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
@@ -80,6 +81,15 @@ function CommitLink({
 
 function ThreadPullRequestLink() {
   const open = useOpenChangeRequestLink(threadRef);
+  return (
+    <a href={pullRequestUrl} onClick={(event) => open(event, pullRequestUrl)}>
+      Pull request
+    </a>
+  );
+}
+
+function PullRequestCard() {
+  const open = useOpenPrLink(threadRef);
   return (
     <a href={pullRequestUrl} onClick={(event) => open(event, pullRequestUrl)}>
       Pull request
@@ -137,4 +147,26 @@ it("opens a thread's pull request beside it when its project is a folder with no
     surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
   });
   expect(state.openLink).not.toHaveBeenCalled();
+});
+
+it("opens a pull request on its page or in the browser where no right panel shows", async () => {
+  setup();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <SideThreadPanelContext value={false}>
+        <PullRequestCard />
+      </SideThreadPanelContext>
+    </AppAtomRegistryProvider>,
+  );
+  const link = screen.getByRole("link", { name: "Pull request" });
+
+  state.projects = [{ ...project, repositoryIdentity: null }];
+  await link.click();
+  expect(state.openLink).toHaveBeenCalledTimes(1);
+
+  state.projects = [project];
+  await link.click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/pull-requests"));
+  expect(state.openLink).toHaveBeenCalledTimes(1);
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });

@@ -5,12 +5,13 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { AnyRouter } from "@tanstack/react-router";
+import type { AnyRouter, NavigateOptions } from "@tanstack/react-router";
 import { create } from "zustand";
 
 import { isAppModalPage } from "./components/sidebar/mainAppLocation";
 import { botThreadLaunchDefaults } from "./lib/botThread";
 import { requestWorkspaceFocus } from "./lib/workspaceFocus";
+import type { AppRouter } from "./router";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { projectEnvironment } from "./state/projects";
@@ -42,6 +43,15 @@ export function subscribeBotPaneOpen(listener: () => void): () => void {
 
 export function closeBotPane(): void {
   useBotPaneStore.setState({ open: false });
+}
+
+export function createBotRouter(router: AppRouter): AppRouter {
+  const leaveBotAndNavigate = (options: NavigateOptions) => {
+    closeBotPane();
+    void window.desktopBridge?.revealWindow();
+    return router.navigate(options);
+  };
+  return Object.create(router, { navigate: { value: leaveBotAndNavigate } });
 }
 
 function routeShowsBot(router: AnyRouter, target: BotTarget): boolean {

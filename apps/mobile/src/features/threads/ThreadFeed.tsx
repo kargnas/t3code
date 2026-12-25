@@ -146,12 +146,7 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import {
-  hasThreadLinks,
-  hostedThreadLink,
-  parseThreadLinkHref,
-  threadLinkRefs,
-} from "@t3tools/shared/threadLinks";
+import { hasThreadLinks, hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import {
@@ -401,11 +396,7 @@ import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
 import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import {
-  environmentSession,
-  readEnvironmentScope,
-  usePreparedConnection,
-} from "../../state/session";
+import { readEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import {
   agentDelegateWorktrees,
@@ -419,17 +410,11 @@ import {
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
-import {
-  resolveThreadLink,
-  useEnvironmentPreviewTunnelOff,
-  useLiveThreadLinkLabels,
-  useQuietThreadShellSelector,
-} from "../../state/entities";
+import { useEnvironmentPreviewTunnelOff, useQuietThreadShellSelector } from "../../state/entities";
 import { useThreadChipIcons } from "./useThreadChipIcons";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
-import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -469,6 +454,7 @@ import { setReviewSelectedSectionIdForThread } from "../review/reviewState";
 import { mediaLibraryKind } from "../../lib/saveToMediaLibrary";
 import { useFileChipShare } from "./useFileChipShare";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { resolveMessageThreadLink, useMessageThreadLinkLabels } from "./messageThreadLinks";
 import { useOpenThreadLink } from "./useOpenThreadLink";
 import {
   MarkdownImageAvailableWidthContext,
@@ -493,11 +479,6 @@ import { css, cubicBezier, FadeIn, FadeInDown, type SharedValue } from "react-na
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
 // composer, so a drag toward older messages dismisses it explicitly.
 const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
-
-const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
-  hasThreadLinks(markdown)
-    ? threadLinkRefs(markdown, environmentId).map((ref) => ref.environmentId)
-    : [];
 
 const WIDE_MARKDOWN_BLOCK_OPTIONS = {
   // iOS blockquotes and selectable text measure separately; definite bubble width matches UIKit's drawing width.
@@ -1565,14 +1546,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const m = useMessages();
   const gt = useGT();
   const locale = useFormattingLocale();
-  const liveMarkdown = useLiveThreadLinkLabels(
-    props.markdown,
-    props.environmentId,
-    useLinkedEnvironments(
-      hasThreadLinks(props.markdown) ? props.environmentId : null,
-      linkedThreadEnvironmentIds(props.markdown, props.environmentId),
-    ),
-  );
+  const liveMarkdown = useMessageThreadLinkLabels(props.markdown, props.environmentId);
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
@@ -3994,14 +3968,7 @@ function UserMessageContent(props: UserMessageContentProps) {
   const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
   const { selectedThread } = useThreadSelection();
-  const liveText = useLiveThreadLinkLabels(
-    props.text,
-    props.environmentId,
-    useLinkedEnvironments(
-      hasThreadLinks(props.text) ? props.environmentId : null,
-      linkedThreadEnvironmentIds(props.text, props.environmentId),
-    ),
-  );
+  const liveText = useMessageThreadLinkLabels(props.text, props.environmentId);
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const checkpoints = useFileLinkCheckpoints(props.text, props.linkHandlers, props.reply);
   const displayLabel = (label: string, contextId: string) => {
@@ -4668,28 +4635,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       path: fileRoutePathSegments(path),
     });
   };
-  // The message's own server serves T3 Code, so its thread routes open here too.
-  const parseMessageThreadLink = (href: string) => {
-    const connection = appAtomRegistry.get(
-      environmentSession.preparedConnectionValueAtom(props.environmentId),
-    );
-    return parseThreadLinkHref(
-      href,
-      Option.isSome(connection) ? [connection.value.httpBaseUrl] : [],
-    );
-  };
-  const resolveLinkedThread = (href: string) => {
-    const link = parseMessageThreadLink(href);
-    if (!link) return null;
-    const resolved = resolveThreadLink(
-      (atom) => appAtomRegistry.get(atom),
-      link,
-      props.environmentId,
-    );
-    if (resolved !== null || link.environmentId !== null) return resolved;
-    // A v1 link names no environment, so it falls back to this message's.
-    return scopeThreadRef(props.environmentId, link.threadId);
-  };
   const readHomeDirectory = () =>
     appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory;
   // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
@@ -4881,9 +4826,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       );
       return;
     }
-    if (parseMessageThreadLink(href)) {
-      const target = resolveLinkedThread(href);
-      if (target) openThreadLink(target);
+    const linkedThread = resolveMessageThreadLink(href, props.environmentId);
+    if (linkedThread) {
+      openThreadLink(linkedThread);
       return;
     }
     const workflowRun = parseWorkflowRunHref(href);
@@ -5037,7 +4982,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ],
         };
       }
-      const thread = resolveLinkedThread(href);
+      const thread = resolveMessageThreadLink(href, props.environmentId);
       if (thread) {
         return {
           title:
@@ -5080,7 +5025,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         }
         return;
       }
-      const thread = resolveLinkedThread(href);
+      const thread = resolveMessageThreadLink(href, props.environmentId);
       if (thread) {
         if (actionId === "open-thread") onMarkdownLinkPress(href);
         else if (actionId === "copy-thread-link") {
