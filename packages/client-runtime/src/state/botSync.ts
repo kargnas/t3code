@@ -42,7 +42,9 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const BOT_SYNC_POLL_INTERVAL = "15 seconds";
 const BOT_SYNC_PEER_WORK_POLL_INTERVAL = "30 seconds";
-const BOT_SYNC_REQUEST_TIMEOUT = "15 seconds";
+const BOT_SYNC_READ_TIMEOUT = "15 seconds";
+/** The server waits up to a minute for the other machine before it answers. */
+const BOT_SYNC_ACTION_TIMEOUT = "90 seconds";
 
 const decodeStatus = Schema.decodeUnknownEffect(BotSyncStatus);
 const decodePeerWork = Schema.decodeUnknownEffect(BotSyncPeerWorkResponse);
@@ -293,7 +295,7 @@ const executeBotSyncJson = Effect.fn("botSync.executeJson")(function* <A, E>(inp
           )
         : execute
     ).pipe(
-      Effect.timeout(BOT_SYNC_REQUEST_TIMEOUT),
+      Effect.timeout(input.method === "GET" ? BOT_SYNC_READ_TIMEOUT : BOT_SYNC_ACTION_TIMEOUT),
       Effect.mapError(
         (cause) => new BotSyncClientError({ message: "Could not reach the environment.", cause }),
       ),
