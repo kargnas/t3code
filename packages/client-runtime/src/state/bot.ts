@@ -192,10 +192,10 @@ export function createBotTargetAtom(input: {
     environmentId: EnvironmentId,
   ) => Atom.Atom<Pick<ServerConfig, "bot"> | null>;
   readonly botEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
-  readonly connectionStateAtom?: (
+  readonly connectionStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<{ readonly phase: string }, unknown>>;
-  readonly botSyncStatusValueAtom?: (
+  readonly botSyncStatusValueAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<BotSyncStatus | null>;
 }) {
@@ -210,12 +210,10 @@ export function createBotTargetAtom(input: {
     const chosenEnvironmentId = get(input.botEnvironmentIdAtom);
     // Keep bot sync status subscribed for every bot-capable (or chosen) environment so failover flips promptly.
     const statusMap = new Map<EnvironmentId, BotSyncStatus | null>();
-    if (input.botSyncStatusValueAtom !== undefined) {
-      for (const environmentId of environmentIds) {
-        const hasBot = get(input.serverConfigValueAtom(environmentId))?.bot !== undefined;
-        if (hasBot || environmentId === chosenEnvironmentId) {
-          statusMap.set(environmentId, get(input.botSyncStatusValueAtom(environmentId)));
-        }
+    for (const environmentId of environmentIds) {
+      const hasBot = get(input.serverConfigValueAtom(environmentId))?.bot !== undefined;
+      if (hasBot || environmentId === chosenEnvironmentId) {
+        statusMap.set(environmentId, get(input.botSyncStatusValueAtom(environmentId)));
       }
     }
     const next = resolveBotTarget({
@@ -223,18 +221,10 @@ export function createBotTargetAtom(input: {
       primaryEnvironmentId,
       environmentIds,
       botOf: (environmentId) => get(input.serverConfigValueAtom(environmentId))?.bot,
-      ...(input.connectionStateAtom === undefined
-        ? {}
-        : {
-            isConnectedOf: (environmentId: EnvironmentId) =>
-              AsyncResult.getOrElse(get(input.connectionStateAtom!(environmentId)), () => null)
-                ?.phase === "connected",
-          }),
-      ...(input.botSyncStatusValueAtom === undefined
-        ? {}
-        : {
-            botSyncStatusOf: (environmentId: EnvironmentId) => statusMap.get(environmentId) ?? null,
-          }),
+      isConnectedOf: (environmentId) =>
+        AsyncResult.getOrElse(get(input.connectionStateAtom(environmentId)), () => null)?.phase ===
+        "connected",
+      botSyncStatusOf: (environmentId) => statusMap.get(environmentId) ?? null,
     });
     if (
       next?.environmentId !== previous?.environmentId ||
