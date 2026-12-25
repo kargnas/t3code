@@ -26,11 +26,7 @@ import {
   type ScheduledTask,
   type ScheduledTaskUpsertSchedule,
 } from "@t3tools/contracts/scheduledTask";
-import type {
-  BotActiveRunNotice,
-  BotPendingRun,
-  BotScheduledTaskSyncEntry,
-} from "@t3tools/contracts/botSync";
+import type { BotPendingRun, BotScheduledTaskSyncEntry } from "@t3tools/contracts/botSync";
 
 const LedgerEntry = Schema.Struct({
   desiredEnabled: Schema.Boolean,
@@ -326,7 +322,7 @@ export const applyBotScheduledTasks = Effect.fn("BotScheduledSync.apply")(functi
   yield* saveScheduleLedger(input.stateDir, ledger);
 });
 
-/** Pauses every bot scheduled task on standby or fencing, and resumes desired tasks on promotion. */
+/** Pauses every bot scheduled task on standby, and resumes desired tasks on promotion. */
 export const setBotScheduledTasksPaused = Effect.fn("BotScheduledSync.setPaused")(
   function* (input: {
     readonly id: EnvironmentId;
@@ -396,7 +392,7 @@ export const countBotScheduledTasks = Effect.fn("BotScheduledSync.count")(functi
 });
 
 /**
- * Re-queues unstarted pending runs mirrored from the failed primary onto the newly promoted bot
+ * Re-queues unstarted pending runs mirrored from the old primary onto the newly promoted bot
  * using deterministic command/message IDs so a run is never dropped or double-dispatched.
  */
 export const dispatchFailoverPendingRuns = Effect.fn(
@@ -465,23 +461,14 @@ function pendingRunKey(
   return digest(JSON.stringify(["queued-run", messageId, createdAt, text, scheduledTaskId]));
 }
 
-function activeRunKey(runId: string, startedAt: string, preview: string): string {
-  return digest(JSON.stringify(["active-run", runId, startedAt, preview]));
-}
-
-/** Reads unstarted queued runs and any currently active turn notice on the local bot thread. */
+/** Reads the unstarted queued runs on the local bot thread. */
 export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(function* (
   id: EnvironmentId,
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = botThreadId(id);
   const shell = yield* store.getThreadShell(threadId);
-  if (!shell || shell.deletedAt !== null) {
-    return {
-      pendingRuns: [] as BotPendingRun[],
-      activeRunNotice: null as BotActiveRunNotice | null,
-    };
-  }
+  if (!shell || shell.deletedAt !== null) return [];
   const { thread, runs, messages, turnItems } = yield* store.getThreadRecords(
     threadId,
     ["runs", "messages", "turnItems"],
@@ -494,18 +481,15 @@ export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(
       scheduledTaskByMessageId.set(item.messageId, item.scheduledTaskId);
     }
   }
-  const pendingRuns: BotPendingRun[] = [];
-  let activeRunNotice: BotActiveRunNotice | null = null;
-
-  for (const run of runs) {
+  return runs.flatMap((run): BotPendingRun[] => {
+    if (run.status !== "queued" || run.queueHeld === true) return [];
     const userMessage = messageById.get(run.userMessageId);
     const sendable = userMessage?.text ? sendableMessage(userMessage) : null;
-    if (!userMessage || sendable === null) continue;
-
-    if (run.status === "queued" && run.queueHeld !== true) {
-      const createdAt = DateTime.formatIso(run.requestedAt);
-      const scheduledTaskId = scheduledTaskByMessageId.get(run.userMessageId);
-      pendingRuns.push({
+    if (!userMessage || sendable === null) return [];
+    const createdAt = DateTime.formatIso(run.requestedAt);
+    const scheduledTaskId = scheduledTaskByMessageId.get(run.userMessageId);
+    return [
+      {
         key: pendingRunKey(run.userMessageId, createdAt, userMessage.text, scheduledTaskId ?? null),
         messageId: run.userMessageId,
         ...sendable,
@@ -516,20 +500,7 @@ export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(
         modelSelection: queuedRunModelSelection({ thread, messages }, run),
         runtimeMode: shell.runtimeMode,
         interactionMode: shell.interactionMode,
-      });
-    } else if (
-      (run.status === "preparing" || run.status === "starting" || run.status === "running") &&
-      run.id === shell.activeRunId
-    ) {
-      const startedAt = DateTime.formatIso(run.startedAt ?? run.requestedAt);
-      const preview = sendable.text.replace(/\s+/g, " ").trim().slice(0, 240);
-      activeRunNotice = {
-        key: activeRunKey(run.id, startedAt, preview),
-        startedAt,
-        text: preview,
-      };
-    }
-  }
-
-  return { pendingRuns, activeRunNotice };
+      },
+    ];
+  });
 });

@@ -38,12 +38,12 @@ The **Tokens** tab splits usage across the conversation, routines and delegated 
 
 ## Switch machines and track pull requests
 
-[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules. Open the sync status on either machine to see which local files it skipped and why. With **auto-switch** on, the backup takes over if the primary stays offline. Choose a machine in the bot header to keep its conversation on screen, or turn on **Follow the running bot** to move with the bot.
+[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules, and move the bot from one to the other from its header. Open the sync status on either machine to see which local files it skipped and why. Choose a machine in the bot header to keep its conversation on screen, or turn on **Follow the running bot** to move with the bot.
 
 **Thread badges** use the latest reply and linked pull request states to flag work in review, awaiting merge, merged or deployed. You can customize the rules and icons.
 
 <p align="center">
-  <img src="./docs/fork-readme/sync.webp" width="396" alt="Bot sync showing Studio running the bot and Cabin connected as its automatic backup" />
+  <img src="./docs/fork-readme/sync.webp" width="396" alt="Bot sync showing Studio running the bot and Cabin connected as its synced backup" />
   <img src="./docs/fork-readme/thread-status.webp" width="291" alt="Four Trail Atlas threads with icons for merged, awaiting merge, deployed and in review beside the timestamps" />
 </p>
 

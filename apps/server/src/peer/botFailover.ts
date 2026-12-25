@@ -5,7 +5,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type { ReconcileMode } from "./botDocuments.ts";
 import {
-  BotActiveRunNotice,
   BotDigest,
   BotFailoverRole,
   BotPendingRun,
@@ -14,9 +13,10 @@ import {
 } from "@t3tools/contracts/botSync";
 import { EnvironmentId, IsoDateTime, NonNegativeInt } from "@t3tools/contracts/baseSchemas";
 
-export const DEFAULT_FAILOVER_TIMEOUT_SECONDS = 120;
-export const DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 15;
+export const HEARTBEAT_INTERVAL_SECONDS = 15;
 export const DEFAULT_GIT_PUSH_INTERVAL_SECONDS = 300;
+const PEER_SILENT_AFTER_MS = 60_000;
+const SYNC_STALE_AFTER_MS = 120_000;
 const MAX_DISPATCHED_KEYS = 200;
 
 export const BotHaState = Schema.Struct({
@@ -32,11 +32,9 @@ export const BotHaState = Schema.Struct({
   lastGitPushAt: Schema.NullOr(IsoDateTime),
   lastGitPushError: Schema.NullOr(Schema.String),
   gitAheadCount: Schema.NullOr(NonNegativeInt),
-  takeoverAt: Schema.NullOr(IsoDateTime),
   diverged: Schema.Boolean,
   pendingRuns: Schema.Array(BotPendingRun),
   dispatchedFailoverRunKeys: Schema.Array(BotDigest),
-  activeRunNotice: Schema.NullOr(BotActiveRunNotice),
 });
 export type BotHaState = typeof BotHaState.Type;
 
@@ -63,11 +61,9 @@ export function initialHaState(input: {
       lastGitPushAt: null,
       lastGitPushError: null,
       gitAheadCount: null,
-      takeoverAt: null,
       diverged: false,
       pendingRuns: [],
       dispatchedFailoverRunKeys: [],
-      activeRunNotice: null,
     };
   }
   const isPrimary = input.preferredPrimaryId === input.localId;
@@ -84,11 +80,9 @@ export function initialHaState(input: {
     lastGitPushAt: null,
     lastGitPushError: null,
     gitAheadCount: null,
-    takeoverAt: null,
     diverged: false,
     pendingRuns: [],
     dispatchedFailoverRunKeys: [],
-    activeRunNotice: null,
   };
 }
 
@@ -200,52 +194,6 @@ export function decideLeadership(
   };
 }
 
-/** Detects host sleep or process stall so standby never mistakes its own sleep for primary death. */
-export function detectWakeJump(
-  previousTickMs: number,
-  nowMs: number,
-  heartbeatIntervalMs: number,
-): boolean {
-  if (previousTickMs <= 0) return false;
-  return nowMs - previousTickMs > Math.max(heartbeatIntervalMs * 3, 45_000);
-}
-
-/** Determines whether a standby node should promote itself to primary now. */
-export function shouldAutoPromote(input: {
-  readonly autoFailover: boolean;
-  readonly role: BotFailoverRole | null;
-  readonly nowMs: number;
-  readonly lastPeerContactMs: number | null;
-  readonly silenceFloorMs: number;
-  readonly failoverTimeoutMs: number;
-  readonly hasOutboundLink: boolean;
-  readonly consecutiveProbeFailures: number;
-  readonly wakeJump: boolean;
-}): boolean {
-  if (!input.autoFailover || input.role !== "standby" || input.wakeJump) return false;
-  const baselineMs = Math.max(input.lastPeerContactMs ?? 0, input.silenceFloorMs);
-  if (baselineMs <= 0) return false;
-  if (input.nowMs - baselineMs < input.failoverTimeoutMs) return false;
-  if (input.hasOutboundLink && input.consecutiveProbeFailures < 2) return false;
-  return true;
-}
-
-/** Determines whether a promoted non-preferred primary should gracefully hand back to preferredPrimary. */
-export function shouldAutoFailback(input: {
-  readonly autoFailback: boolean;
-  readonly localId: EnvironmentId;
-  readonly preferredPrimaryId: EnvironmentId | null;
-  readonly role: BotFailoverRole | null;
-  readonly peerConnected: boolean;
-  readonly cleanSyncStreak: number;
-  readonly localBotIdleMs: number;
-}): boolean {
-  if (!input.autoFailback || input.preferredPrimaryId === null) return false;
-  if (input.role !== "primary" || input.localId === input.preferredPrimaryId) return false;
-  if (!input.peerConnected || input.cleanSyncStreak < 2) return false;
-  return input.localBotIdleMs >= 60_000;
-}
-
 /** Primary overwrites passive standby cleanly; legacy or split-brain recovery uses three-way merge. */
 export function reconcileModeForHa(role: BotFailoverRole | null, diverged: boolean): ReconcileMode {
   if (diverged || role === null) return "three-way";
@@ -279,12 +227,7 @@ export function buildBotSyncStatus(input: {
   readonly enabled: boolean;
   readonly peerLabel: string | null;
   readonly state: BotHaState | null;
-  readonly autoFailover: boolean;
-  readonly autoFailback: boolean;
-  readonly failoverTimeoutSeconds: number;
-  readonly heartbeatIntervalSeconds: number;
   readonly gitAutoPush: boolean;
-  readonly fencing: boolean;
   readonly scheduledTaskCount: number;
   readonly skippedFiles?: BotSyncStatus["skippedFiles"];
   readonly nowMs: number;
@@ -301,10 +244,6 @@ export function buildBotSyncStatus(input: {
       primaryEnvironmentId: null,
       preferredPrimaryId: null,
       epoch: 0,
-      autoFailover: input.autoFailover,
-      autoFailback: input.autoFailback,
-      failoverTimeoutSeconds: input.failoverTimeoutSeconds,
-      heartbeatIntervalSeconds: input.heartbeatIntervalSeconds,
       gitAutoPush: input.gitAutoPush,
       peerConnection: "unknown",
       lastHeartbeatAt: null,
@@ -313,8 +252,6 @@ export function buildBotSyncStatus(input: {
       lastGitPushAt: null,
       lastGitPushError: null,
       gitAheadCount: null,
-      takeoverAt: null,
-      fencing: false,
       diverged: false,
       pendingRunCount: 0,
       scheduledTaskCount: input.scheduledTaskCount,
@@ -323,18 +260,16 @@ export function buildBotSyncStatus(input: {
     };
   }
 
-  const heartbeatFreshMs = Math.max(input.heartbeatIntervalSeconds * 3_000, 60_000);
   const lastContactMs = state.lastPeerContactAt ? Date.parse(state.lastPeerContactAt) : NaN;
   const peerConnection =
-    Number.isFinite(lastContactMs) && input.nowMs - lastContactMs <= heartbeatFreshMs
+    Number.isFinite(lastContactMs) && input.nowMs - lastContactMs <= PEER_SILENT_AFTER_MS
       ? "connected"
       : state.lastPeerContactAt === null
         ? "unknown"
         : "unreachable";
 
-  const staleThresholdMs = Math.max(input.failoverTimeoutSeconds * 1_000, 120_000);
   const lastSyncMs = state.lastSyncAt ? Date.parse(state.lastSyncAt) : NaN;
-  const stale = !Number.isFinite(lastSyncMs) || input.nowMs - lastSyncMs > staleThresholdMs;
+  const stale = !Number.isFinite(lastSyncMs) || input.nowMs - lastSyncMs > SYNC_STALE_AFTER_MS;
 
   return {
     enabled: true,
@@ -345,10 +280,6 @@ export function buildBotSyncStatus(input: {
     primaryEnvironmentId: state.primaryEnvironmentId,
     preferredPrimaryId: state.preferredPrimaryId,
     epoch: state.epoch,
-    autoFailover: input.autoFailover,
-    autoFailback: input.autoFailback,
-    failoverTimeoutSeconds: input.failoverTimeoutSeconds,
-    heartbeatIntervalSeconds: input.heartbeatIntervalSeconds,
     gitAutoPush: input.gitAutoPush,
     peerConnection,
     lastHeartbeatAt: state.lastPeerContactAt,
@@ -358,8 +289,6 @@ export function buildBotSyncStatus(input: {
     lastGitPushAt: state.lastGitPushAt,
     lastGitPushError: state.lastGitPushError,
     gitAheadCount: state.gitAheadCount,
-    takeoverAt: state.takeoverAt,
-    fencing: input.fencing,
     diverged: state.diverged,
     pendingRunCount: state.pendingRuns.length,
     scheduledTaskCount: input.scheduledTaskCount,

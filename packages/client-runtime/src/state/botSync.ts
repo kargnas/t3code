@@ -60,8 +60,7 @@ class BotSyncClientError extends Schema.TaggedError<BotSyncClientError>()("BotSy
 
 export type BotSyncBadgeKind =
   | "off"
-  | "failover-off"
-  | "fencing"
+  | "no-main-machine"
   | "peer-offline"
   | "error"
   | "stale"
@@ -100,11 +99,8 @@ export function deriveBotSyncPresentation(
   if (!status.enabled) {
     return { kind: "off", tone: "warning", prominent: true };
   }
-  if (status.role === null || !status.autoFailover) {
-    return { kind: "failover-off", tone: "warning", prominent: true };
-  }
-  if (status.fencing) {
-    return { kind: "fencing", tone: "warning", prominent: true };
+  if (status.role === null) {
+    return { kind: "no-main-machine", tone: "warning", prominent: true };
   }
   if (status.peerConnection === "unreachable") {
     return { kind: "peer-offline", tone: "error", prominent: true };
@@ -137,7 +133,7 @@ export function botSyncAgeSeconds(iso: string | null, nowMs: number): number | n
 }
 
 export const BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION =
-  "Peer needs a newer T3 Code version for automatic failover";
+  "Peer needs a newer T3 Code version for bot sync";
 export const BOT_SYNC_INELIGIBLE_NO_BOT = "Bot is not set up on this machine";
 export const BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE = "Already paired with another machine";
 

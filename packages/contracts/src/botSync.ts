@@ -123,13 +123,6 @@ export const BotPendingRun = Schema.Struct({
 });
 export type BotPendingRun = typeof BotPendingRun.Type;
 
-export const BotActiveRunNotice = Schema.Struct({
-  key: BotDigest,
-  startedAt: IsoDateTime,
-  text: Schema.String.check(Schema.isMaxLength(2000)),
-});
-export type BotActiveRunNotice = typeof BotActiveRunNotice.Type;
-
 export const BotProposal = Schema.Struct({
   accept: Schema.Boolean,
   summary: Schema.String.check(Schema.isMaxLength(4096)),
@@ -257,7 +250,6 @@ export const BotSyncRequest = Schema.Union([
     ha: BotHaSummary,
     sentAt: IsoDateTime,
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
-    activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
   }),
   Schema.Struct({
     ...botAddresses,
@@ -270,10 +262,6 @@ export const BotSyncRequest = Schema.Union([
     ...botAddresses,
     type: Schema.Literal("pair-setup"),
     preferredPrimaryId: EnvironmentId,
-    autoFailover: Schema.Boolean,
-    autoFailback: Schema.Boolean,
-    failoverTimeoutSeconds: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 3600 })),
-    heartbeatIntervalSeconds: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 300 })),
     gitAutoPush: Schema.Boolean,
     gitPushIntervalSeconds: Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 86_400 })),
     pairNonce: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
@@ -305,7 +293,6 @@ export const BotSyncRequest = Schema.Union([
     sqliteHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
-    activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
     workSnapshotHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
     ha: Schema.optionalKey(BotHaSummary),
   }),
@@ -319,7 +306,6 @@ export const BotSyncRequest = Schema.Union([
     sqliteExpectedHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
-    activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
     workSnapshot: Schema.optionalKey(Schema.NullOr(BotPeerWorkSnapshot)),
     ha: Schema.optionalKey(BotHaSummary),
   }),
@@ -339,7 +325,6 @@ export const BotSyncResult = Schema.Struct({
   sqlite: Schema.optionalKey(Schema.NullOr(BotSqliteSnapshot)),
   scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
   pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
-  activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
   workSnapshotHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
   workSnapshot: Schema.optionalKey(Schema.NullOr(BotPeerWorkSnapshot)),
   ha: Schema.optionalKey(BotHaSummary),
@@ -362,10 +347,6 @@ export const BotSyncStatus = Schema.Struct({
   primaryEnvironmentId: Schema.NullOr(EnvironmentId),
   preferredPrimaryId: Schema.NullOr(EnvironmentId),
   epoch: NonNegativeInt,
-  autoFailover: Schema.Boolean,
-  autoFailback: Schema.Boolean,
-  failoverTimeoutSeconds: NonNegativeInt,
-  heartbeatIntervalSeconds: NonNegativeInt,
   gitAutoPush: Schema.Boolean,
   peerConnection: BotSyncPeerConnectionState,
   lastHeartbeatAt: Schema.NullOr(IsoDateTime),
@@ -375,8 +356,6 @@ export const BotSyncStatus = Schema.Struct({
   lastGitPushAt: Schema.NullOr(IsoDateTime),
   lastGitPushError: Schema.NullOr(Schema.String),
   gitAheadCount: Schema.NullOr(NonNegativeInt),
-  takeoverAt: Schema.NullOr(IsoDateTime),
-  fencing: Schema.Boolean,
   diverged: Schema.Boolean,
   pendingRunCount: NonNegativeInt,
   scheduledTaskCount: NonNegativeInt,
@@ -403,14 +382,6 @@ export type BotSyncCandidatesResult = typeof BotSyncCandidatesResult.Type;
 export const BotSyncPairInput = Schema.Struct({
   peerEnvironmentId: EnvironmentId,
   preferredPrimaryId: Schema.optionalKey(EnvironmentId),
-  autoFailover: Schema.optionalKey(Schema.Boolean),
-  autoFailback: Schema.optionalKey(Schema.Boolean),
-  failoverTimeoutSeconds: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 3600 })),
-  ),
-  heartbeatIntervalSeconds: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 300 })),
-  ),
   gitAutoPush: Schema.optionalKey(Schema.Boolean),
 });
 export type BotSyncPairInput = typeof BotSyncPairInput.Type;

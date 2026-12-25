@@ -87,7 +87,7 @@ describe("resolveBotTarget", () => {
     expect(resolve({ chosen: null, withBot: [] })).toBeNull();
   });
 
-  it("automatically follows the promoted paired primary on outage, recovery, and failback while keeping unpaired machines independent", () => {
+  it("follows the paired machine that runs the bot after each move while keeping unpaired machines independent", () => {
     const mkStatus = (
       overrides: Partial<BotSyncStatus> & { environmentId: EnvironmentId },
     ): BotSyncStatus => ({
@@ -98,10 +98,6 @@ describe("resolveBotTarget", () => {
       primaryEnvironmentId: overrides.environmentId,
       preferredPrimaryId: laptop,
       epoch: 1,
-      autoFailover: true,
-      autoFailback: false,
-      failoverTimeoutSeconds: 120,
-      heartbeatIntervalSeconds: 15,
       gitAutoPush: true,
       peerConnection: "connected",
       lastHeartbeatAt: "2026-12-20T00:00:00.000Z",
@@ -110,8 +106,6 @@ describe("resolveBotTarget", () => {
       lastGitPushAt: null,
       lastGitPushError: null,
       gitAheadCount: 0,
-      takeoverAt: null,
-      fencing: false,
       diverged: false,
       pendingRunCount: 0,
       scheduledTaskCount: 1,
@@ -125,7 +119,7 @@ describe("resolveBotTarget", () => {
       workspaceRoot: "/bot",
     });
 
-    // 1. Primary laptop dies (disconnected & no bot config yet on cold start), paired desktop promoted to epoch 2.
+    // 1. Primary laptop is gone (disconnected & no bot config yet on cold start), and the user moved the bot to the paired desktop at epoch 2.
     const statusAfterOutage = new Map<EnvironmentId, BotSyncStatus>([
       [
         desktop,
@@ -150,8 +144,8 @@ describe("resolveBotTarget", () => {
       }),
     ).toEqual({ ...target(desktop), failoverFrom: laptop });
 
-    // 2. While laptop is down but desktop is still standby waiting on timeout, do not prematurely switch.
-    const statusBeforeTimeout = new Map<EnvironmentId, BotSyncStatus>([
+    // 2. While laptop is down and desktop is still standby, stay on laptop.
+    const statusBeforeMove = new Map<EnvironmentId, BotSyncStatus>([
       [
         laptop,
         mkStatus({
@@ -180,7 +174,7 @@ describe("resolveBotTarget", () => {
         environmentIds: [laptop, desktop],
         botOf: botOfAll,
         isConnectedOf: (id) => id === desktop,
-        botSyncStatusOf: (id) => statusBeforeTimeout.get(id) ?? null,
+        botSyncStatusOf: (id) => statusBeforeMove.get(id) ?? null,
       }),
     ).toEqual(target(laptop));
 
@@ -218,8 +212,8 @@ describe("resolveBotTarget", () => {
       }),
     ).toEqual({ ...target(desktop), failoverFrom: laptop });
 
-    // 4. Failback handover returns primary to laptop at epoch 3 -> client automatically switches back.
-    const statusAfterFailback = new Map<EnvironmentId, BotSyncStatus>([
+    // 4. The user moves the bot back to laptop at epoch 3 -> client shows laptop again.
+    const statusAfterMoveBack = new Map<EnvironmentId, BotSyncStatus>([
       [
         laptop,
         mkStatus({
@@ -248,7 +242,7 @@ describe("resolveBotTarget", () => {
         environmentIds: [laptop, desktop, server],
         botOf: botOfAll,
         isConnectedOf: () => true,
-        botSyncStatusOf: (id) => statusAfterFailback.get(id) ?? null,
+        botSyncStatusOf: (id) => statusAfterMoveBack.get(id) ?? null,
       }),
     ).toEqual(target(laptop));
 
@@ -278,10 +272,6 @@ describe("deriveBotSyncPresentation", () => {
     primaryEnvironmentId: hostA,
     preferredPrimaryId: hostA,
     epoch: 1,
-    autoFailover: true,
-    autoFailback: false,
-    failoverTimeoutSeconds: 120,
-    heartbeatIntervalSeconds: 15,
     gitAutoPush: true,
     peerConnection: "connected",
     lastHeartbeatAt: "2026-12-20T00:00:00.000Z",
@@ -290,8 +280,6 @@ describe("deriveBotSyncPresentation", () => {
     lastGitPushAt: null,
     lastGitPushError: null,
     gitAheadCount: 0,
-    takeoverAt: null,
-    fencing: false,
     diverged: false,
     pendingRunCount: 0,
     scheduledTaskCount: 5,
@@ -306,8 +294,8 @@ describe("deriveBotSyncPresentation", () => {
       tone: "warning",
       prominent: true,
     });
-    expect(deriveBotSyncPresentation({ ...baseStatus, role: null, autoFailover: false })).toEqual({
-      kind: "failover-off",
+    expect(deriveBotSyncPresentation({ ...baseStatus, role: null })).toEqual({
+      kind: "no-main-machine",
       tone: "warning",
       prominent: true,
     });
@@ -406,10 +394,6 @@ describe("resolvePairedBotPeers", () => {
     primaryEnvironmentId: peerEnvironmentId === null ? null : environmentId,
     preferredPrimaryId: peerEnvironmentId === null ? null : environmentId,
     epoch: 1,
-    autoFailover: true,
-    autoFailback: false,
-    failoverTimeoutSeconds: 120,
-    heartbeatIntervalSeconds: 15,
     gitAutoPush: true,
     peerConnection: "connected",
     lastHeartbeatAt: null,
@@ -418,8 +402,6 @@ describe("resolvePairedBotPeers", () => {
     lastGitPushAt: null,
     lastGitPushError: null,
     gitAheadCount: null,
-    takeoverAt: null,
-    fencing: false,
     diverged: false,
     pendingRunCount: 0,
     scheduledTaskCount: 0,

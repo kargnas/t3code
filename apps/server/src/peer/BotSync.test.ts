@@ -72,6 +72,7 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestratio
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
 const encodePolicy = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePeerWorkResponse = Schema.decodeUnknownEffect(BotSyncPeerWorkResponse);
 const a = descriptorOf("env-a", "Laptop");
 const b = descriptorOf("env-b", "Desktop");
@@ -1019,7 +1020,7 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
         },
       ],
     });
-    const { pendingRuns } = yield* ScheduledSync.readBotPendingRuns(a.environmentId).pipe(
+    const pendingRuns = yield* ScheduledSync.readBotPendingRuns(a.environmentId).pipe(
       Effect.provide(bot.context),
     );
     expect(pendingRuns).toHaveLength(1);
@@ -1113,7 +1114,7 @@ it.live("carries reactions on synced messages to the other device, removals incl
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it("resolves leadership by monotonic epoch and prevents false promotion after standby sleep", () => {
+it("resolves leadership by monotonic epoch, then by the preferred primary", () => {
   const higherEpoch = Failover.decideLeadership(
     { id: a.environmentId, epoch: 1, role: "primary", preferredPrimaryId: a.environmentId },
     { id: b.environmentId, epoch: 2, role: "primary", preferredPrimaryId: a.environmentId },
@@ -1135,55 +1136,10 @@ it("resolves leadership by monotonic epoch and prevents false promotion after st
     primaryEnvironmentId: a.environmentId,
     diverged: true,
   });
-
-  // Standby waking from a 2-hour sleep must not immediately promote on stale lastPeerContactAt.
-  expect(Failover.detectWakeJump(1_000, 7_201_000, 15_000)).toBe(true);
-  expect(
-    Failover.shouldAutoPromote({
-      autoFailover: true,
-      role: "standby",
-      nowMs: 7_201_000,
-      lastPeerContactMs: 1_000,
-      silenceFloorMs: 1_000,
-      failoverTimeoutMs: 120_000,
-      hasOutboundLink: true,
-      consecutiveProbeFailures: 5,
-      wakeJump: true,
-    }),
-  ).toBe(false);
-
-  // Requires at least 2 consecutive probe failures when outbound link exists.
-  expect(
-    Failover.shouldAutoPromote({
-      autoFailover: true,
-      role: "standby",
-      nowMs: 200_000,
-      lastPeerContactMs: 10_000,
-      silenceFloorMs: 10_000,
-      failoverTimeoutMs: 120_000,
-      hasOutboundLink: true,
-      consecutiveProbeFailures: 1,
-      wakeJump: false,
-    }),
-  ).toBe(false);
-
-  expect(
-    Failover.shouldAutoPromote({
-      autoFailover: true,
-      role: "standby",
-      nowMs: 200_000,
-      lastPeerContactMs: 10_000,
-      silenceFloorMs: 10_000,
-      failoverTimeoutMs: 120_000,
-      hasOutboundLink: true,
-      consecutiveProbeFailures: 2,
-      wakeJump: false,
-    }),
-  ).toBe(true);
 });
 
 it.live(
-  "pairs bidirectionally, fails over on primary outage, prevents split-brain on return, and hands back cleanly",
+  "pairs bidirectionally, moves only by hand while the primary is out, steps the old primary down on return, and hands back cleanly",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1437,12 +1393,10 @@ it.live(
         ],
       });
 
-      // 1. One-click pairing from A sets up bidirectional HA on both hosts without manual JSONC.
+      // 1. One-click pairing from A sets up both hosts without manual JSONC.
       const statusA1 = yield* serviceA.pair({
         peerEnvironmentId: b.environmentId,
         preferredPrimaryId: a.environmentId,
-        failoverTimeoutSeconds: 5,
-        heartbeatIntervalSeconds: 2,
       });
       expect(statusA1.enabled).toBe(true);
       expect(statusA1.role).toBe("primary");
@@ -1486,24 +1440,36 @@ it.live(
       expect((yield* serviceA.syncNow()).skippedFiles).toBeUndefined();
       expect(yield* fs.exists(hostB.file("scripts/auth.mjs"))).toBe(true);
 
-      // 2. Primary A dies -> 1st failed probe stays standby; 2nd failed probe past 5s timeout auto-promotes B!
+      // 2. Primary A dies. However long it stays away, B runs the bot only once the user says so.
       hostADown = true;
+      for (const name of ["bot-sync.jsonc", "bot-ha-state.json"]) {
+        const file = path.join(hostB.stateDir, name);
+        const saved = decodeJson(yield* fs.readFileString(file)) as Record<string, unknown>;
+        yield* fs.writeFileString(file, encodePolicy({ ...saved, fromAnotherBuild: 1 }));
+      }
+      for (let checks = 0; checks < 6; checks += 1) {
+        clockOffsetBMs += 10 * 60_000;
+        yield* serviceB.runMonitorTick().pipe(Effect.provideService(Clock.Clock, offsetClockB));
+      }
+      expect(
+        yield* serviceB.getStatus().pipe(Effect.provideService(Clock.Clock, offsetClockB)),
+      ).toMatchObject({
+        role: "standby",
+        epoch: 1,
+        primaryEnvironmentId: a.environmentId,
+        peerConnection: "unreachable",
+      });
+      expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(false);
+      expect(dispatchedOnB).toHaveLength(0);
+
       // Non-forced manual promotion refuses while peer is unreachable (forces explicit confirm).
       expect(yield* Effect.flip(serviceB.failover({ action: "promote-local" }))).toBeInstanceOf(
         BotSync.Refused,
       );
-
-      clockOffsetBMs += 3_000;
-      yield* serviceB.runMonitorTick().pipe(Effect.provideService(Clock.Clock, offsetClockB));
-      expect((yield* serviceB.getStatus()).role).toBe("standby");
-
-      clockOffsetBMs += 3_000;
-      yield* serviceB.runMonitorTick().pipe(Effect.provideService(Clock.Clock, offsetClockB));
-      const statusB2 = yield* serviceB.getStatus();
+      const statusB2 = yield* serviceB.failover({ action: "promote-local", force: true });
       expect(statusB2.role).toBe("primary");
       expect(statusB2.epoch).toBe(2);
       expect(statusB2.primaryEnvironmentId).toBe(b.environmentId);
-      expect(statusB2.takeoverAt).not.toBeNull();
       // Standby's scheduled task is now enabled and the mirrored queued run was dispatched once!
       expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(true);
       expect(dispatchedOnB).toHaveLength(1);
@@ -1564,7 +1530,7 @@ it.live(
         ),
       );
 
-      // First tick on returning A executes startup fencing -> sees B at epoch 2 -> A yields immediately!
+      // The first check of the returning A hears B at epoch 2, so A yields.
       yield* serviceA.runMonitorTick();
       const statusA2 = yield* serviceA.getStatus();
       expect(statusA2.role).toBe("standby");
@@ -1744,10 +1710,8 @@ it.live(
       const statusB = yield* serviceB.getStatus();
       expect(statusA.enabled).toBe(true);
       expect(statusA.role).toBeNull();
-      expect(statusA.autoFailover).toBe(false);
       expect(statusB.enabled).toBe(true);
       expect(statusB.role).toBeNull();
-      expect(statusB.autoFailover).toBe(false);
 
       // A's live schedule stays enabled; B mirrors it paused so it never double-fires.
       expect(schedulesA.tasks.get(botTaskId)?.enabled).toBe(true);
@@ -2088,7 +2052,7 @@ it.live(
 );
 
 it.live(
-  "listCandidates filters out peers without failover status endpoint and orders the already-syncing peer first",
+  "listCandidates filters out peers without the sync status endpoint and orders the already-syncing peer first",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -2143,7 +2107,7 @@ it.live(
         ),
       );
 
-      // Legacy peer serves only core descriptor/auth routes, not BotSync failover routes.
+      // Legacy peer serves only core descriptor/auth routes, not BotSync routes.
       const serverCtxLegacy = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
       const peerLegacy = yield* servePeer(legacyDescriptor, Layer.empty, Layer.empty).pipe(
         Effect.provide(serverCtxLegacy),
@@ -2208,7 +2172,7 @@ it.live(
       expect(candidates[1]?.eligible).toBe(true);
       expect(candidates[2]?.eligible).toBe(false);
       expect(candidates[2]?.ineligibleReason).toBe(
-        "Peer needs a newer T3 Code version for automatic failover",
+        "Peer needs a newer T3 Code version for bot sync",
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

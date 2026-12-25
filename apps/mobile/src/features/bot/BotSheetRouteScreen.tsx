@@ -551,27 +551,23 @@ function BotMachineMenu(props: {
   const syncActionTitle =
     syncPresentation?.kind === "off"
       ? gt`Bot sync: Off (set up…)`
-      : syncPresentation?.kind === "failover-off"
-        ? syncStatus?.role === null
-          ? gt`Bot sync: Auto-switch off (set up…)`
-          : gt`Bot sync: Manual switch only…`
-        : syncPresentation?.kind === "fencing"
-          ? gt`Bot sync: Checking status…`
-          : syncPresentation?.kind === "peer-offline"
-            ? syncStatus?.role === "standby"
-              ? gt`Bot sync: Running machine offline…`
-              : gt`Bot sync: Backup offline…`
-            : syncPresentation?.kind === "error"
-              ? gt`Bot sync: Sync error…`
-              : syncPresentation?.kind === "stale"
-                ? gt`Bot sync: Sync delayed…`
-                : syncPresentation?.kind === "failover-active"
-                  ? gt`Bot sync: Running as backup…`
-                  : syncPresentation?.kind === "healthy-primary"
-                    ? gt`Bot sync: Running here…`
-                    : syncPresentation?.kind === "healthy-standby"
-                      ? gt`Bot sync: Backup ready…`
-                      : gt`Bot sync & auto-switch…`;
+      : syncPresentation?.kind === "no-main-machine"
+        ? gt`Bot sync: No main machine (set up…)`
+        : syncPresentation?.kind === "peer-offline"
+          ? syncStatus?.role === "standby"
+            ? gt`Bot sync: Running machine offline…`
+            : gt`Bot sync: Backup offline…`
+          : syncPresentation?.kind === "error"
+            ? gt`Bot sync: Sync error…`
+            : syncPresentation?.kind === "stale"
+              ? gt`Bot sync: Sync delayed…`
+              : syncPresentation?.kind === "failover-active"
+                ? gt`Bot sync: Running as backup…`
+                : syncPresentation?.kind === "healthy-primary"
+                  ? gt`Bot sync: Running here…`
+                  : syncPresentation?.kind === "healthy-standby"
+                    ? gt`Bot sync: Backup ready…`
+                    : gt`Bot sync…`;
 
   return (
     <Menu

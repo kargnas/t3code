@@ -61,30 +61,6 @@ function formatAgeLabel(
   return gt`${{ hours }}h ago`;
 }
 
-function formatAutoFailoverDescription(
-  gt: ReturnType<typeof useGT>,
-  failoverTimeoutSeconds: number,
-): string {
-  if (failoverTimeoutSeconds >= 60 && failoverTimeoutSeconds % 60 === 0) {
-    const minutes = Math.floor(failoverTimeoutSeconds / 60);
-    return gt`If the running machine stops replying for ${plural({ minutes }, { one: part`${{ minutes }} minute`, other: part`${{ minutes }} minutes` })}, the other machine takes over.`;
-  }
-  return gt`If the running machine stops replying for ${{ seconds: failoverTimeoutSeconds }} seconds, the other machine takes over.`;
-}
-
-function formatAutoSwitchSummary(
-  gt: ReturnType<typeof useGT>,
-  enabled: boolean,
-  failoverTimeoutSeconds: number,
-): string {
-  if (!enabled) return gt`Off (manual only)`;
-  if (failoverTimeoutSeconds >= 60 && failoverTimeoutSeconds % 60 === 0) {
-    const minutes = Math.floor(failoverTimeoutSeconds / 60);
-    return gt`On (after ${{ minutes }}m offline)`;
-  }
-  return gt`On (after ${{ seconds: failoverTimeoutSeconds }}s offline)`;
-}
-
 function formatIneligibleReason(gt: ReturnType<typeof useGT>, reason: string | null): string {
   switch (reason) {
     case "Requires full-access peer link":
@@ -136,14 +112,12 @@ function BadgeIcon({
   if (switching) return <Spinner />;
   switch (kind) {
     case "off":
-    case "failover-off":
+    case "no-main-machine":
     case "stale":
     case "error":
       return <AlertTriangleIcon aria-hidden />;
     case "peer-offline":
       return <WifiOffIcon aria-hidden />;
-    case "fencing":
-      return <ShieldAlertIcon aria-hidden />;
     case "failover-active":
       return <ArrowRightLeftIcon aria-hidden />;
     case "healthy-primary":
@@ -172,11 +146,11 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
     reportFailure: false,
   });
   const runPair = useAtomCommand(botSync.pair, {
-    label: "pair bot failover",
+    label: "pair bot sync",
     reportFailure: false,
   });
   const runUnpair = useAtomCommand(botSync.unpair, {
-    label: "unpair bot failover",
+    label: "unpair bot sync",
     reportFailure: false,
   });
   const runFailover = useAtomCommand(botSync.failover, {
@@ -193,8 +167,6 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [selectedPeerId, setSelectedPeerId] = useState<EnvironmentId | null>(null);
   const [preferredPrimaryChoice, setPreferredPrimaryChoice] = useState<"local" | "peer">("local");
-  const [autoFailover, setAutoFailover] = useState(true);
-  const [autoFailback, setAutoFailback] = useState(false);
   const [gitAutoPush, setGitAutoPush] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -226,10 +198,8 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
     switch (presentation.kind) {
       case "off":
         return gt`Sync off`;
-      case "failover-off":
-        return status.role === null ? gt`Auto-switch off` : gt`Manual switch`;
-      case "fencing":
-        return gt`Checking status…`;
+      case "no-main-machine":
+        return gt`No main machine`;
       case "peer-offline":
         return status.role === "standby" ? gt`Bot machine offline` : gt`Backup offline`;
       case "error":
@@ -300,8 +270,6 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
       request: {
         peerEnvironmentId: effectivePeerId,
         preferredPrimaryId: preferredPrimaryChoice === "local" ? environmentId : effectivePeerId,
-        autoFailover,
-        autoFailback,
         gitAutoPush,
       },
     }).then((result) => {
@@ -392,7 +360,7 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
         <div className="flex flex-col gap-3 text-xs">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 truncate font-medium text-foreground text-sm">
-              {gt`Bot sync & auto-switch`}
+              {gt`Bot sync`}
             </div>
             <Badge size="sm" variant={badgeVariantFor(presentation, switching)}>
               {triggerLabel}
@@ -421,14 +389,10 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
               localLabel={localLabel}
               existingPeerName={status.peerEnvironmentId !== null ? peerName : null}
               preferredPrimaryChoice={preferredPrimaryChoice}
-              autoFailover={autoFailover}
-              autoFailback={autoFailback}
               gitAutoPush={gitAutoPush}
               busyAction={busyAction}
               onSelectPeer={setSelectedPeerId}
               onSelectPreferred={setPreferredPrimaryChoice}
-              onToggleAutoFailover={setAutoFailover}
-              onToggleAutoFailback={setAutoFailback}
               onToggleGitAutoPush={setGitAutoPush}
               onPair={handlePair}
               onOpenConnections={() => {
@@ -487,14 +451,10 @@ function BotSyncSetupPanel(props: {
   readonly localLabel: string;
   readonly existingPeerName: string | null;
   readonly preferredPrimaryChoice: "local" | "peer";
-  readonly autoFailover: boolean;
-  readonly autoFailback: boolean;
   readonly gitAutoPush: boolean;
   readonly busyAction: string | null;
   readonly onSelectPeer: (id: EnvironmentId) => void;
   readonly onSelectPreferred: (choice: "local" | "peer") => void;
-  readonly onToggleAutoFailover: (next: boolean) => void;
-  readonly onToggleAutoFailback: (next: boolean) => void;
   readonly onToggleGitAutoPush: (next: boolean) => void;
   readonly onPair: () => void;
   readonly onOpenConnections: () => void;
@@ -513,12 +473,12 @@ function BotSyncSetupPanel(props: {
         {props.status.enabled ? (
           <p className="leading-snug">
             {props.existingPeerName !== null
-              ? gt`Chats and files already sync with ${{ peer: props.existingPeerName }}, but auto-switch is still off.`
-              : gt`File sync is on, but auto-switch is still off.`}
+              ? gt`Chats and files already sync with ${{ peer: props.existingPeerName }}, but no main machine is set.`
+              : gt`File sync is on, but no main machine is set.`}
           </p>
         ) : (
           <p className="leading-snug">
-            {gt`Only this machine runs the bot. Connect a second machine so it keeps working if this one goes offline.`}
+            {gt`Only this machine runs the bot. Connect a second machine to keep a synced copy you can switch to.`}
           </p>
         )}
       </div>
@@ -565,7 +525,7 @@ function BotSyncSetupPanel(props: {
 
           <div className="flex flex-col gap-0.5">
             <div className="font-medium text-foreground">
-              {props.status.enabled ? gt`Set up auto-switch` : gt`Set up sync & auto-switch`}
+              {props.status.enabled ? gt`Choose the main machine` : gt`Set up bot sync`}
             </div>
             <p className="text-muted-foreground">
               {gt`Nothing changes until you press the button below.`}
@@ -685,7 +645,7 @@ function BotSyncSetupPanel(props: {
                     <span className="text-muted-foreground">
                       {props.preferredPrimaryChoice === "local"
                         ? gt`Runs the bot normally`
-                        : gt`Takes over if the other stops`}
+                        : gt`Backup you can move the bot to`}
                     </span>
                   </span>
                 </label>
@@ -704,7 +664,7 @@ function BotSyncSetupPanel(props: {
                     <span className="text-muted-foreground">
                       {props.preferredPrimaryChoice === "peer"
                         ? gt`Runs the bot normally`
-                        : gt`Takes over if the other stops`}
+                        : gt`Backup you can move the bot to`}
                     </span>
                   </span>
                 </label>
@@ -715,38 +675,6 @@ function BotSyncSetupPanel(props: {
           <div className="flex flex-col gap-1">
             <div className="font-medium text-muted-foreground">{gt`Behavior when turned on`}</div>
             <div className="flex flex-col gap-0.5">
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-accent/50">
-                <Checkbox
-                  checked={props.autoFailover}
-                  onCheckedChange={props.onToggleAutoFailover}
-                  className="mt-0.5"
-                />
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="font-medium text-foreground">
-                    {gt`Take over automatically when offline`}
-                  </span>
-                  <span className="text-muted-foreground leading-snug">
-                    {formatAutoFailoverDescription(gt, props.status.failoverTimeoutSeconds)}
-                  </span>
-                </span>
-              </label>
-
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-accent/50">
-                <Checkbox
-                  checked={props.autoFailback}
-                  onCheckedChange={props.onToggleAutoFailback}
-                  className="mt-0.5"
-                />
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="font-medium text-foreground">
-                    {gt`Return to the main machine automatically`}
-                  </span>
-                  <span className="text-muted-foreground leading-snug">
-                    {gt`Moves the bot back once the main machine reconnects and finishes syncing.`}
-                  </span>
-                </span>
-              </label>
-
               <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-accent/50">
                 <Checkbox
                   checked={props.gitAutoPush}
@@ -774,8 +702,8 @@ function BotSyncSetupPanel(props: {
             {props.busyAction === "pair"
               ? gt`Turning on…`
               : props.status.enabled
-                ? gt`Turn on auto-switch`
-                : gt`Turn on sync & auto-switch`}
+                ? gt`Set the main machine`
+                : gt`Turn on bot sync`}
           </Button>
         </div>
       )}
@@ -829,12 +757,6 @@ function BotSyncActivePanel(props: {
         text: gt`Moving the bot to the other machine. Wait a moment while chats and schedules sync.`,
       };
     }
-    if (status.fencing) {
-      return {
-        tone: "warning",
-        text: gt`Checking with ${{ peer: props.peerName }} to confirm which machine should run the bot.`,
-      };
-    }
     if (peerOffline) {
       if (primaryIsLocal) {
         return {
@@ -844,9 +766,7 @@ function BotSyncActivePanel(props: {
       }
       return {
         tone: "error",
-        text: status.autoFailover
-          ? gt`Cannot reach ${{ peer: props.peerName }}. This machine will take over automatically if it stays offline.`
-          : gt`Cannot reach ${{ peer: props.peerName }}. Auto-switch is off, so use the button below if you want this machine to take over.`,
+        text: gt`Cannot reach ${{ peer: props.peerName }}. Use the button below if you want this machine to take over.`,
       };
     }
     if (status.lastSyncError !== null) {
@@ -858,9 +778,7 @@ function BotSyncActivePanel(props: {
     if (isFailoverActive) {
       return {
         tone: "warning",
-        text: status.autoFailback
-          ? gt`This machine is running the bot in place of ${{ preferred: props.preferredPrimaryName }}. It will switch back automatically once ${{ preferred: props.preferredPrimaryName }} reconnects and catches up.`
-          : gt`This machine is running the bot in place of ${{ preferred: props.preferredPrimaryName }}. Move the bot back below when ${{ preferred: props.preferredPrimaryName }} is ready.`,
+        text: gt`This machine is running the bot in place of ${{ preferred: props.preferredPrimaryName }}. Move the bot back below when ${{ preferred: props.preferredPrimaryName }} is ready.`,
       };
     }
     if (status.diverged) {
@@ -878,22 +796,13 @@ function BotSyncActivePanel(props: {
             : gt`Sync is taking longer than usual. Try syncing now.`,
       };
     }
-    if (!status.autoFailover) {
-      return {
-        tone: "warning",
-        text: gt`Sync is on, but auto-switch is off. You can still move the bot manually below.`,
-      };
-    }
     return null;
   })();
 
   const primaryRoleDetail = (() => {
     if (switching) return gt`Handing off to the other machine…`;
     if (primaryIsLocal && isFailoverActive) {
-      return gt`Took over while the main machine was away.`;
-    }
-    if (primaryIsLocal && status.fencing) {
-      return gt`Checking connection before resuming scheduled tasks.`;
+      return gt`Running your bot in place of the main machine.`;
     }
     if (primaryIsLocal) return gt`This machine is running your bot right now.`;
     if (peerOffline) return gt`Cannot reach this machine right now.`;
@@ -902,22 +811,16 @@ function BotSyncActivePanel(props: {
 
   const standbyRoleDetail = (() => {
     if (switching) return gt`Getting ready to run the bot…`;
-    if (standbyIsLocal) {
-      return status.autoFailover
-        ? gt`Ready to take over if the other machine stops.`
-        : gt`Synced and waiting (manual switch only).`;
-    }
+    if (standbyIsLocal) return gt`Synced and waiting.`;
     if (peerOffline) return gt`Offline right now. Cannot take over until it reconnects.`;
     if (isFailoverActive) return gt`Reconnected · Ready to take the bot back.`;
-    return status.autoFailover
-      ? gt`Ready to take over if this machine stops · Connected.`
-      : gt`Synced and waiting · Connected.`;
+    return gt`Synced and waiting · Connected.`;
   })();
 
   const primaryDotClass =
     !primaryIsLocal && peerOffline
       ? "bg-destructive"
-      : isFailoverActive || status.fencing
+      : isFailoverActive
         ? "bg-warning"
         : "bg-success";
 
@@ -994,16 +897,6 @@ function BotSyncActivePanel(props: {
         <span className="text-right font-medium text-foreground tabular-nums">
           {props.heartbeatAge}
         </span>
-        <span>{gt`Auto-switch`}</span>
-        <span className="text-right font-medium text-foreground tabular-nums">
-          {formatAutoSwitchSummary(gt, status.autoFailover, status.failoverTimeoutSeconds)}
-        </span>
-        {status.autoFailback ? (
-          <>
-            <span>{gt`Auto-return`}</span>
-            <span className="text-right font-medium text-foreground">{gt`On`}</span>
-          </>
-        ) : null}
         <span>{gt`Scheduled tasks`}</span>
         <span className="text-right font-medium text-foreground tabular-nums">
           {status.pendingRunCount > 0
