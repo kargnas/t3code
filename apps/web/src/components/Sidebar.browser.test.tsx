@@ -23,6 +23,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -39,6 +40,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjectThreadListTab } from "../hooks/useThreadRouteTargetTab";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { readLocalApi } from "../localApi";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
@@ -48,6 +50,7 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
+import { readEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -60,6 +63,7 @@ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
+import { ToastProvider } from "./ui/toast";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -907,6 +911,102 @@ describe("sidebar settle sweep", () => {
     });
 
     expect(settle).not.toHaveBeenCalled();
+  });
+});
+
+describe("sidebar bulk archive", () => {
+  it("archives only the idle settled threads of a selection and keeps a failed one selected", async () => {
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const settled = { settledOverride: "settled", settledAt: "2026-01-01T00:00:00.000Z" } as const;
+    const archivedThread = { ...threadShell(activeProject.id, 0), ...settled };
+    const failedThread = { ...threadShell(activeProject.id, 1), ...settled };
+    const runningThread: EnvironmentThreadShell = {
+      ...threadShell(activeProject.id, 2),
+      ...settled,
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    };
+    const activeThread = threadShell(activeProject.id, 3);
+    const threads = [archivedThread, failedThread, runningThread, activeThread];
+    const keyOf = (thread: EnvironmentThreadShell) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const archive = vi.fn(async ({ input }: { input: { threadId: ThreadId } }) =>
+      input.threadId === failedThread.id
+        ? AsyncResult.failure(Cause.fail(new Error("Server refused")))
+        : AsyncResult.success(undefined),
+    );
+    const showMenu = vi.fn().mockResolvedValue("archive");
+    const selection = useThreadSelectionStore.getState();
+    selection.clearSelection();
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    vi.mocked(readThreadShell).mockImplementation(
+      (ref) => threads.find((thread) => thread.id === ref.threadId) ?? null,
+    );
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(archive as never);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show: showMenu } } as never);
+    stack.defer(() => {
+      selection.clearSelection();
+      ThreadUndo.invalidate("archive", keyOf(archivedThread));
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(readThreadShell).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+      vi.mocked(readLocalApi).mockReset();
+    });
+
+    await using screen = await render(
+      <ToastProvider>
+        <SidebarProvider>
+          <Sidebar
+            routeReveal={{ observedKey: null, pendingKey: null }}
+            tabMemory={createSidebarThreadTabMemory()}
+          />
+        </SidebarProvider>
+      </ToastProvider>,
+      { router: "/" },
+    );
+    const shelf = () =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
+    await expect.poll(shelf).not.toBeNull();
+    // Real presses: the list ignores a click on a row that moved without the user's own input.
+    if (shelf()!.getAttribute("aria-expanded") === "false") await userEvent.click(shelf()!);
+    const title = (thread: EnvironmentThreadShell) =>
+      screen.getByText(thread.title, { exact: true });
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    for (const thread of threads) await userEvent.click(title(thread), { modifiers: [modifier] });
+    expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+      new Set(threads.map(keyOf)),
+    );
+
+    await userEvent.click(title(archivedThread), { button: "right" });
+
+    await expect.element(page.getByText("Failed to archive 1 thread")).toBeVisible();
+    expect(showMenu.mock.calls[0]![0]).toContainEqual(
+      expect.objectContaining({ id: "archive", label: "Archive (2)", disabled: false }),
+    );
+    expect(archive.mock.calls.map(([{ input }]) => input.threadId)).toEqual([
+      archivedThread.id,
+      failedThread.id,
+    ]);
+    await expect
+      .poll(() => useThreadSelectionStore.getState().selectedThreadKeys)
+      .toEqual(new Set([keyOf(failedThread)]));
   });
 });
 
