@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { isBufferedProviderNotification } from "../orchestration-v2/NotificationMailbox.ts";
 import { queuedRunModelSelection } from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -26,7 +27,12 @@ import {
   type ScheduledTask,
   type ScheduledTaskUpsertSchedule,
 } from "@t3tools/contracts/scheduledTask";
-import type { BotPendingRun, BotScheduledTaskSyncEntry } from "@t3tools/contracts/botSync";
+import type {
+  BotPendingRun,
+  BotScheduledTaskSyncEntry,
+  BotTakenRun,
+} from "@t3tools/contracts/botSync";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 
 const LedgerEntry = Schema.Struct({
   desiredEnabled: Schema.Boolean,
@@ -391,65 +397,67 @@ export const countBotScheduledTasks = Effect.fn("BotScheduledSync.count")(functi
     .length;
 });
 
+const TAKEN_MESSAGE = /^bot-failover:msg:(\d+):([a-f0-9]{64})$/;
+
+/** The epoch in which a machine took the message over, or 0 on the machine it was sent to. */
+const takenIn = (messageId: string) => Number(TAKEN_MESSAGE.exec(messageId)?.[1] ?? 0);
+
+/** Whether the message moved on: a machine took it over later than the copy with this id was made. */
+const movedOn = (
+  { key, messageId }: { readonly key: string; readonly messageId: string },
+  takenRuns: ReadonlyArray<BotTakenRun>,
+) => takenRuns.some((taken) => taken.key === key && taken.epoch > takenIn(messageId));
+
 /**
- * Re-queues unstarted pending runs mirrored from the old primary onto the newly promoted bot
- * using deterministic command/message IDs so a run is never dropped or double-dispatched.
+ * Sends on here what waits in the queue of the other machine, and returns what this machine has now.
+ * The ids hold the epoch, so a message is sent once in each and can move back and forth.
  */
-export const dispatchFailoverPendingRuns = Effect.fn(
-  "BotScheduledSync.dispatchFailoverPendingRuns",
-)(function* (input: {
+export const takePendingRuns = Effect.fn("BotScheduledSync.takePendingRuns")(function* (input: {
   readonly id: EnvironmentId;
+  readonly epoch: number;
   readonly pendingRuns: ReadonlyArray<BotPendingRun>;
-  readonly alreadyDispatchedKeys: ReadonlySet<string>;
-  readonly completedMessageTexts: ReadonlySet<string>;
+  readonly takenRuns: ReadonlyArray<BotTakenRun>;
   readonly ensureThread: Effect.Effect<void, Error>;
 }) {
-  const dispatched: string[] = [];
-  if (input.pendingRuns.length === 0) return dispatched;
+  const taken: BotTakenRun[] = [];
+  const waiting = input.pendingRuns.filter(
+    (run) => !sensitive(run.text) && !movedOn(run, input.takenRuns),
+  );
+  if (waiting.length === 0) return taken;
   const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
   const folders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
-  if (threads._tag === "None" || folders._tag === "None") return dispatched;
+  if (threads._tag === "None" || folders._tag === "None") return taken;
 
-  const threadId = botThreadId(input.id);
   const { projectId } = yield* folders.value.ensureScratchProject;
-  let ensured = false;
-
-  for (const run of input.pendingRuns) {
-    if (input.alreadyDispatchedKeys.has(run.key)) continue;
-    if (sensitive(run.text) || input.completedMessageTexts.has(run.text)) {
-      dispatched.push(run.key);
-      continue;
-    }
-    if (!ensured) {
-      yield* input.ensureThread;
-      ensured = true;
-    }
+  yield* input.ensureThread;
+  for (const run of waiting) {
+    const copy = `${input.epoch}:${run.key}`;
     const sent = yield* threads.value
       .sendToThread({
         projectId,
-        commandId: CommandId.make(`bot-failover:queued:${run.key}`),
-        threadId,
-        messageId: MessageId.make(`bot-failover:msg:${run.key}`),
+        commandId: CommandId.make(`bot-failover:queued:${copy}`),
+        threadId: botThreadId(input.id),
+        messageId: MessageId.make(`bot-failover:msg:${copy}`),
         ...(run.scheduledTaskId ? { scheduledTaskId: run.scheduledTaskId } : {}),
         text: run.text,
         ...(run.reply ? { context: { version: 1, records: [run.reply] } } : {}),
         attachments: [],
-        modelSelection: run.modelSelection,
+        ...(run.followsThreadSelection ? {} : { modelSelection: run.modelSelection }),
         mode: "queue",
         createdBy: run.createdBy,
         creationSource: run.creationSource,
       })
       .pipe(Effect.result);
     if (sent._tag === "Success") {
-      dispatched.push(run.key);
+      taken.push({ key: run.key, epoch: input.epoch });
     } else {
-      yield* Effect.logWarning("Bot failover could not dispatch mirrored queued run", {
+      yield* Effect.logWarning("Bot sync could not send on a waiting message", {
         runKey: run.key.slice(0, 12),
         reason: sent.failure._tag,
       });
     }
   }
-  return dispatched;
+  return taken;
 });
 
 function pendingRunKey(
@@ -458,49 +466,99 @@ function pendingRunKey(
   text: string,
   scheduledTaskId: ScheduledTaskId | null,
 ): string {
-  return digest(JSON.stringify(["queued-run", messageId, createdAt, text, scheduledTaskId]));
+  return (
+    TAKEN_MESSAGE.exec(messageId)?.[2] ??
+    digest(JSON.stringify(["queued-run", messageId, createdAt, text, scheduledTaskId]))
+  );
 }
 
-/** Reads the unstarted queued runs on the local bot thread. */
-export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(function* (
-  id: EnvironmentId,
-) {
+const readQueue = Effect.fn("BotScheduledSync.readQueue")(function* (id: EnvironmentId) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = botThreadId(id);
   const shell = yield* store.getThreadShell(threadId);
   if (!shell || shell.deletedAt !== null) return [];
-  const { thread, runs, messages, turnItems } = yield* store.getThreadRecords(
-    threadId,
-    ["runs", "messages", "turnItems"],
-    { turnItemTypes: ["user_message"] },
-  );
-  const messageById = new Map(messages.map((message) => [message.id, message]));
-  const scheduledTaskByMessageId = new Map<string, ScheduledTaskId>();
-  for (const item of turnItems) {
-    if (item.type === "user_message" && item.scheduledTaskId) {
-      scheduledTaskByMessageId.set(item.messageId, item.scheduledTaskId);
-    }
-  }
-  return runs.flatMap((run): BotPendingRun[] => {
-    if (run.status !== "queued" || run.queueHeld === true) return [];
-    const userMessage = messageById.get(run.userMessageId);
-    const sendable = userMessage?.text ? sendableMessage(userMessage) : null;
-    if (!userMessage || sendable === null) return [];
-    const createdAt = DateTime.formatIso(run.requestedAt);
-    const scheduledTaskId = scheduledTaskByMessageId.get(run.userMessageId);
-    return [
-      {
-        key: pendingRunKey(run.userMessageId, createdAt, userMessage.text, scheduledTaskId ?? null),
-        messageId: run.userMessageId,
-        ...sendable,
-        createdAt,
-        ...(scheduledTaskId ? { scheduledTaskId } : {}),
-        createdBy: userMessage.createdBy,
-        creationSource: userMessage.creationSource,
-        modelSelection: queuedRunModelSelection({ thread, messages }, run),
-        runtimeMode: shell.runtimeMode,
-        interactionMode: shell.interactionMode,
-      },
-    ];
+  const { thread, runs } = yield* store.getThreadRecords(threadId, ["runs"], {
+    runStatuses: ["queued"],
   });
+  if (runs.length === 0) return [];
+  const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
+    messageIds: runs.map((run) => run.userMessageId),
+  });
+  const messageById = new Map(messages.map((message) => [message.id, message]));
+  return runs.flatMap((run) => {
+    const message = messageById.get(run.userMessageId);
+    if (message === undefined) return [];
+    const createdAt = DateTime.formatIso(run.requestedAt);
+    const key = pendingRunKey(message.id, createdAt, message.text, message.scheduledTaskId ?? null);
+    const modelSelection = queuedRunModelSelection({ thread, messages }, run);
+    return [{ run, message, key, createdAt, modelSelection, thread }];
+  });
+});
+
+/** Goes on with a turn that this machine cut, so it means nothing to the other one. */
+const continuesLocalTurn = (run: OrchestrationV2Run) =>
+  run.restartContinuationOfRunId !== undefined || run.usageLimitContinuationOfRunId !== undefined;
+
+/**
+ * Takes out of the queue what the other machine took over. On standby also what goes on with a turn
+ * of this machine: it would start much later, once the bot is back.
+ */
+export const dropQueuedRuns = Effect.fn("BotScheduledSync.dropQueuedRuns")(function* (input: {
+  readonly id: EnvironmentId;
+  readonly takenRuns: ReadonlyArray<BotTakenRun>;
+  readonly onStandby: boolean;
+}) {
+  const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+  if (threads._tag === "None") return;
+  for (const { run, message, key } of yield* readQueue(input.id)) {
+    const stale =
+      movedOn({ key, messageId: message.id }, input.takenRuns) ||
+      (input.onStandby && continuesLocalTurn(run));
+    if (!stale) continue;
+    yield* threads.value.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make(`bot-sync:drop:${run.id}`),
+      threadId: run.threadId,
+      runId: run.id,
+    });
+  }
+});
+
+/**
+ * What waits in the bot's queue here and could run on the other machine as well. Files stay with
+ * their message, and so does the output that a provider of this machine still holds.
+ */
+export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(function* (
+  id: EnvironmentId,
+) {
+  const queue = yield* readQueue(id);
+  return queue.flatMap(
+    ({ run, message, key, createdAt, modelSelection, thread }): BotPendingRun[] => {
+      const sendable = message.text ? sendableMessage(message) : null;
+      if (
+        sendable === null ||
+        run.queueHeld === true ||
+        message.attachments.length > 0 ||
+        continuesLocalTurn(run) ||
+        isBufferedProviderNotification(message)
+      ) {
+        return [];
+      }
+      return [
+        {
+          key,
+          messageId: message.id,
+          ...sendable,
+          createdAt,
+          ...(message.scheduledTaskId ? { scheduledTaskId: message.scheduledTaskId } : {}),
+          createdBy: message.createdBy,
+          creationSource: message.creationSource,
+          modelSelection,
+          ...(message.followsThreadSelection ? { followsThreadSelection: true } : {}),
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+        },
+      ];
+    },
+  );
 });

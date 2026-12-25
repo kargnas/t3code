@@ -5,9 +5,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type { ReconcileMode } from "./botDocuments.ts";
 import {
-  BotDigest,
   BotFailoverRole,
   BotPendingRun,
+  BotTakenRun,
   type BotHaSummary,
   type BotSyncStatus,
 } from "@t3tools/contracts/botSync";
@@ -17,7 +17,7 @@ export const HEARTBEAT_INTERVAL_SECONDS = 15;
 export const DEFAULT_GIT_PUSH_INTERVAL_SECONDS = 300;
 export const PEER_SILENT_AFTER_MS = 60_000;
 const SYNC_STALE_AFTER_MS = 120_000;
-const MAX_DISPATCHED_KEYS = 200;
+const MAX_TAKEN_RUNS = 200;
 
 export const BotHaState = Schema.Struct({
   version: Schema.Literal(1),
@@ -33,8 +33,9 @@ export const BotHaState = Schema.Struct({
   lastGitPushError: Schema.NullOr(Schema.String),
   gitAheadCount: Schema.NullOr(NonNegativeInt),
   diverged: Schema.Boolean,
+  /** What waits in the peer's queue: this machine sends it on when it leads. */
   pendingRuns: Schema.Array(BotPendingRun),
-  dispatchedFailoverRunKeys: Schema.Array(BotDigest),
+  takenRuns: Schema.Array(BotTakenRun).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type BotHaState = typeof BotHaState.Type;
 
@@ -63,7 +64,7 @@ export function initialHaState(input: {
       gitAheadCount: null,
       diverged: false,
       pendingRuns: [],
-      dispatchedFailoverRunKeys: [],
+      takenRuns: [],
     };
   }
   const isPrimary = input.preferredPrimaryId === input.localId;
@@ -82,7 +83,7 @@ export function initialHaState(input: {
     gitAheadCount: null,
     diverged: false,
     pendingRuns: [],
-    dispatchedFailoverRunKeys: [],
+    takenRuns: [],
   };
 }
 
@@ -101,14 +102,10 @@ export const saveHaState = Effect.fn("BotFailover.saveState")(function* (
 ) {
   const path = yield* Path.Path;
   const filePath = path.join(stateDir, "bot-ha-state.json");
-  const bounded: BotHaState =
-    state.dispatchedFailoverRunKeys.length > MAX_DISPATCHED_KEYS
-      ? {
-          ...state,
-          dispatchedFailoverRunKeys: state.dispatchedFailoverRunKeys.slice(-MAX_DISPATCHED_KEYS),
-        }
-      : state;
-  const contents = yield* encodeHaState(bounded);
+  const contents = yield* encodeHaState({
+    ...state,
+    takenRuns: state.takenRuns.slice(-MAX_TAKEN_RUNS),
+  });
   yield* writeFileStringAtomically({ filePath, contents });
 });
 

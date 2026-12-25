@@ -120,10 +120,16 @@ export const BotPendingRun = Schema.Struct({
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
   modelSelection: ModelSelection,
+  /** The message picked no model, so it runs on the one of the thread it is sent to. */
+  followsThreadSelection: Schema.optionalKey(Schema.Literal(true)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
 });
 export type BotPendingRun = typeof BotPendingRun.Type;
+
+/** A waiting message that the sender took over from the other machine, and the epoch it did so in. */
+export const BotTakenRun = Schema.Struct({ key: BotDigest, epoch: NonNegativeInt });
+export type BotTakenRun = typeof BotTakenRun.Type;
 
 export const BotProposal = Schema.Struct({
   accept: Schema.Boolean,
@@ -252,6 +258,7 @@ export const BotSyncRequest = Schema.Union([
     ha: BotHaSummary,
     sentAt: IsoDateTime,
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
+    takenRuns: Schema.optionalKey(Schema.Array(BotTakenRun)),
   }),
   Schema.Struct({
     ...botAddresses,
@@ -294,7 +301,6 @@ export const BotSyncRequest = Schema.Union([
     reactions: Schema.optionalKey(Schema.Array(BotSyncedMessageReactions)),
     sqliteHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
-    pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
     workSnapshotHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
     ha: Schema.optionalKey(BotHaSummary),
   }),
@@ -307,7 +313,6 @@ export const BotSyncRequest = Schema.Union([
     sqlite: Schema.optionalKey(Schema.NullOr(BotSqliteSnapshot)),
     sqliteExpectedHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
-    pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
     workSnapshot: Schema.optionalKey(Schema.NullOr(BotPeerWorkSnapshot)),
     ha: Schema.optionalKey(BotHaSummary),
   }),
@@ -327,6 +332,7 @@ export const BotSyncResult = Schema.Struct({
   sqlite: Schema.optionalKey(Schema.NullOr(BotSqliteSnapshot)),
   scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
   pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
+  takenRuns: Schema.optionalKey(Schema.Array(BotTakenRun)),
   workSnapshotHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
   workSnapshot: Schema.optionalKey(Schema.NullOr(BotPeerWorkSnapshot)),
   ha: Schema.optionalKey(BotHaSummary),

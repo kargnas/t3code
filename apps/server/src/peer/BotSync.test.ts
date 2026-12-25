@@ -73,7 +73,11 @@ import {
 import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
 const encodePolicy = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -359,7 +363,7 @@ const botRoutine = (
 
 /**
  * Two machines with real links, databases, state files, and bot folders. Env-a leads and has a
- * routine. A message sent to an idle bot is a finished run at once, and one sent to a busy bot waits.
+ * routine. A turn runs until it is stopped.
  */
 const openPair = Effect.fn("test.openPair")(function* (
   options: { readonly links?: "both" | "a-to-b" | "b-to-a"; readonly paired?: boolean } = {},
@@ -385,15 +389,15 @@ const openPair = Effect.fn("test.openPair")(function* (
     let written = 0;
     const addRun = Effect.fnUntraced(function* (
       text: string,
-      over: Partial<Parameters<typeof makeRun>[3]> & { readonly messageId?: string } = {},
+      over: Parameters<typeof makeRun>[3] = {},
+      message: Partial<OrchestrationV2ConversationMessage> = {},
     ) {
-      const { messageId = `message:${id}:${text}`, ...rest } = over;
       const at = time.now();
       written += 1;
       const run = makeRun(threadId, RunId.make(`local:${id}:${written}`), at, {
         ordinal: 100 + written,
-        userMessageId: MessageId.make(messageId),
-        ...rest,
+        userMessageId: message.id ?? MessageId.make(`message:${id}:${written}`),
+        ...over,
       });
       yield* sink.write({
         events: [
@@ -417,12 +421,33 @@ const openPair = Effect.fn("test.openPair")(function* (
               creationSource: "web",
               createdAt: at,
               updatedAt: at,
+              ...message,
             },
           },
         ],
       });
       return run;
     });
+    const endRun = (run: OrchestrationV2Run, status: "running" | "interrupted" | "cancelled") =>
+      sink.write({
+        events: [
+          runEvent(`${status}:${run.id}`, "run.updated", {
+            ...run,
+            status,
+            completedAt: status === "running" ? null : time.now(),
+          }),
+        ],
+      });
+    const turns = Effect.map(
+      store.getThreadRecords(threadId, ["runs", "messages"]),
+      ({ runs, messages }) => {
+        const texts = new Map(messages.map((message) => [message.id, message.text]));
+        return runs.flatMap((run) => {
+          const text = texts.get(run.userMessageId);
+          return text === undefined ? [] : [`${text}: ${run.status}`];
+        });
+      },
+    );
 
     const schedules = makeInMemoryScheduledTasks(isPrimary ? [botRoutine(id, projectId)] : []);
     /** How often the next calls of the scheduler fail. */
@@ -458,40 +483,38 @@ const openPair = Effect.fn("test.openPair")(function* (
       })),
     ).pipe(Layer.provide(schedules.layer));
 
-    const sent = new Map<string, string>();
+    const sent = new Map<string, ThreadManagement.ThreadManagementSendInput>();
     const stopped: string[] = [];
     const threads = {
       sendToThread: (input: ThreadManagement.ThreadManagementSendInput) =>
         Effect.gen(function* () {
           if (sent.has(input.commandId)) return;
-          sent.set(input.commandId, input.text);
-          const busy = (yield* readRuns).some(isActive);
-          yield* addRun(input.text, {
-            ...(input.messageId ? { messageId: input.messageId } : {}),
-            ...(busy ? { status: "queued", completedAt: null } : {}),
-          });
+          sent.set(input.commandId, input);
+          const status = (yield* readRuns).some(isActive) ? "queued" : "running";
+          yield* addRun(input.text, { status }, { id: input.messageId });
         }),
-      interruptThread: (input: { readonly runId?: RunId }) =>
+      interruptThread: () =>
         Effect.gen(function* () {
-          const run = (yield* readRuns).find((candidate) =>
-            input.runId === undefined ? isActive(candidate) : candidate.id === input.runId,
-          );
-          if (run === undefined) return { type: "no_active_run" as const };
+          const run = (yield* readRuns).find(isActive);
+          if (run === undefined) return;
           stopped.push(run.id);
-          const status =
-            run.status === "queued" ? ("cancelled" as const) : ("interrupted" as const);
-          yield* sink.write({
-            events: [
-              runEvent(`stop:${run.id}`, "run.updated", {
-                ...run,
-                status,
-                completedAt: time.now(),
-              }),
-            ],
-          });
-          return { type: "interrupt_requested" as const, run };
+          yield* endRun(run, "interrupted");
+        }),
+      dispatch: (command: { readonly type: string; readonly runId: RunId }) =>
+        Effect.gen(function* () {
+          const run = (yield* readRuns).find(({ id: runId }) => runId === command.runId);
+          if (command.type !== "queued-run.cancel" || run?.status !== "queued") {
+            return yield* Effect.die(`${command.type} of a ${run?.status} run`);
+          }
+          yield* endRun(run, "cancelled");
         }),
     };
+    const startWaitingRun = Effect.gen(function* () {
+      const runs = yield* readRuns;
+      const next = runs.find((run) => run.status === "queued" && run.queueHeld !== true);
+      if (next === undefined || runs.some(isActive) || (yield* lease.isOver(threadId))) return;
+      yield* endRun(next, "running");
+    });
 
     const layerLease = Layer.fresh(BotLease.layer).pipe(
       Layer.provide(
@@ -507,6 +530,7 @@ const openPair = Effect.fn("test.openPair")(function* (
         botFolder: Effect.succeedSome(bot.root),
         negotiate,
         ensureThread: Effect.void,
+        startWaitingRun,
         autoStartMonitor: false,
       }).pipe(Effect.provideService(BotLease.BotLease, lease)),
     ).pipe(
@@ -561,6 +585,7 @@ const openPair = Effect.fn("test.openPair")(function* (
       failing,
       stopped,
       addRun,
+      turns,
       sent: () => [...sent.values()],
       tasks: schedules.tasks,
       setPluggedIn: server.setPluggedIn,
@@ -1634,6 +1659,72 @@ it.live("a main machine that starts or wakes up asks who leads before it runs th
   }).pipe(Effect.provide(layerPair)),
 );
 
+it.live("a waiting message runs once, however often the bot moves", () =>
+  Effect.gen(function* () {
+    const { a: first, b: second, settle } = yield* openPair();
+    // The same words sent before are no sign that the waiting message ran.
+    yield* first.bot.say(1, "two");
+    yield* first.addRun("busy", { status: "running" });
+    yield* Effect.forEach(["one", "two", "three"], (text) =>
+      first.addRun(text, { status: "queued" }),
+    );
+    yield* second.move(runHere);
+    yield* first.move(runHere);
+    yield* second.move(runHere);
+    yield* settle(1);
+
+    expect(yield* first.turns).toEqual([
+      "busy: interrupted",
+      "one: cancelled",
+      "two: cancelled",
+      "three: cancelled",
+      "two: interrupted",
+      "three: cancelled",
+    ]);
+    expect(yield* second.turns).toEqual([
+      "one: interrupted",
+      "two: cancelled",
+      "three: cancelled",
+      "three: running",
+    ]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live.each(["both", "a-to-b", "b-to-a"] as const)(
+  "a message sent to the backup runs on the main machine, links %s",
+  (links) =>
+    Effect.gen(function* () {
+      const { a: main, b: backup, settle } = yield* openPair({ links });
+      yield* backup.addRun(
+        "Water the plants",
+        { status: "queued" },
+        { followsThreadSelection: true },
+      );
+      yield* backup.addRun(
+        "Read this",
+        { status: "queued" },
+        {
+          attachments: [
+            { type: "file", id: "note", name: "note.txt", mimeType: "text/plain", sizeBytes: 4 },
+          ],
+        },
+      );
+      yield* backup.addRun("Go on", {
+        status: "queued",
+        restartContinuationOfRunId: RunId.make("local:cut"),
+      });
+      yield* settle();
+
+      expect(yield* main.turns).toEqual(["Water the plants: running"]);
+      expect(main.sent()[0]).not.toHaveProperty("modelSelection");
+      expect(yield* backup.turns).toEqual([
+        "Water the plants: cancelled",
+        "Read this: queued",
+        "Go on: cancelled",
+      ]);
+    }).pipe(Effect.provide(layerPair)),
+);
+
 it.live(
   "pairs bidirectionally, moves only by hand while the primary is out, steps the old primary down on return, and hands back cleanly",
   () =>
@@ -1940,7 +2031,10 @@ it.live(
       hostADown = true;
       for (const name of ["bot-sync.jsonc", "bot-ha-state.json"]) {
         const file = path.join(hostB.stateDir, name);
-        const saved = decodeJson(yield* fs.readFileString(file)) as Record<string, unknown>;
+        const { takenRuns: _, ...saved } = decodeJson(yield* fs.readFileString(file)) as Record<
+          string,
+          unknown
+        >;
         yield* fs.writeFileString(file, encodePolicy({ ...saved, fromAnotherBuild: 1 }));
       }
       for (let checks = 0; checks < 6; checks += 1) {
