@@ -2464,10 +2464,6 @@ function TaskAgentRow(props: {
   );
 }
 
-/**
- * The bot's open questions with its recommended answers already picked, sent together in one
- * message the bot's hook records, and the questions it has closed.
- */
 function BotQuestionsPage(props: {
   readonly shown: boolean;
   readonly width: number;

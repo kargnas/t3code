@@ -1242,18 +1242,18 @@ describe("parseBotQuestionGroups", () => {
 describe("botQuestionAnswer", () => {
   const pending = question(1, "pending");
 
-  it("sends the recommended option until the owner picks another or writes their own", () => {
-    expect(botQuestionAnswer(pending, undefined)).toBe("night");
+  it("sends the option the owner picked or their own text, and nothing before that", () => {
+    expect(botQuestionAnswer(pending, undefined)).toBeNull();
+    expect(botQuestionAnswer(pending, { choice: "night" })).toBe("night");
     expect(botQuestionAnswer(pending, { choice: "morning" })).toBe("morning");
     expect(botQuestionAnswer(pending, { choice: "morning", custom: "  at noon " })).toBe("at noon");
-    expect(botQuestionAnswer(pending, { custom: "   " })).toBe("night");
+    expect(botQuestionAnswer(pending, { custom: "   " })).toBeNull();
   });
 
-  it("leaves out a skipped or already sent question, and one with no usable option", () => {
-    expect(botQuestionAnswer(pending, { skipped: true })).toBeNull();
-    expect(botQuestionAnswer(pending, { sent: "night" })).toBeNull();
-    expect(botQuestionAnswer({ ...pending, recommended: null }, undefined)).toBeNull();
-    expect(botQuestionAnswer({ ...pending, recommended: "noon" }, undefined)).toBeNull();
+  it("leaves out a skipped or already sent question, and a pick it does not offer", () => {
+    expect(botQuestionAnswer(pending, { choice: "night", skipped: true })).toBeNull();
+    expect(botQuestionAnswer(pending, { choice: "night", sent: "night" })).toBeNull();
+    expect(botQuestionAnswer(pending, { choice: "noon" })).toBeNull();
   });
 });
 
@@ -1348,6 +1348,53 @@ it("locks a single decline across views, restores failed drafts and keeps other 
   registry.dispose();
 });
 
+it("sends only the questions the owner answered and keeps the others open", async () => {
+  const environmentId = EnvironmentId.make("bot-question-picks");
+  const shell = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: botThreadId(environmentId),
+  });
+  const registry = AtomRegistry.make();
+  const drafts = botQuestionDraftsAtom(environmentId);
+  const pending = [question(1, "pending"), question(2, "pending"), question(3, "pending")];
+  const startTurn = vi
+    .fn<Parameters<typeof sendBotQuestionAnswers>[0]["startTurn"]>()
+    .mockResolvedValue(AsyncResult.success({}));
+  const rows = () => botQuestionRows(pending, registry.get(drafts));
+  const send = () =>
+    sendBotQuestionAnswers({
+      registry,
+      shell,
+      pending,
+      startTurn,
+      messageId: MessageId.make("picks"),
+      batch: rows().answers,
+    });
+  expect(rows().answers).toEqual([]);
+  await send();
+  expect(startTurn).not.toHaveBeenCalled();
+
+  registry.set(
+    drafts,
+    new Map([
+      ["1", { choice: "morning" }],
+      ["2", { custom: "at noon" }],
+    ]),
+  );
+  await send();
+  expect(startTurn).toHaveBeenCalledTimes(1);
+  expect(startTurn.mock.lastCall?.[0].input.message.text).toBe(
+    [
+      "[t3-answers v1]",
+      "- question 1 → morning",
+      "- question 2 → at noon",
+      '{"answers":[{"id":1,"answer":"morning"},{"id":2,"answer":"at noon"}]}',
+    ].join("\n"),
+  );
+  expect(rows().open).toEqual([pending[2]]);
+  registry.dispose();
+});
+
 it("sends an ignore as one message in the hook's form and takes the question off the cards", async () => {
   const environmentId = EnvironmentId.make("bot-question-ignore");
   const shell = presentThreadShell(environmentId, {
@@ -1357,6 +1404,7 @@ it("sends an ignore as one message in the hook's form and takes the question off
   const registry = AtomRegistry.make();
   const asked = { ...question(1, "pending"), text: "배포 시각은?" };
   const kept = question(2, "pending");
+  registry.set(botQuestionDraftsAtom(environmentId), new Map([["2", { choice: "night" }]]));
   const startTurn = vi
     .fn<Parameters<typeof sendBotQuestionAnswers>[0]["startTurn"]>()
     .mockResolvedValue(AsyncResult.success({}));
