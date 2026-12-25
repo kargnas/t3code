@@ -28,7 +28,7 @@ import {
   useFloatingBotStore,
 } from "~/floatingBotStore";
 import {
-  botEnvironmentIdsAtom,
+  botMachinesAtom,
   botTargetAtom,
   botWorkspaceRootAtom,
   connectedEnvironmentIdsAtom,
@@ -624,7 +624,9 @@ function createSeededRegistry() {
   const registry = AtomRegistry.make({
     initialValues: [
       seed(botTargetAtom, target),
-      seed(botEnvironmentIdsAtom, [ENVIRONMENT_ID]),
+      seed(botMachinesAtom, [
+        { environmentId: ENVIRONMENT_ID, state: null, paired: false, selectable: true },
+      ]),
       seed(botWorkspaceRootAtom(ENVIRONMENT_ID), "/Users/dev/.t3/bot"),
       seed(connectedEnvironmentIdsAtom, new Set([ENVIRONMENT_ID])),
       seed(pairedBotPeersAtom(target), [

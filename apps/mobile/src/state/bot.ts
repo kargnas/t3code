@@ -1,5 +1,6 @@
 import {
-  createBotTargetAtom,
+  type BotMachineChoice,
+  createBotMachineAtoms,
   createConnectedEnvironmentIdsAtom,
   createPairedBotPeersAtom,
   createPairedBotPeerWorkSnapshotsAtom,
@@ -12,13 +13,21 @@ import { botSync } from "./botSync";
 import { mobilePreferencesAtom } from "./preferences";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
+import * as Equal from "effect/Equal";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
-const botEnvironmentIdAtom = Atom.make((get) => {
+export const botMachineChoiceAtom = Atom.make((get): BotMachineChoice => {
   const preferences = get(mobilePreferencesAtom);
-  return AsyncResult.isSuccess(preferences) ? (preferences.value.botEnvironmentId ?? null) : null;
-}).pipe(Atom.withLabel("mobile-bot-environment-id"));
+  const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+  return {
+    botEnvironmentId: saved?.botEnvironmentId ?? null,
+    botFollowsRunningMachine: saved?.botFollowsRunningMachine ?? true,
+  };
+}).pipe(
+  Atom.withEquality<BotMachineChoice>(Equal.equals),
+  Atom.withLabel("mobile-bot-machine-choice"),
+);
 
 /** The bot's conversation shows its messages without the steps of its runs, until turned off. */
 export const botCleanViewAtom = Atom.make((get) => {
@@ -26,13 +35,17 @@ export const botCleanViewAtom = Atom.make((get) => {
   return !(AsyncResult.isSuccess(preferences) && preferences.value.botCleanView === false);
 }).pipe(Atom.withLabel("mobile-bot-clean-view"));
 
-export const botTargetAtom = createBotTargetAtom({
+const botMachineAtoms = createBotMachineAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
-  botEnvironmentIdAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
   botSyncStatusValueAtom: botSync.statusValueAtom,
+  botMachineChoiceAtom,
 });
+
+export const botTargetAtom = botMachineAtoms.botTargetAtom;
+
+export const botMachinesAtom = botMachineAtoms.botMachinesAtom;
 
 /** The shown bot together with every BotSync peer paired with it. */
 export const pairedBotPeersAtom = createPairedBotPeersAtom({
