@@ -923,7 +923,6 @@ const BotQuestionRecord = Schema.Struct({
   id: Schema.Union([Schema.String, Schema.Number]),
   text: Schema.String,
   options: Schema.Array(Schema.String),
-  /** One of `options`, picked for the owner until they pick another. */
   recommended: Schema.NullOr(Schema.String),
   reason: Schema.NullOr(Schema.String),
   status: Schema.Literals(["pending", "answered", "cancelled"]),
@@ -1107,8 +1106,8 @@ export function botQuestionAnswer(
   if (draft?.skipped || draft?.sent !== undefined) return null;
   const custom = draft?.custom?.trim() ?? "";
   if (custom.length > 0) return custom;
-  const choice = draft?.choice ?? question.recommended;
-  return choice !== null && question.options.includes(choice) ? choice : null;
+  const choice = draft?.choice;
+  return choice !== undefined && question.options.includes(choice) ? choice : null;
 }
 
 // The bot's hook reads these words in a sent line and closes the question with them as its reason.
