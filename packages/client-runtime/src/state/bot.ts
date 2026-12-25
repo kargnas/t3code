@@ -29,6 +29,7 @@ import {
 import type { BotPeerWorkSnapshot, BotSyncStatus } from "@t3tools/contracts/botSync";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -70,15 +71,11 @@ export type BotTurnItemRow = {
       };
 };
 
-/** Which machine's bot this device shows, as each device saves it. */
-export interface BotMachineChoice {
-  /** Null stands for the primary environment. */
-  readonly botEnvironmentId: EnvironmentId | null;
-  /** A paired machine that runs the bot is shown in place of the chosen one. */
-  readonly botFollowsRunningMachine: boolean;
-}
+export type BotMachineChoice = Pick<
+  ClientSettings,
+  "botEnvironmentId" | "botFollowsRunningMachine"
+>;
 
-/** What picking a machine saves: its bot stays shown, also while a paired machine runs the bot. */
 export function pickedBotMachine(environmentId: EnvironmentId) {
   return { botEnvironmentId: environmentId, botFollowsRunningMachine: false } as const;
 }
@@ -249,9 +246,7 @@ export interface BotMachine {
   readonly environmentId: EnvironmentId;
   /** Its part in a failover pair, or why this device cannot reach it. Null when neither applies. */
   readonly state: BotMachineState | null;
-  /** Whether another machine can take over its bot. */
   readonly paired: boolean;
-  /** Whether picking it shows its bot. */
   readonly selectable: boolean;
 }
 

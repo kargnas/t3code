@@ -45,7 +45,6 @@ const botMachineAtoms = createBotMachineAtoms({
 
 export const botTargetAtom = botMachineAtoms.botTargetAtom;
 
-/** Every machine that offers a bot, for choosing which one this device shows. */
 export const botMachinesAtom = botMachineAtoms.botMachinesAtom;
 
 /** The shown bot together with every BotSync peer paired with it. */

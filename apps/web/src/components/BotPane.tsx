@@ -296,7 +296,7 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
           <ChevronDownIcon aria-hidden />
         </MenuTrigger>
         <MenuPopup align="start">
-          <BotMachineMenuItems environmentId={environmentId} />
+          <BotMachineMenuItems shownEnvironmentId={environmentId} />
           <MenuSeparator />
           <MenuItem
             onClick={() =>

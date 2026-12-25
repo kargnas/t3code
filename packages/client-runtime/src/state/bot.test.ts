@@ -1209,7 +1209,7 @@ describe("shared paired bot state atom factories", () => {
         role,
         epoch,
       }) as unknown as BotSyncStatus;
-    // Seen on 2026-12-25: both machines report that they run the bot.
+    // Both machines report that they run the bot.
     const statusByEnv = new Map([
       [mbp3, Atom.make<BotSyncStatus | null>(syncStatus(mbp3, "primary", 14))],
       [mbp4, Atom.make<BotSyncStatus | null>(syncStatus(mbp4, "primary", 13))],

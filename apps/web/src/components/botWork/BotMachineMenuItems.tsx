@@ -17,13 +17,11 @@ import {
 } from "../ui/menu";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-/** Which machine's bot this device shows, for the menus of the bot pane and the floating bot. */
 export function BotMachineMenuItems({
-  environmentId,
+  shownEnvironmentId,
   compact = false,
 }: {
-  /** The machine whose bot is shown now. */
-  readonly environmentId: EnvironmentId;
+  readonly shownEnvironmentId: EnvironmentId;
   readonly compact?: boolean;
 }) {
   const gt = useGT();
@@ -33,12 +31,12 @@ export function BotMachineMenuItems({
   const botMachines = useAtomValue(botMachinesAtom);
   const followsRunningMachine = useClientSettings((settings) => settings.botFollowsRunningMachine);
   const paired = botMachines.some(
-    (machine) => machine.environmentId === environmentId && machine.paired,
+    (machine) => machine.environmentId === shownEnvironmentId && machine.paired,
   );
   return (
     <>
       <MenuRadioGroup
-        value={environmentId}
+        value={shownEnvironmentId}
         onValueChange={(next: EnvironmentId) => void updateClientSettings(pickedBotMachine(next))}
       >
         {botMachines.map(({ environmentId: id, state, selectable }) => (
@@ -70,7 +68,7 @@ export function BotMachineMenuItems({
             checked={followsRunningMachine}
             onCheckedChange={(follows) =>
               void updateClientSettings(
-                follows ? { botFollowsRunningMachine: true } : pickedBotMachine(environmentId),
+                follows ? { botFollowsRunningMachine: true } : pickedBotMachine(shownEnvironmentId),
               )
             }
           >

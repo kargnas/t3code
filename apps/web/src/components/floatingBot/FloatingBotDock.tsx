@@ -156,7 +156,7 @@ export function FloatingBotMenu({
         align="start"
         anchor={() => triggerRef.current?.closest(FLOATING_BOT_DOCK_SELECTOR) ?? null}
       >
-        <BotMachineMenuItems environmentId={environmentId} compact />
+        <BotMachineMenuItems shownEnvironmentId={environmentId} compact />
         <MenuSeparator />
         {syncPresentation !== null ? (
           <MenuItem onClick={onOpenMain}>
