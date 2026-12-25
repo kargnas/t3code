@@ -32,7 +32,10 @@ import type {
   BotScheduledTaskSyncEntry,
   BotTakenRun,
 } from "@t3tools/contracts/botSync";
-import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 
 const LedgerEntry = Schema.Struct({
   /** The routine is on for the bot, but off here until this machine leads. */
@@ -488,13 +491,19 @@ const readQueue = Effect.fn("BotScheduledSync.readQueue")(function* (id: Environ
   });
 });
 
-/** Goes on with a turn that this machine cut, so it means nothing to the other one. */
-const continuesLocalTurn = (run: OrchestrationV2Run) =>
-  run.restartContinuationOfRunId !== undefined || run.usageLimitContinuationOfRunId !== undefined;
+/** Goes on with a turn or a process of this machine, so it means nothing to the other one. */
+const belongsToThisMachine = (
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+) =>
+  run.restartContinuationOfRunId !== undefined ||
+  run.usageLimitContinuationOfRunId !== undefined ||
+  run.manualContinuationOfRunId !== undefined ||
+  isBufferedProviderNotification(message);
 
 /**
- * Takes out of the queue what the other machine took over. On standby also what goes on with a turn
- * of this machine: it would start much later, once the bot is back.
+ * Takes out of the queue what the other machine took over. On standby also what only this machine
+ * could run: it would start much later, once the bot is back.
  */
 export const dropQueuedRuns = Effect.fn("BotScheduledSync.dropQueuedRuns")(function* (input: {
   readonly id: EnvironmentId;
@@ -506,7 +515,7 @@ export const dropQueuedRuns = Effect.fn("BotScheduledSync.dropQueuedRuns")(funct
   for (const { run, message, key } of yield* readQueue(input.id)) {
     const stale =
       movedOn({ key, messageId: message.id }, input.takenRuns) ||
-      (input.onStandby && continuesLocalTurn(run));
+      (input.onStandby && belongsToThisMachine(run, message));
     if (!stale) continue;
     yield* threads.value.dispatch({
       type: "queued-run.cancel",
@@ -517,10 +526,7 @@ export const dropQueuedRuns = Effect.fn("BotScheduledSync.dropQueuedRuns")(funct
   }
 });
 
-/**
- * What waits in the bot's queue here and could run on the other machine as well. Files stay with
- * their message, and so does the output that a provider of this machine still holds.
- */
+/** What waits in the bot's queue here and could run on the other machine as well. Files stay here. */
 export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(function* (
   id: EnvironmentId,
 ) {
@@ -532,8 +538,7 @@ export const readBotPendingRuns = Effect.fn("BotScheduledSync.readPendingRuns")(
         sendable === null ||
         run.queueHeld === true ||
         message.attachments.length > 0 ||
-        continuesLocalTurn(run) ||
-        isBufferedProviderNotification(message)
+        belongsToThisMachine(run, message)
       ) {
         return [];
       }

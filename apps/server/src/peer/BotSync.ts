@@ -1344,33 +1344,43 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     }));
   });
 
-  /** The turn that runs here, once the commands that were under way on the bot's thread are done. */
-  const readActiveRun = commands.withLock(threadId, store.getThreadShell(threadId)).pipe(
-    Effect.map((shell) =>
-      shell === null || shell.activeRunId === null
-        ? null
-        : { runId: shell.activeRunId, projectId: shell.projectId },
-    ),
-    Effect.mapError(refused),
-  );
+  /** The bot's thread, once the commands that were under way on it are done. */
+  const readThread = commands
+    .withLock(threadId, store.getThreadShell(threadId))
+    .pipe(Effect.mapError(refused));
+  const isAtWork = Effect.map(readThread, (shell) => shell !== null && shell.activeRunId !== null);
 
-  const stopTurn = Effect.fn("BotSync.stopTurn")(function* () {
-    const active = yield* readActiveRun;
-    if (active === null || Option.isNone(optionalThreads)) return;
-    const nowMs = yield* Clock.currentTimeMillis;
-    yield* optionalThreads.value
-      .interruptThread({
-        projectId: active.projectId,
-        threadId,
-        commandId: CommandId.make(`bot-sync:stop:${active.runId}:${nowMs}`),
-        reason: RUN_STOPPED_ON_STANDBY_REASON,
-      })
-      .pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Bot sync could not stop the bot's turn", { reason: error._tag }),
-        ),
-      );
-  });
+  /** Stops the bot's turn. Without one, ends its processes: they could start a turn on their own. */
+  const stopBot = Effect.fn("BotSync.stopBot")(
+    function* () {
+      const shell = yield* readThread;
+      if (shell === null || Option.isNone(optionalThreads)) return;
+      const threads = optionalThreads.value;
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (shell.activeRunId !== null) {
+        yield* threads.interruptThread({
+          projectId: shell.projectId,
+          threadId,
+          commandId: CommandId.make(`bot-sync:stop:${shell.activeRunId}:${nowMs}`),
+          reason: RUN_STOPPED_ON_STANDBY_REASON,
+        });
+      } else {
+        const { providerSessions } = yield* store.getThreadRecords(threadId, ["providerSessions"]);
+        for (const session of providerSessions) {
+          yield* threads.dispatch({
+            type: "provider-session.detach",
+            commandId: CommandId.make(`bot-sync:end:${session.id}:${nowMs}`),
+            threadId,
+            providerSessionId: session.id,
+            reason: RUN_STOPPED_ON_STANDBY_REASON,
+          });
+        }
+      }
+    },
+    Effect.catch((error) =>
+      Effect.logWarning("Bot sync could not stop the bot", { reason: error._tag }),
+    ),
+  );
 
   const dropQueuedRuns = (input: Omit<Parameters<typeof ScheduledSync.dropQueuedRuns>[0], "id">) =>
     provideServices(ScheduledSync.dropQueuedRuns({ id, ...input })).pipe(
@@ -1388,7 +1398,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       const state = pairing && (yield* readState(pairing));
       if (state?.role === "standby") {
         yield* lease.setUntil(0);
-        yield* stopTurn();
+        yield* stopBot();
         yield* alignRoutines(false);
         yield* dropQueuedRuns({ takenRuns: [], onStandby: true });
         return;
@@ -1523,16 +1533,13 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     asked: { readonly by: "local" | "peer"; readonly epoch: number },
   ) {
     if (asked.by === "peer") {
-      yield* stopTurn();
+      yield* stopBot();
       // A stopped turn still writes its last words.
-      yield* readActiveRun.pipe(
-        Effect.repeat({
-          until: (active) => active === null,
-          schedule: Schedule.spaced("200 millis"),
-        }),
+      yield* isAtWork.pipe(
+        Effect.repeat({ while: (atWork) => atWork, schedule: Schedule.spaced("200 millis") }),
         Effect.timeoutOption("10 seconds"),
       );
-    } else if ((yield* readActiveRun) !== null) {
+    } else if (yield* isAtWork) {
       return yield* new Refused({ cause: 409 });
     }
     const failure = pairing.outbound.includes(pairing.peer)
@@ -1542,7 +1549,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       return yield* new Refused({ cause: failure === "HTTP 409" ? 409 : failure });
     }
     const isInLine =
-      failure === null && (yield* Ref.get(unfinished)) === null && (yield* readActiveRun) === null;
+      failure === null && (yield* Ref.get(unfinished)) === null && !(yield* isAtWork);
     return yield* changeRole(pairing, (current) =>
       Failover.withClaim(current, id, {
         epoch: Math.max(asked.epoch, current.epoch + 1),

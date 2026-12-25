@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeSqlite from "node:sqlite";
-import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
+import { makeProviderSession, makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -61,6 +61,7 @@ import {
   CommandId,
   MessageId,
   ProjectId,
+  ProviderSessionId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -74,6 +75,7 @@ import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contract
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
+  OrchestrationV2Command,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
@@ -453,6 +455,24 @@ const openPair = Effect.fn("test.openPair")(function* (
       },
     );
 
+    const session = makeProviderSession(ProviderSessionId.make(`session:${id}`), time.now());
+    const sessionEvent = { threadId, occurredAt: time.now() };
+    /** The provider's process, which can start a turn of its own. */
+    yield* sink.write({
+      events: [
+        {
+          ...sessionEvent,
+          id: EventId.make(`attached:${session.id}`),
+          type: "provider-session.attached",
+          payload: session,
+        },
+      ],
+    });
+    const hasProcess = Effect.map(
+      store.getThreadRecords(threadId, ["providerSessions"]),
+      ({ providerSessions }) => providerSessions.length > 0,
+    );
+
     const schedules = makeInMemoryScheduledTasks(isPrimary ? [botRoutine(id, projectId)] : []);
     /** How often the next calls fail. */
     const failing = { setEnabled: 0, upsert: 0, interrupt: 0 };
@@ -516,13 +536,27 @@ const openPair = Effect.fn("test.openPair")(function* (
           stopped.push(run.id);
           yield* endRun(run, "interrupted");
         }),
-      dispatch: (command: { readonly type: string; readonly runId: RunId }) =>
+      dispatch: (command: OrchestrationV2Command) =>
         Effect.gen(function* () {
-          const run = (yield* readRuns).find(({ id: runId }) => runId === command.runId);
-          if (command.type !== "queued-run.cancel" || run?.status !== "queued") {
-            return yield* Effect.die(`${command.type} of a ${run?.status} run`);
+          const runs = yield* readRuns;
+          if (command.type === "queued-run.cancel") {
+            const run = runs.find((candidate) => candidate.id === command.runId);
+            if (run?.status === "queued") return yield* endRun(run, "cancelled");
           }
-          yield* endRun(run, "cancelled");
+          if (command.type === "provider-session.detach" && !runs.some(isActive)) {
+            const { providerSessionId } = command;
+            return yield* sink.write({
+              events: [
+                {
+                  ...sessionEvent,
+                  id: EventId.make(command.commandId),
+                  type: "provider-session.detached",
+                  payload: { providerSessionId, detachedAt: time.now() },
+                },
+              ],
+            });
+          }
+          return yield* Effect.die(`unexpected ${command.type}`);
         }),
     };
     const startWaitingRun = Effect.gen(function* () {
@@ -600,6 +634,7 @@ const openPair = Effect.fn("test.openPair")(function* (
       before,
       failing,
       stopped,
+      hasProcess,
       addRun,
       endRun,
       turns,
@@ -1795,13 +1830,16 @@ it.live("only the machine that leads starts runs of the bot, also while the bot 
   }).pipe(Effect.provide(layerPair)),
 );
 
-it.live("a machine that is paired as the backup stops its turn", () =>
+it.live("a machine that is paired as the backup stops its turn and ends the bot's process", () =>
   Effect.gen(function* () {
     const { a: primary, b: backup, roles } = yield* openPair({ paired: false });
     const turn = yield* backup.addRun("Long work", { status: "running" });
     yield* primary.pairWith(backup.id);
     expect(yield* roles).toEqual(["primary", "standby"]);
     expect(backup.stopped).toEqual([turn.id]);
+    yield* backup.check;
+    yield* backup.check;
+    expect([yield* primary.hasProcess, yield* backup.hasProcess]).toEqual([true, false]);
   }).pipe(Effect.provide(layerPair)),
 );
 
@@ -1909,6 +1947,23 @@ it.live.each(["both", "a-to-b", "b-to-a"] as const)(
         status: "queued",
         restartContinuationOfRunId: RunId.make("local:cut"),
       });
+      yield* backup.addRun("", {
+        status: "queued",
+        manualContinuationOfRunId: RunId.make("local:cut"),
+      });
+      yield* backup.addRun(
+        "Background task completed.",
+        { status: "queued" },
+        {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "completed",
+            summary: "Build finished",
+          },
+        },
+      );
       yield* settle();
 
       expect(yield* main.turns).toEqual(["Water the plants: running"]);
@@ -1918,6 +1973,8 @@ it.live.each(["both", "a-to-b", "b-to-a"] as const)(
         "Water the plants: cancelled",
         "Read this: queued",
         "Go on: cancelled",
+        ": cancelled",
+        "Background task completed.: cancelled",
       ]);
     }).pipe(Effect.provide(layerPair)),
 );
