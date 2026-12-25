@@ -66,6 +66,7 @@ export function BotMachineMenuItems({
         <>
           <MenuSeparator />
           <MenuCheckboxItem
+            variant="icon"
             checked={followsRunningMachine}
             onCheckedChange={(follows) =>
               void updateClientSettings(
@@ -73,7 +74,7 @@ export function BotMachineMenuItems({
               )
             }
           >
-            <span className={cn(compact && "text-xs")}>{gt`Follow the running bot`}</span>
+            <span className={compact ? "text-xs" : "ps-0.5"}>{gt`Follow the running bot`}</span>
           </MenuCheckboxItem>
         </>
       ) : null}
