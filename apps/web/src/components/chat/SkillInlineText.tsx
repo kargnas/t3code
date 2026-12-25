@@ -7,14 +7,17 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { T, useGT } from "gt-react";
-import { Children, cloneElement, isValidElement, type ReactNode } from "react";
+import { MousePointerClickIcon } from "lucide-react";
+import { Children, cloneElement, isValidElement, type ReactNode, useReducer } from "react";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 
 import { useRightPanelStore } from "~/rightPanelStore";
 import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
+import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipPopover } from "../contextChipParts";
 import { Button } from "../ui/button";
 import { PopoverClose } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ModelMentionChip } from "./ModelMentionChip";
 
 function SkillInlineText(props: {
@@ -153,6 +156,70 @@ export function SkillChipPopover(props: {
         ) : null}
       </div>
     </ContextChipPopover>
+  );
+}
+
+export function ComposerSkillChip(props: {
+  label: string;
+  description: string | null | undefined;
+  onViewInstructions: (() => void) | undefined;
+  onConvertToText: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const [mountKey, remountToCloseTooltip] = useReducer((key: number) => key + 1, 0);
+  const { label, description, onViewInstructions, onConvertToText } = props;
+  return (
+    <SharedTooltipTrigger
+      key={mountKey}
+      render={
+        <ContextChip
+          kind="skill"
+          {...(onConvertToText
+            ? {
+                render: <button type="button" />,
+                onClick: onConvertToText,
+                "aria-label": gt`Skill ${{ label }}. Turn into plain text`,
+              }
+            : { tabIndex: 0, "aria-label": gt`Skill ${{ label }}` })}
+          // Otherwise the press selects the chip in ProseMirror, and the editor loses its caret.
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <SkillChipIcon />
+          <ContextChipLabel>{label}</ContextChipLabel>
+        </ContextChip>
+      }
+      className="w-80 max-w-[calc(100vw-2rem)] text-left *:flex-1"
+      label={
+        <div className="flex max-h-[calc(var(--available-height)-0.5rem-2px)] flex-col gap-2 py-1">
+          <p className="font-medium">{label}</p>
+          <p className="line-clamp-6 text-muted-foreground">
+            {description || gt`No description is available for this skill.`}
+          </p>
+          {onConvertToText || onViewInstructions ? (
+            <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
+              {onConvertToText ? (
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <MousePointerClickIcon aria-hidden className="size-3.5 shrink-0" />
+                  <T>Click to turn into plain text</T>
+                </span>
+              ) : null}
+              {onViewInstructions ? (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    remountToCloseTooltip();
+                    onViewInstructions();
+                  }}
+                >
+                  <T>View instructions</T>
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      }
+    />
   );
 }
 

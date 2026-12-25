@@ -22,7 +22,7 @@ import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -544,6 +544,41 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
   });
   expect(editor.state.doc.textContent).toBe(value.replace("$babysit", ""));
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+});
+
+it.each([
+  { name: "a click", press: (chip: Locator) => userEvent.click(chip) },
+  {
+    name: "Enter on the focused chip",
+    press: async (chip: Locator) => {
+      await act(async () => (chip.element() as HTMLElement).focus());
+      await userEvent.keyboard("{Enter}");
+    },
+  },
+])("turns a skill chip into plain text on $name", async ({ press }) => {
+  const value = "Use $babysit then $review on this branch";
+  await using screen = await mountEditor(value, true, [babysit, { ...babysit, name: "review" }]);
+  const { editor } = screen;
+  const first = screen.getByRole("button", { name: "Skill babysit. Turn into plain text" });
+  const second = screen.getByRole("button", { name: "Skill review. Turn into plain text" });
+  const undo = isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}";
+  const textWithOnePositionPerChip = "Use _ then _ on this";
+  await focusAt(editor, textWithOnePositionPerChip.length + 1);
+
+  await press(first);
+  await userEvent.keyboard("!");
+  await vi.waitFor(() =>
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "Use babysit then $review on this! branch",
+    ),
+  );
+  await expect.element(first).not.toBeInTheDocument();
+  await expect.element(second).toBeVisible();
+
+  await userEvent.keyboard(undo);
+  await userEvent.keyboard(undo);
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(value));
+  await expect.element(first).toBeVisible();
 });
 
 // regression: #25180 Tiptap's paste rules styled the pasted text a second time
