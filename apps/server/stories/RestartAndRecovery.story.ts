@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts";
+
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
@@ -28,6 +30,25 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       );
     },
   );
+
+  it.effect("continues an interrupted turn on the model set while it ran", () => {
+    const picked = { instanceId: ProviderInstanceId.make("codex"), model: "alt-model" };
+    const t1 = Thread.ref("restart-later-pick");
+    return autoContinueStory(
+      Story.runningTurn(t1, "refactor parser"),
+      Story.when(Thread.setModel(t1, picked)),
+      Story.call(autoContinueStory.providers.codex.applyModelSelection, { threadId: t1 }),
+      Story.succeed(autoContinueStory.providers.codex.applyModelSelection),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          { run: p.runs.at(-1)?.modelSelection, thread: p.thread.modelSelection },
+          { run: picked, thread: picked },
+        );
+      }),
+    );
+  });
 
   it.effect("cancels an interrupted turn without continuing when continuation is disabled", () => {
     const t1 = Thread.ref("restart-disabled");

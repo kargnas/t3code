@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- node:sqlite and node:fs/promises are used to exercise real WAL SQLite snapshots and file permissions in isolated temp directories.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
-import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
+import { makeRun, runEvent, TEST_MODEL_SELECTION } from "../../testkit/PersistenceFixtures.ts";
 import {
   BOT_SQLITE_PATH,
   BOT_SYNC_CANDIDATES_ROUTE,
@@ -935,6 +935,10 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
       ordinal: 1,
       status: "queued",
       userMessageId: MessageId.make("msg-q1"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "model-at-queue-time",
+      },
     });
     const secretRun = makeRun(threadId, RunId.make("run-q2"), now, {
       ordinal: 2,
@@ -961,6 +965,7 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
             streaming: false,
             createdBy: "user",
             creationSource: "web",
+            followsThreadSelection: true,
             createdAt: now,
             updatedAt: now,
           },
@@ -994,6 +999,7 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
     );
     expect(pendingRuns).toHaveLength(1);
     expect(pendingRuns[0]!.text).toBe("Continue deployment checklist");
+    expect(pendingRuns[0]!.modelSelection).toEqual(TEST_MODEL_SELECTION);
     expect(Option.isSome(Option.some(pendingRuns[0]!.key))).toBe(true);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -728,6 +728,29 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  it.effect("requeues an unread steer on the model set while it waited", () => {
+    const picked = { instanceId: ProviderInstanceId.make("codex"), model: "alt-model" };
+    const t = Thread.ref("unread-steer-later-pick");
+    return story(
+      Story.runningTurn(t, "first"),
+      Story.when(Thread.steer(t, "update")),
+      Story.call(Provider.steerTurn, { threadId: t }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+      Story.when(Thread.setModel(t, picked)),
+      Story.call(story.providers.codex.applyModelSelection, { threadId: t }),
+      Story.succeed(story.providers.codex.applyModelSelection),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /update$/),
+      Story.projection(t, (p) => {
+        assert.deepEqual(
+          { run: p.runs.at(-1)?.modelSelection, thread: p.thread.modelSelection },
+          { run: picked, thread: picked },
+        );
+      }),
+    );
+  });
+
   it.effect("a linked agent's queued command only holds back its own auto sends", () => {
     const target = Thread.ref("target");
     const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
