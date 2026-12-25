@@ -190,8 +190,8 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
   const gitPushAge = formatAgeLabel(gt, status.lastGitPushAt, serverNowMs);
   const localLabel = labelOf(environmentId);
   const peerName = labelOf(status.peerEnvironmentId, status.peerLabel);
-  const primaryName = labelOf(status.primaryEnvironmentId);
-  const preferredPrimaryName = labelOf(status.preferredPrimaryId);
+  const primaryName = labelOf(status.primaryEnvironmentId, status.peerLabel);
+  const preferredPrimaryName = labelOf(status.preferredPrimaryId, status.peerLabel);
 
   const triggerLabel = (() => {
     if (switching) return gt`Moving bot…`;

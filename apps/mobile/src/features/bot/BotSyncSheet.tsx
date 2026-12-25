@@ -369,8 +369,10 @@ export function BotSyncSheet(props: {
     gt`Second machine`;
 
   const peerName = status ? labelOf(status.peerEnvironmentId, status.peerLabel) : gt`Unknown`;
-  const primaryName = status ? labelOf(status.primaryEnvironmentId) : gt`Unknown`;
-  const preferredPrimaryName = status ? labelOf(status.preferredPrimaryId) : gt`Unknown`;
+  const primaryName = status ? labelOf(status.primaryEnvironmentId, status.peerLabel) : gt`Unknown`;
+  const preferredPrimaryName = status
+    ? labelOf(status.preferredPrimaryId, status.peerLabel)
+    : gt`Unknown`;
   const primaryIsLocal = status?.role === "primary";
   const standbyIsLocal = !primaryIsLocal;
   const standbyName = primaryIsLocal ? peerName : localLabel;
