@@ -549,10 +549,10 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
 it.each([
   { name: "a click", press: (chip: Locator) => userEvent.click(chip) },
   {
-    name: "Enter on the focused chip",
+    name: "a held Enter on the focused chip",
     press: async (chip: Locator) => {
       await act(async () => (chip.element() as HTMLElement).focus());
-      await userEvent.keyboard("{Enter}");
+      await userEvent.keyboard("{Enter>3/}");
     },
   },
 ])("turns a skill chip into plain text on $name", async ({ press }) => {

@@ -183,6 +183,13 @@ export function ComposerSkillChip(props: {
             : { tabIndex: 0, "aria-label": gt`Skill ${{ label }}` })}
           // Otherwise the press selects the chip in ProseMirror, and the editor loses its caret.
           onMouseDown={(event) => event.preventDefault()}
+          // A button clicks when Enter goes down, and a held Enter would repeat into the editor.
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault();
+          }}
+          onKeyUp={(event) => {
+            if (event.key === "Enter") onConvertToText?.();
+          }}
         >
           <SkillChipIcon />
           <ContextChipLabel>{label}</ContextChipLabel>
