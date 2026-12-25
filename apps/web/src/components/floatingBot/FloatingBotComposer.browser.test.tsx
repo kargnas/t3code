@@ -34,7 +34,7 @@ import {
 } from "~/lib/floatingBotSpring";
 import { isMacPlatform } from "~/lib/utils";
 import {
-  botEnvironmentIdsAtom,
+  botMachinesAtom,
   botTargetAtom,
   botWorkspaceRootAtom,
   floatingBotOutbox,
@@ -1500,14 +1500,16 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
         environmentId: ENVIRONMENT_ID,
         threadId: BOT_THREAD_ID,
       }),
-      Atom.initialValue(botEnvironmentIdsAtom, [ENVIRONMENT_ID]),
+      Atom.initialValue(botMachinesAtom, [
+        { environmentId: ENVIRONMENT_ID, state: null, paired: false, selectable: true },
+      ]),
       Atom.initialValue(botWorkspaceRootAtom(ENVIRONMENT_ID), "/bot"),
     ],
   });
   registry.mount(providersByEnvironmentIgnoringCheckedAtAtom);
   registry.mount(primaryServerKeybindingsAtom);
   registry.mount(botTargetAtom);
-  registry.mount(botEnvironmentIdsAtom);
+  registry.mount(botMachinesAtom);
   registry.mount(botWorkspaceRootAtom(ENVIRONMENT_ID));
   stack.defer(() => registry.dispose());
 
@@ -2146,14 +2148,16 @@ it("dims only the conversation history when the desktop floating bot loses focus
         environmentId: ENVIRONMENT_ID,
         threadId: BOT_THREAD_ID,
       }),
-      Atom.initialValue(botEnvironmentIdsAtom, [ENVIRONMENT_ID]),
+      Atom.initialValue(botMachinesAtom, [
+        { environmentId: ENVIRONMENT_ID, state: null, paired: false, selectable: true },
+      ]),
       Atom.initialValue(botWorkspaceRootAtom(ENVIRONMENT_ID), "/bot"),
     ],
   });
   registry.mount(providersByEnvironmentIgnoringCheckedAtAtom);
   registry.mount(primaryServerKeybindingsAtom);
   registry.mount(botTargetAtom);
-  registry.mount(botEnvironmentIdsAtom);
+  registry.mount(botMachinesAtom);
   registry.mount(botWorkspaceRootAtom(ENVIRONMENT_ID));
   stack.defer(() => registry.dispose());
 

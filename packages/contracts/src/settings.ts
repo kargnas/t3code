@@ -708,6 +708,11 @@ export const ClientSettingsSchema = Schema.Struct({
   botEnvironmentId: Schema.NullOr(EnvironmentId).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /**
+   * A paired machine that runs the bot is shown in place of `botEnvironmentId`. Picking a machine
+   * turns this off, so the picked one stays until its connection is lost.
+   */
+  botFollowsRunningMachine: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The bot pane shows what the user wrote and what the bot sent them, without the run's steps. */
   botCleanView: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** This device's telemetry choice. Unreadable values decode as `off`, never as the default. */
