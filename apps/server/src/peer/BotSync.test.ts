@@ -1893,7 +1893,7 @@ it.live.each(["both", "a-to-b", "b-to-a"] as const)(
       const { a: main, b: backup, settle } = yield* openPair({ links });
       yield* backup.addRun(
         "Water the plants",
-        { status: "queued" },
+        { status: "queued", freshContext: true },
         { followsThreadSelection: true },
       );
       yield* backup.addRun(
@@ -1913,6 +1913,7 @@ it.live.each(["both", "a-to-b", "b-to-a"] as const)(
 
       expect(yield* main.turns).toEqual(["Water the plants: running"]);
       expect(main.sent()[0]).not.toHaveProperty("modelSelection");
+      expect(main.sent()[0]).toMatchObject({ freshContext: true });
       expect(yield* backup.turns).toEqual([
         "Water the plants: cancelled",
         "Read this: queued",

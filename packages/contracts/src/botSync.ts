@@ -122,6 +122,8 @@ export const BotPendingRun = Schema.Struct({
   modelSelection: ModelSelection,
   /** The message picked no model, so it runs on the one of the thread it is sent to. */
   followsThreadSelection: Schema.optionalKey(Schema.Literal(true)),
+  /** The message starts a new session. */
+  freshContext: Schema.optionalKey(Schema.Literal(true)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
 });
