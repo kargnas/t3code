@@ -4406,17 +4406,13 @@ export default function Sidebar({
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      // Settled lists a group's threads as its own one-line rows, which end with the time.
-                      const outlineRow = outline !== undefined && section !== "settled";
-                      const rowVariant = outlineRow
-                        ? "outline"
-                        : folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                      const rowVariant = folderRow
+                        ? folderRowsMultiline
+                          ? "folder-multiline"
+                          : "folder"
+                        : isCard
+                          ? "card"
+                          : "slim";
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -4475,9 +4471,7 @@ export default function Sidebar({
                           }
                           sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
                           snoozedUntil={
-                            section === "snoozed" && !outline?.sharedWakeAt
-                              ? (thread.snoozedUntil ?? null)
-                              : null
+                            section === "snoozed" ? (thread.snoozedUntil ?? null) : null
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                           isActive={shownRowThreadKey === threadKey}
