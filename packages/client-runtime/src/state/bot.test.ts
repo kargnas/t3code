@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createBotEnvironmentIdsAtom,
+  createBotTargetAtom,
   createBotWorkspaceRootAtom,
   createConnectedEnvironmentIdsAtom,
   createPairedBotPeersAtom,
@@ -1198,5 +1199,49 @@ describe("shared paired bot state atom factories", () => {
     registry.set(connByEnv.get(mbp4)!, AsyncResult.success({ phase: "connected" }));
     expect(registry.get(connectedAtom)).toBe(connectedFirst);
     expect(registry.get(workSourcesAtom(target))).toBe(workFirst);
+  });
+
+  it("shows the machine the user picked, also after its peer took over the bot", () => {
+    const registry = AtomRegistry.make();
+    const syncStatus = (environmentId: EnvironmentId, role: "primary" | "standby", epoch: number) =>
+      ({
+        enabled: true,
+        environmentId,
+        peerEnvironmentId: environmentId === mbp3 ? mbp4 : mbp3,
+        preferredPrimaryId: mbp4,
+        role,
+        epoch,
+      }) as unknown as BotSyncStatus;
+    // Seen on 2026-12-25: both machines report that they run the bot.
+    const statusByEnv = new Map([
+      [mbp3, Atom.make<BotSyncStatus | null>(syncStatus(mbp3, "primary", 14))],
+      [mbp4, Atom.make<BotSyncStatus | null>(syncStatus(mbp4, "primary", 13))],
+    ]);
+    const chosenAtom = Atom.make<EnvironmentId | null>(null);
+    const targetAtom = createBotTargetAtom({
+      catalogValueAtom: Atom.make({
+        entries: new Map([
+          [mbp3, { enabled: true, target: { _tag: "BearerConnectionTarget" } }],
+          [mbp4, { enabled: true, target: { _tag: "PrimaryConnectionTarget" } }],
+        ]),
+      } as unknown as EnvironmentCatalogState),
+      serverConfigValueAtom: Atom.family((id: EnvironmentId) =>
+        Atom.make({ bot: { threadId: botThreadId(id), workspaceRoot: "/bot" } }),
+      ),
+      connectionStateAtom: Atom.family(() =>
+        Atom.make(AsyncResult.success({ phase: "connected" })),
+      ),
+      botSyncStatusValueAtom: (id) => statusByEnv.get(id)!,
+      botEnvironmentIdAtom: chosenAtom,
+    });
+    registry.mount(targetAtom);
+    const shown = () => registry.get(targetAtom)?.environmentId;
+
+    expect(shown()).toBe(mbp3);
+    registry.set(chosenAtom, mbp4);
+    expect(shown()).toBe(mbp4);
+    // The next status read: mbp4 has stepped down.
+    registry.set(statusByEnv.get(mbp4)!, syncStatus(mbp4, "standby", 14));
+    expect(shown()).toBe(mbp4);
   });
 });
