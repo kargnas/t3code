@@ -3,9 +3,10 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { useNavigate } from "@tanstack/react-router";
-import type { MouseEvent } from "react";
+import { type MouseEvent, use } from "react";
 
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
+import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects } from "../state/entities";
@@ -31,10 +32,11 @@ export function useOpenIssueLink(
   trackers?: IssueTrackerConnectionList,
 ) => boolean {
   const navigate = useNavigate();
+  const hasPanel = use(SideThreadPanelContext);
   return (event, targetUrl, targetEnvironmentId, trackers) => {
     // Shift and Alt keep their browser meaning (new window, download), as on commit links.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
-    const resolvedPanelRef = panelRef ?? threadRef;
+    const resolvedPanelRef = panelRef ?? (hasPanel ? threadRef : ISSUES_PANEL_REF);
     // A list page's panel ref is a placeholder, not an environment; the link names its own.
     const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
     if (resolvedPanelRef === undefined || environmentId === undefined) return false;

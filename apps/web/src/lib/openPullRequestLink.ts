@@ -5,7 +5,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { type MouseEvent } from "react";
+import { type MouseEvent, use } from "react";
 import { useMessages, msg } from "gt-react";
 
 import {
@@ -18,6 +18,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
 import { useClientSettings } from "../hooks/useSettings";
+import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 
 import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
@@ -110,10 +111,12 @@ export function useOpenChangeRequestLink(
     refresh: true,
   });
   const openLink = useOpenLink(threadRef);
+  const hasPanel = use(SideThreadPanelContext);
   return (event, targetUrl, targetThreadRef, targetEnvironmentId, onCommitUnavailable) => {
     if (!openInApp || shouldOpenPullRequestExternally(event)) return false;
     const clickedThreadRef = targetThreadRef ?? threadRef;
-    const resolvedThreadRef = clickedThreadRef ? rightPanelHostRef(clickedThreadRef) : undefined;
+    const resolvedThreadRef =
+      clickedThreadRef && hasPanel ? rightPanelHostRef(clickedThreadRef) : undefined;
     const resolvedPanelRef = panelRef ?? resolvedThreadRef;
     const openPullRequest = () => {
       const target = pullRequestLinkPanelTarget({
