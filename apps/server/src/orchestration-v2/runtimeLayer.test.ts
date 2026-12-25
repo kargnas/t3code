@@ -52,10 +52,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2RuntimeRequest,
+import {
+  RUN_STOPPED_ON_STANDBY_REASON,
+  type OrchestrationV2Run,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
@@ -4654,7 +4655,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const lease = yield* BotLease.BotLease;
       const threadId = botThreadId(EnvironmentId.make("lease-steer"));
       const thread = yield* queueTestThread(threadId);
-      const stopWithUnread = Effect.fnUntraced(function* (key: string, leaseUntil: number) {
+      const stopWithUnread = Effect.fnUntraced(function* (key: string, reason?: string) {
+        yield* lease.setUntil(Infinity);
         yield* thread.send(key, "user", true);
         const run = yield* thread.runFor(key);
         const now = yield* DateTime.now;
@@ -4708,12 +4710,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
           ],
         });
-        yield* lease.setUntil(leaseUntil);
+        yield* lease.setUntil(0);
         yield* orchestrator.dispatch({
           type: "run.interrupt",
           commandId: CommandId.make(`${threadId}:stop:${key}`),
           threadId,
           runId: run.id,
+          reason,
         });
         yield* thread.end(key, "completed", "", { status: "interrupted" });
         const outcome = yield* eventSink.stream({ threadId, afterSequence: 0 }).pipe(
@@ -4730,8 +4733,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         return Option.getOrThrow(outcome);
       });
 
-      assert.equal(yield* stopWithUnread("stopped", Infinity), "cancelled");
-      assert.equal(yield* stopWithUnread("moved", 0), "queued");
+      assert.equal(yield* stopWithUnread("stopped"), "cancelled");
+      assert.equal(yield* stopWithUnread("moved", RUN_STOPPED_ON_STANDBY_REASON), "queued");
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

@@ -75,6 +75,7 @@ import {
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
+  RUN_STOPPED_ON_STANDBY_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2ArchiveOlderThreadsTarget,
 } from "@t3tools/contracts/orchestrationV2";
@@ -4591,11 +4592,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
-  /** Not when the bot moves to another machine: its turn is stopped, and what waits goes along. */
+  /** A move of the bot to another machine stops its turn too, but takes along what waits. */
   const stopDropsSteers = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
-    return (
-      !(yield* botLease.isOver(threadId)) &&
-      (yield* projectionStore.hasRunInterruptRequest(threadId, runId))
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["run_interrupt_request"],
+      turnItemStatuses: ["completed"],
+      turnItemRunIds: [runId],
+    });
+    return turnItems.some(
+      (item) =>
+        item.type === "run_interrupt_request" && item.message !== RUN_STOPPED_ON_STANDBY_REASON,
     );
   });
 
