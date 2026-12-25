@@ -451,7 +451,8 @@ export function reconcile(
       if (r) next.set(path, r.hash);
       continue;
     }
-    const bothChanged = l && r && l.hash !== previous && r.hash !== previous;
+    const isSameText = l?.hash === r?.hash;
+    const bothChanged = l && r && !isSameText && l.hash !== previous && r.hash !== previous;
     if (bothChanged && isProseDocument(path)) {
       const lost = keep === "local" ? r : l;
       const copy: BotChange = {
@@ -462,7 +463,12 @@ export function reconcile(
       push.push(copy);
       pull.push(copy);
     }
-    if (r?.hash === previous || (!r && l?.hash !== previous) || (bothChanged && keep === "local")) {
+    // Nothing tells which machine changed the permission of a file, so it follows `keep` as well.
+    const localStays =
+      isSameText || bothChanged
+        ? keep === "local"
+        : r?.hash === previous || (!r && l?.hash !== previous);
+    if (localStays) {
       push.push({
         path,
         expected: r?.hash ?? null,

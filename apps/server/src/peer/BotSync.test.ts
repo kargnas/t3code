@@ -1593,11 +1593,13 @@ it.live.each(["both", "a-to-b", "b-to-a"] as const)(
   (links) =>
     Effect.gen(function* () {
       const { a: old, b: next, roles, time, settle } = yield* openPair({ links });
-      const files = ["both.json", "both.md", "old.json", "new.json"];
+      const fs = yield* FileSystem.FileSystem;
+      const files = ["both.json", "both.md", "old.json", "new.json", "run.sh"];
       yield* Effect.forEach(files, (name) => old.write(name, "before"));
       yield* settle(1);
       yield* Effect.forEach([old, next], (host) => host.setPluggedIn(false));
       yield* next.move(takeOver);
+      yield* fs.chmod(next.bot.file("run.sh"), 0o755);
       yield* Effect.forEach(["both.json", "both.md", "old.json"], (name) => old.write(name, "old"));
       yield* Effect.forEach(["both.json", "both.md", "new.json"], (name) =>
         next.write(name, "new"),
@@ -1617,8 +1619,10 @@ it.live.each(["both", "a-to-b", "b-to-a"] as const)(
           "new",
           "old",
           "new",
+          "before",
           "old",
         ]);
+        expect((yield* fs.stat(host.bot.file("run.sh"))).mode & 0o100).toBe(0o100);
         expect((yield* host.status).diverged).toBe(false);
       }
     }).pipe(Effect.provide(layerPair)),
