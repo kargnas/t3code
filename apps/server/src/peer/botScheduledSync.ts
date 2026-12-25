@@ -94,7 +94,6 @@ function toUpsertSchedule(schedule: ScheduledTask["schedule"]): ScheduledTaskUps
 export const exportBotScheduledTasks = Effect.fn("BotScheduledSync.export")(function* (input: {
   readonly id: EnvironmentId;
   readonly stateDir: string;
-  readonly isPrimary: boolean;
 }) {
   const scheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   if (scheduled._tag === "None") return [] as BotScheduledTaskSyncEntry[];
@@ -148,8 +147,7 @@ export const exportBotScheduledTasks = Effect.fn("BotScheduledSync.export")(func
 
   for (const [taskId, meta] of Object.entries(ledger)) {
     if (seenIds.has(taskId)) continue;
-    const deletedAt = meta.deletedAt ?? (input.isPrimary ? nowIso : null);
-    if (deletedAt === null) continue;
+    const deletedAt = meta.deletedAt ?? nowIso;
     if (meta.deletedAt === null) {
       ledger[taskId] = { ...meta, deletedAt, updatedAt: nowIso };
       ledgerChanged = true;

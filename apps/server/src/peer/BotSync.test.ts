@@ -1568,9 +1568,13 @@ it.live.each(["both", "b-to-a"] as const)(
       const fs = yield* FileSystem.FileSystem;
       yield* old.write("TODO.json", "synced");
       yield* old.write("run.sh", "#!/bin/sh");
+      const removed = ScheduledTaskId.make("scheduled-task:removed");
+      old.tasks.set(removed, botRoutine(old.id, old.projectId, { id: removed }));
       yield* settle(1);
+      expect(next.tasks.has(removed)).toBe(true);
       yield* old.write("TODO.json", "newest");
       yield* fs.chmod(old.bot.file("run.sh"), 0o755);
+      old.tasks.delete(removed);
       for (const task of old.tasks.values()) old.tasks.set(task.id, { ...task, prompt: "newest" });
       yield* next.move(runHere);
       yield* settle();

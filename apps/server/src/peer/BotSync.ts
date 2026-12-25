@@ -652,11 +652,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
             )
           : localSqliteDigest;
     const scheduledTasks = yield* provideReplicaCore(
-      ScheduledSync.exportBotScheduledTasks({
-        id,
-        stateDir: dir,
-        isPrimary,
-      }),
+      ScheduledSync.exportBotScheduledTasks({ id, stateDir: dir }),
     );
     const localWork = yield* provideReplicaCore(
       WorkSync.exportLocalBotWorkSnapshot({ id, label: localLabel }),
@@ -757,11 +753,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
     );
     const localTasks = yield* provideReplicaCore(
-      ScheduledSync.exportBotScheduledTasks({
-        id,
-        stateDir: dir,
-        isPrimary,
-      }),
+      ScheduledSync.exportBotScheduledTasks({ id, stateDir: dir }),
     );
     const localWork = yield* provideReplicaCore(
       WorkSync.exportLocalBotWorkSnapshot({ id, label: localLabel }),
