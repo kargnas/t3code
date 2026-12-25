@@ -24,6 +24,13 @@ it.each<[string, ReadonlyArray<readonly [label: string, url: string]>]>([
       ["작업", "t3-thread://v2/env-1/thread-2"],
     ],
   ],
+  [
+    "„https://example.com/a“ gesendet, «https://example.com/b», espera",
+    [
+      ["https://example.com/a", "https://example.com/a"],
+      ["https://example.com/b", "https://example.com/b"],
+    ],
+  ],
   ["[주의: https://example.com/in] 확인", [["https://example.com/in", "https://example.com/in"]]],
   ["https://example.com/k/ab_ 확인", [["https://example.com/k/ab_", "https://example.com/k/ab_"]]],
   ["주소는 `https://example.com/a`를 보세요", [["https://example.com/a", "https://example.com/a"]]],

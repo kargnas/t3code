@@ -1383,13 +1383,13 @@ export function bareUrlText(text: string): string {
   let parentheses = 0;
   let brackets = 0;
   let end = text.length;
-  for (const match of text.matchAll(/[()[\]"”]|['’](?=[가-힣]|$)/gu)) {
+  for (const match of text.matchAll(/[()[\]"“”«»]|['’](?=[가-힣]|$)/gu)) {
     const char = match[0];
     if (char === "(") parentheses++;
     if (char === "[") brackets++;
     if (char === ")") parentheses--;
     if (char === "]") brackets--;
-    if (parentheses < 0 || brackets < 0 || /["”'’]/.test(char)) {
+    if (parentheses < 0 || brackets < 0 || /["“”«»'’]/.test(char)) {
       end = match.index;
       break;
     }
