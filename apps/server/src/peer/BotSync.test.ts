@@ -1919,6 +1919,7 @@ it.live("a move to the backup takes along what waits by then, not what waited be
     const busy = yield* main.addRun("busy", { status: "running" });
     const removed = yield* main.addRun("removed", { status: "queued" });
     yield* main.check;
+    expect((yield* Effect.flip(main.move(moveToBackup))).cause).toMatch(/^the bot is working/);
     yield* main.endRun(busy, "interrupted");
     yield* main.endRun(removed, "cancelled");
     yield* main.addRun("waiting", { status: "queued" });

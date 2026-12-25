@@ -1526,13 +1526,16 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         Effect.timeoutOption("10 seconds"),
       );
     } else if (yield* isAtWork) {
-      return yield* new Refused({ cause: 409 });
+      return yield* new Refused({ cause: "the bot is working; move it once its turn has ended" });
     }
     const failure = pairing.outbound.includes(pairing.peer)
       ? yield* syncWithPeer(pairing)
       : "no link to the other machine";
     if (failure !== null && asked.by === "local") {
-      return yield* new Refused({ cause: failure === "HTTP 409" ? 409 : failure });
+      const isBusy = failure === "HTTP 409";
+      return yield* new Refused({
+        cause: isBusy ? "the other machine is busy; try again in a moment" : failure,
+      });
     }
     const isInLine =
       failure === null && (yield* Ref.get(unfinished)) === null && !(yield* isAtWork);
