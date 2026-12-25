@@ -10,6 +10,7 @@ export interface ListRowContentProps {
   /** Drawn in the icon column for marks a single symbol can't express. */
   readonly leading?: ReactNode;
   readonly label: string;
+  readonly labelContent?: ReactNode;
   readonly description?: string;
   /** Why the row's last action failed, in the failure color. */
   readonly problem?: string | undefined;
@@ -25,6 +26,7 @@ export function ListRowLayout({
   icon,
   leading,
   label,
+  labelContent,
   description,
   problem,
   detail,
@@ -62,7 +64,7 @@ export function ListRowLayout({
           textRole="body"
           className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
         >
-          {label}
+          {labelContent ?? label}
         </AppText>
         {description ? (
           <AppText

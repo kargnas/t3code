@@ -169,6 +169,7 @@ import type { ExistingThreadSettingsRouteParams } from "../threads/ThreadSetting
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
+import { useBotQuestionLinks } from "./BotQuestionLinks";
 import {
   ClosedBotQuestionRow,
   PendingBotQuestionRow,
@@ -2480,6 +2481,7 @@ function BotQuestionsPage(props: {
   const botRef = scopeThreadRef(environmentId, props.threadId);
   const pending = groups?.pending ?? [];
   const answers = useBotQuestionAnswers({ botRef, botShell, pending });
+  const links = useBotQuestionLinks(botRef);
   const [closedShown, setClosedShown] = useState(0);
   // The drawer stays open while the message is looked up, so a miss shows under its question.
   const [locating, setLocating] = useState<string | null>(null);
@@ -2528,6 +2530,7 @@ function BotQuestionsPage(props: {
         <PendingBotQuestionRow
           question={question}
           answers={answers}
+          links={links}
           messageLink={showMessageOf(question)}
         />,
       );
@@ -2549,7 +2552,11 @@ function BotQuestionsPage(props: {
     for (const question of closed.slice(0, closedShown)) {
       add(
         `closed-question:${botQuestionKey(question)}`,
-        <ClosedBotQuestionRow question={question} messageLink={showMessageOf(question)} />,
+        <ClosedBotQuestionRow
+          question={question}
+          links={links}
+          messageLink={showMessageOf(question)}
+        />,
       );
     }
     const hidden = closed.length - closedShown;
@@ -2601,6 +2608,7 @@ function BotQuestionsPage(props: {
       }
     >
       {rows}
+      {links.preview}
     </BotWorkPage>
   );
 }

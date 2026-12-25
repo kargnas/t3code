@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -10,6 +10,7 @@ import { RowPressable } from "./RowPressable";
 
 export function ListChoiceRow(props: {
   readonly label: string;
+  readonly labelContent?: ReactNode;
   readonly leading?: ReactNode;
   readonly description?: string;
   readonly meta?: ReactNode;
@@ -21,6 +22,8 @@ export function ListChoiceRow(props: {
   /** Drawn as disabled while it can still be pressed. */
   readonly dimmed?: boolean;
   readonly onPress: () => void;
+  readonly accessibilityActions?: ComponentProps<typeof RowPressable>["accessibilityActions"];
+  readonly onAccessibilityAction?: ComponentProps<typeof RowPressable>["onAccessibilityAction"];
 }) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   return (
@@ -29,6 +32,8 @@ export function ListChoiceRow(props: {
       accessibilityLabel={props.label}
       accessibilityHint={props.description}
       accessibilityState={{ checked: props.selected, disabled: Boolean(props.disabled) }}
+      accessibilityActions={props.accessibilityActions}
+      onAccessibilityAction={props.onAccessibilityAction}
       disabled={props.disabled}
       onPress={props.onPress}
       android_ripple={{ color: rippleStyle.backgroundColor }}
@@ -38,6 +43,7 @@ export function ListChoiceRow(props: {
     >
       <ListRowLayout
         label={props.label}
+        labelContent={props.labelContent}
         leading={props.leading}
         description={props.description}
         meta={props.meta}
