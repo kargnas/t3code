@@ -283,11 +283,13 @@ export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
       aria-hidden={!open || undefined}
       className={cn(
         "flex min-h-0 w-92 max-w-full shrink-0 flex-col border-l",
-        // Closed, it keeps its size, so its contents keep their layout, and lies over the chat's
-        // edge with nothing to see or press.
-        open ? "border-border bg-background" : "border-transparent [clip-path:inset(50%)]",
-        (narrow || !open) && "absolute inset-y-0 right-0",
-        narrow && open && "z-10 shadow-lg",
+        // Closed, it keeps its size, so its contents keep their layout, and lies above the pane,
+        // which clips it away. Chromium takes window drag areas from hidden boxes too, so over the
+        // pane its header would swallow drags and presses meant for the pane's own.
+        open
+          ? "border-border bg-background"
+          : "absolute right-0 bottom-full h-full border-transparent",
+        narrow && open && "absolute inset-y-0 right-0 z-10 shadow-lg",
       )}
     >
       <div

@@ -191,7 +191,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
             <DialogPrimitive.Backdrop
               forceRender
               data-bot-pane-scrim={besideSidebar || undefined}
-              className="absolute inset-0 bg-black/5 [-webkit-app-region:no-drag] dark:bg-black/40"
+              className="absolute inset-0 bg-black/5 dark:bg-black/40"
               onClick={closeBotPane}
             />
             <DialogPrimitive.Popup
