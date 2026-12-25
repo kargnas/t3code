@@ -13,6 +13,7 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuRadioItemIndicator,
+  MenuSeparator,
 } from "../ui/menu";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
@@ -62,16 +63,19 @@ export function BotMachineMenuItems({
         ))}
       </MenuRadioGroup>
       {paired ? (
-        <MenuCheckboxItem
-          checked={followsRunningMachine}
-          onCheckedChange={(follows) =>
-            void updateClientSettings(
-              follows ? { botFollowsRunningMachine: true } : pickedBotMachine(environmentId),
-            )
-          }
-        >
-          <span className={cn(compact && "text-xs")}>{gt`Follow the running bot`}</span>
-        </MenuCheckboxItem>
+        <>
+          <MenuSeparator />
+          <MenuCheckboxItem
+            checked={followsRunningMachine}
+            onCheckedChange={(follows) =>
+              void updateClientSettings(
+                follows ? { botFollowsRunningMachine: true } : pickedBotMachine(environmentId),
+              )
+            }
+          >
+            <span className={cn(compact && "text-xs")}>{gt`Follow the running bot`}</span>
+          </MenuCheckboxItem>
+        </>
       ) : null}
     </>
   );
