@@ -6,7 +6,6 @@ import { useGT, useMessages } from "gt-react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { botMachinesAtom } from "../../state/bot";
-import { botSync } from "../../state/botSync";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
@@ -31,9 +30,10 @@ export function BotMachineMenuItems({
   const identities = useEnvironmentIdentities();
   const machineKinds = useEnvironmentMachines();
   const botMachines = useAtomValue(botMachinesAtom);
-  const syncStatus = useAtomValue(botSync.statusValueAtom(environmentId));
   const followsRunningMachine = useClientSettings((settings) => settings.botFollowsRunningMachine);
-  const paired = syncStatus?.enabled === true && syncStatus.role !== null;
+  const paired = botMachines.some(
+    (machine) => machine.environmentId === environmentId && machine.paired,
+  );
   return (
     <>
       <MenuRadioGroup

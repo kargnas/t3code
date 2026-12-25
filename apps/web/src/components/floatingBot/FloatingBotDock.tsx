@@ -1,13 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   BOT_ACTIVITY_TURN_ITEM_TAIL,
+  botMachineStateLabel,
   resolveBotAgentText,
 } from "@t3tools/client-runtime/state/bot";
 import { deriveBotSyncPresentation } from "@t3tools/client-runtime/state/bot-sync";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 
 import { useRouter } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   ChevronDownIcon,
@@ -21,7 +22,7 @@ import { type ComponentProps, type ReactNode, useRef } from "react";
 
 import { FLOATING_BOT_DOCK_SELECTOR } from "../../lib/floatingBotSpring";
 import { cn } from "../../lib/utils";
-import { botWorkspaceRootAtom } from "../../state/bot";
+import { botMachinesAtom, botWorkspaceRootAtom } from "../../state/bot";
 import { botSync } from "../../state/botSync";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
@@ -87,6 +88,7 @@ export function FloatingBotMenu({
   readonly onOpenMain: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const router = useRouter();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const identities = useEnvironmentIdentities();
@@ -101,6 +103,9 @@ export function FloatingBotMenu({
 
   const machine =
     identities.find((identity) => identity.environmentId === environmentId)?.label ?? environmentId;
+  const shownAsBackup = useAtomValue(botMachinesAtom).some(
+    (entry) => entry.environmentId === environmentId && entry.state === "backup",
+  );
   const isAnimatedStatus =
     status === "working" ||
     status === "preparing" ||
@@ -126,6 +131,11 @@ export function FloatingBotMenu({
           )}
         />
         <span className="truncate text-2xs text-muted-foreground">{machine}</span>
+        {shownAsBackup ? (
+          <span className="shrink-0 text-2xs text-muted-foreground">
+            {m(botMachineStateLabel("backup"))}
+          </span>
+        ) : null}
         {syncPresentation?.prominent ? (
           <AlertTriangleIcon
             aria-label={

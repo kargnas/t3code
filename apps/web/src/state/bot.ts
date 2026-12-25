@@ -1,8 +1,7 @@
 import {
   type BotMachineChoice,
-  createBotMachinesAtom,
+  createBotMachineAtoms,
   createBotOutbox,
-  createBotTargetAtom,
   createBotWorkspaceRootAtom,
   createConnectedEnvironmentIdsAtom,
   createPairedBotPeersAtom,
@@ -35,21 +34,19 @@ const botMachineChoiceAtom = Atom.make((get) => {
   Atom.withLabel("web-bot-machine-choice"),
 );
 
-const botMachineAtoms = {
+const botMachineAtoms = createBotMachineAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
   botSyncStatusValueAtom: botSync.statusValueAtom,
-};
+  botMachineChoiceAtom,
+});
 
 /** The bot this device shows: its machine and thread, or null when no machine offers one. */
-export const botTargetAtom = createBotTargetAtom({ ...botMachineAtoms, botMachineChoiceAtom });
+export const botTargetAtom = botMachineAtoms.botTargetAtom;
 
 /** Every machine that offers a bot, for choosing which one this device shows. */
-export const botMachinesAtom = createBotMachinesAtom({
-  ...botMachineAtoms,
-  label: "web-bot-machines",
-});
+export const botMachinesAtom = botMachineAtoms.botMachinesAtom;
 
 /** The shown bot together with every BotSync peer paired with it. */
 export const pairedBotPeersAtom = createPairedBotPeersAtom({

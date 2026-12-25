@@ -215,7 +215,48 @@ export function resolveBotTarget(input: {
   return null;
 }
 
-interface BotMachineAtoms {
+export type BotMachineState =
+  | "not-connected"
+  | "needs-update"
+  | "running"
+  | "running-as-backup"
+  | "backup";
+
+export function botMachineStateLabel(state: BotMachineState) {
+  switch (state) {
+    case "not-connected":
+      return msg("Not connected");
+    case "needs-update":
+      return msg("Needs T3 Code update");
+    case "running":
+      return msg("Running bot");
+    case "running-as-backup":
+      return msg("Running as backup");
+    case "backup":
+      return msg("Backup");
+  }
+}
+
+function pairedBotMachineState(status: BotSyncStatus | null): BotMachineState | null {
+  if (status?.enabled !== true || status.role === null) return null;
+  if (status.role === "standby") return "backup";
+  return status.preferredPrimaryId === null || status.preferredPrimaryId === status.environmentId
+    ? "running"
+    : "running-as-backup";
+}
+
+export interface BotMachine {
+  readonly environmentId: EnvironmentId;
+  /** Its part in a failover pair, or why this device cannot reach it. Null when neither applies. */
+  readonly state: BotMachineState | null;
+  /** Whether another machine can take over its bot. */
+  readonly paired: boolean;
+  /** Whether picking it shows its bot. */
+  readonly selectable: boolean;
+}
+
+/** Which machine's bot this device shows, and every machine that offers one to choose from. */
+export function createBotMachineAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly serverConfigValueAtom: (
     environmentId: EnvironmentId,
@@ -228,58 +269,56 @@ interface BotMachineAtoms {
   readonly botSyncStatusValueAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<BotSyncStatus | null>;
-}
-
-/** What `resolveBotTarget` weighs about every enabled machine. */
-function readBotMachines(
-  get: Atom.AtomContext,
-  input: BotMachineAtoms,
-  chosenEnvironmentId: EnvironmentId | null,
-) {
-  const catalog = get(input.catalogValueAtom);
-  let primaryEnvironmentId: EnvironmentId | null = null;
-  for (const [environmentId, entry] of catalog.entries) {
-    if (entry.target._tag === "PrimaryConnectionTarget") primaryEnvironmentId = environmentId;
-  }
-  const environmentIds = [...enabledEnvironmentIds(catalog)];
-  const botOf = (environmentId: EnvironmentId) =>
-    get(input.serverConfigValueAtom(environmentId))?.bot;
-  const connectionOf = (environmentId: EnvironmentId) =>
+  readonly botMachineChoiceAtom: Atom.Atom<BotMachineChoice>;
+}) {
+  const readConnection = (get: Atom.AtomContext, environmentId: EnvironmentId) =>
     AsyncResult.getOrElse(get(input.connectionStateAtom(environmentId)), () => null);
-  // Keep bot sync status subscribed for every bot-capable (or chosen) environment so failover flips promptly.
-  const statusMap = new Map<EnvironmentId, BotSyncStatus | null>();
-  for (const environmentId of environmentIds) {
-    if (botOf(environmentId) !== undefined || environmentId === chosenEnvironmentId) {
-      statusMap.set(environmentId, get(input.botSyncStatusValueAtom(environmentId)));
-    }
-  }
-  return {
-    chosenEnvironmentId,
-    primaryEnvironmentId,
-    environmentIds,
-    botOf,
-    isConnectedOf: (environmentId: EnvironmentId) =>
-      connectionOf(environmentId)?.phase === "connected",
-    // The supervisor reports no failure while it replaces a session that only just dropped.
-    isConnectionLostOf: (environmentId: EnvironmentId) => {
-      const connection = connectionOf(environmentId);
-      return (
-        connection !== null && (connection.lastFailure !== null || connection.phase === "offline")
-      );
-    },
-    botSyncStatusOf: (environmentId: EnvironmentId) => statusMap.get(environmentId) ?? null,
-  };
-}
 
-/** Which machine's bot this device shows, following its choice and automatic failover primary shifts. */
-export function createBotTargetAtom(
-  input: BotMachineAtoms & { readonly botMachineChoiceAtom: Atom.Atom<BotMachineChoice> },
-) {
+  // The supervisor reports no failure while it replaces a session that only just dropped, but also
+  // while it retries on request, so a failure counts until the machine is connected again.
+  const connectionFailedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): boolean => {
+      const connection = readConnection(get, environmentId);
+      if (connection === null || connection.phase === "connected") return false;
+      return connection.lastFailure !== null || Option.getOrElse(get.self<boolean>(), () => false);
+    }).pipe(Atom.withLabel(`environment-bot-connection-failed:${environmentId}`)),
+  );
+
+  const readMachines = (get: Atom.AtomContext, chosenEnvironmentId: EnvironmentId | null) => {
+    const catalog = get(input.catalogValueAtom);
+    let primaryEnvironmentId: EnvironmentId | null = null;
+    for (const [environmentId, entry] of catalog.entries) {
+      if (entry.target._tag === "PrimaryConnectionTarget") primaryEnvironmentId = environmentId;
+    }
+    const environmentIds = [...enabledEnvironmentIds(catalog)];
+    const botOf = (environmentId: EnvironmentId) =>
+      get(input.serverConfigValueAtom(environmentId))?.bot;
+    // Keep bot sync status subscribed for every bot-capable (or chosen) environment so failover flips promptly.
+    const statusMap = new Map<EnvironmentId, BotSyncStatus | null>();
+    for (const environmentId of environmentIds) {
+      if (botOf(environmentId) !== undefined || environmentId === chosenEnvironmentId) {
+        statusMap.set(environmentId, get(input.botSyncStatusValueAtom(environmentId)));
+      }
+    }
+    return {
+      chosenEnvironmentId,
+      primaryEnvironmentId,
+      environmentIds,
+      botOf,
+      isConnectedOf: (environmentId: EnvironmentId) =>
+        readConnection(get, environmentId)?.phase === "connected",
+      isConnectionLostOf: (environmentId: EnvironmentId) =>
+        readConnection(get, environmentId)?.phase === "offline" ||
+        get(connectionFailedAtom(environmentId)),
+      botSyncStatusOf: (environmentId: EnvironmentId) => statusMap.get(environmentId) ?? null,
+    };
+  };
+
   let previous: BotTarget | null = null;
-  return Atom.make((get) => {
+  const botTargetAtom = Atom.make((get) => {
     const choice = get(input.botMachineChoiceAtom);
     const next = resolveBotTarget({
-      ...readBotMachines(get, input, choice.botEnvironmentId),
+      ...readMachines(get, choice.botEnvironmentId),
       followsRunningMachine: choice.botFollowsRunningMachine,
     });
     if (
@@ -291,61 +330,36 @@ export function createBotTargetAtom(
     }
     return previous;
   }).pipe(Atom.withLabel("environment-bot-target"));
-}
 
-export type BotMachineState = "not-connected" | "running" | "running-as-backup" | "backup";
-
-export function botMachineStateLabel(state: BotMachineState) {
-  switch (state) {
-    case "not-connected":
-      return msg("Not connected");
-    case "running":
-      return msg("Running bot");
-    case "running-as-backup":
-      return msg("Running as backup");
-    case "backup":
-      return msg("Backup");
-  }
-}
-
-export interface BotMachine {
-  readonly environmentId: EnvironmentId;
-  /** Its part in a failover pair, or that this device cannot reach it. Null when neither applies. */
-  readonly state: BotMachineState | null;
-  /** Whether picking it shows its bot. */
-  readonly selectable: boolean;
-}
-
-/** Every machine that offers a bot, for choosing which one this device shows. */
-export function createBotMachinesAtom(input: BotMachineAtoms & { readonly label?: string }) {
-  return Atom.make((get): ReadonlyArray<BotMachine> => {
-    const machines = readBotMachines(get, input, null);
-    const stateOf = (environmentId: EnvironmentId): BotMachineState | null => {
-      if (machines.isConnectionLostOf(environmentId)) return "not-connected";
-      const status = machines.botSyncStatusOf(environmentId);
-      if (status?.enabled !== true || status.role === null) return null;
-      if (status.role === "standby") return "backup";
-      return status.preferredPrimaryId === null ||
-        status.preferredPrimaryId === status.environmentId
-        ? "running"
-        : "running-as-backup";
-    };
-    return machines.environmentIds
-      .filter((environmentId) => machines.botOf(environmentId) !== undefined)
-      .map((environmentId) => ({
+  const botMachinesAtom = Atom.make((get): ReadonlyArray<BotMachine> => {
+    const machines = readMachines(get, null);
+    const describe = (environmentId: EnvironmentId): BotMachine => {
+      const pairState = pairedBotMachineState(machines.botSyncStatusOf(environmentId));
+      return {
         environmentId,
-        state: stateOf(environmentId),
+        state: machines.isConnectionLostOf(environmentId) ? "not-connected" : pairState,
+        paired: pairState !== null,
         selectable:
           resolveBotTarget({
             ...machines,
             chosenEnvironmentId: environmentId,
             followsRunningMachine: false,
           })?.environmentId === environmentId,
-      }));
+      };
+    };
+    return [...get(input.catalogValueAtom).entries]
+      .filter(([environmentId, entry]) => entry.enabled && machines.botOf(environmentId))
+      .map(([environmentId, entry]) =>
+        entry.unsupportedReason === undefined
+          ? describe(environmentId)
+          : { environmentId, state: "needs-update", paired: false, selectable: false },
+      );
   }).pipe(
     Atom.withEquality<ReadonlyArray<BotMachine>>(Equal.equals),
-    Atom.withLabel(input.label ?? "environment-bot-machines"),
+    Atom.withLabel("environment-bot-machines"),
   );
+
+  return { botTargetAtom, botMachinesAtom };
 }
 
 export interface PairedBotPeer {

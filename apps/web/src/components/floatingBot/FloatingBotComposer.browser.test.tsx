@@ -1501,7 +1501,7 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
         threadId: BOT_THREAD_ID,
       }),
       Atom.initialValue(botMachinesAtom, [
-        { environmentId: ENVIRONMENT_ID, state: null, selectable: true },
+        { environmentId: ENVIRONMENT_ID, state: null, paired: false, selectable: true },
       ]),
       Atom.initialValue(botWorkspaceRootAtom(ENVIRONMENT_ID), "/bot"),
     ],
@@ -2149,7 +2149,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
         threadId: BOT_THREAD_ID,
       }),
       Atom.initialValue(botMachinesAtom, [
-        { environmentId: ENVIRONMENT_ID, state: null, selectable: true },
+        { environmentId: ENVIRONMENT_ID, state: null, paired: false, selectable: true },
       ]),
       Atom.initialValue(botWorkspaceRootAtom(ENVIRONMENT_ID), "/bot"),
     ],

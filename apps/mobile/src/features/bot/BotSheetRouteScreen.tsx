@@ -39,6 +39,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
+import type { Preferences } from "../../persistence/mobile-preferences";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { AndroidHingeObserver } from "../../native/AndroidHingeObserver";
 import {
@@ -90,7 +91,8 @@ import {
 } from "./BotVerticalRail";
 import { BotSyncSheet } from "./BotSyncSheet";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
-import { botThreadId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BotSheetParams } from "./bot-navigation";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -126,7 +128,7 @@ const HOST_BAR = { hostBar: true } as const;
 // The iOS menu view takes no class name, and the pill has to give way to the toggle beside it.
 const MACHINE_MENU_STYLE = { flexShrink: 1, minWidth: 0 } as const;
 
-type BotSheetParams = { readonly environmentId: string; readonly threadId: string };
+type BotMachinePreferences = Pick<Preferences, "botEnvironmentId" | "botFollowsRunningMachine">;
 
 export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const navigation = useNavigation();
@@ -152,22 +154,21 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const servesTokens = useAtomValue(pairedBotTokensSupportedAtom({ environmentId, threadId }));
 
-  const previousBotTarget = useRef(liveBotTarget);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows this device's bot to another machine in this open route's navigation params, unless a link opened the sheet for a different machine
+  const followsBotTarget = props.route.params.followsBotTarget === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows this device's bot to another machine in this open route's navigation params
   useEffect(() => {
-    const previousEnvironmentId = previousBotTarget.current?.environmentId;
-    previousBotTarget.current = liveBotTarget;
     if (
       liveBotTarget !== null &&
       liveBotTarget.environmentId !== environmentId &&
-      (liveBotTarget.failoverFrom === environmentId || previousEnvironmentId === environmentId)
+      (followsBotTarget || liveBotTarget.failoverFrom === environmentId)
     ) {
       navigation.setParams({
         environmentId: liveBotTarget.environmentId,
         threadId: liveBotTarget.threadId,
+        followsBotTarget: true,
       });
     }
-  }, [environmentId, liveBotTarget, navigation]);
+  }, [environmentId, followsBotTarget, liveBotTarget, navigation]);
 
   const botLayout = deriveBotSheetLayout({
     width: viewportWidth,
@@ -254,9 +255,9 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   }));
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
 
-  const selectMachine = (next: EnvironmentId) => {
-    void savePreferences(pickedBotMachine(next));
-    navigation.setParams({ environmentId: next, threadId: botThreadId(next) });
+  const chooseMachine = (choice: BotMachinePreferences) => {
+    void savePreferences(choice);
+    navigation.setParams({ followsBotTarget: true });
   };
 
   const handleToggleWork = () => {
@@ -385,7 +386,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
       {botLayout.railEdge !== null ? (
         <BotMachineCornerHeader
           environmentId={environmentId}
-          onSelectMachine={selectMachine}
+          onChooseMachine={chooseMachine}
           onOpenSync={() => setSyncSheetOpen(true)}
           compact={botLayout.mode === "vertical-rail-compact"}
           topPadding={
@@ -401,7 +402,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
       ) : (
         <BotFloatingHeader
           environmentId={environmentId}
-          onSelectMachine={selectMachine}
+          onChooseMachine={chooseMachine}
           onOpenSync={() => setSyncSheetOpen(true)}
           workShown={workDrawer.shown}
           onToggleWork={handleToggleWork}
@@ -531,7 +532,7 @@ function BotSyncStatusDot({ environmentId }: { readonly environmentId: Environme
 
 function BotMachineMenu(props: {
   readonly environmentId: EnvironmentId;
-  readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly onChooseMachine: (choice: BotMachinePreferences) => void;
   readonly onOpenSync: () => void;
   readonly children: (machine: string) => ReactNode;
 }) {
@@ -539,14 +540,14 @@ function BotMachineMenu(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const { environments } = useEnvironments();
-  const savePreferences = useAtomCommand(saveMobilePreferences);
   const syncStatus = useAtomValue(botSync.statusValueAtom(props.environmentId));
   const syncPresentation = deriveBotSyncPresentation(syncStatus);
   const botMachines = useAtomValue(botMachinesAtom);
   const { botFollowsRunningMachine } = useAtomValue(botMachineChoiceAtom);
-  const paired = syncStatus?.enabled === true && syncStatus.role !== null;
+  const shown = botMachines.find((machine) => machine.environmentId === props.environmentId);
   const labelOf = (id: EnvironmentId) =>
     environments.find((entry) => entry.environmentId === id)?.label ?? id;
+  const shownLabel = labelOf(props.environmentId);
   const syncActionTitle =
     syncPresentation?.kind === "off"
       ? gt`Bot sync: Off (set up…)`
@@ -584,7 +585,7 @@ function BotMachineMenu(props: {
           attributes: { disabled: !selectable },
           state: environmentId === props.environmentId ? ("on" as const) : ("off" as const),
         })),
-        ...(paired
+        ...(shown?.paired
           ? [
               {
                 id: "follow-running-bot",
@@ -606,7 +607,7 @@ function BotMachineMenu(props: {
           return;
         }
         if (nativeEvent.event === "follow-running-bot") {
-          void savePreferences(
+          props.onChooseMachine(
             botFollowsRunningMachine
               ? pickedBotMachine(props.environmentId)
               : { botFollowsRunningMachine: true },
@@ -616,10 +617,14 @@ function BotMachineMenu(props: {
         const selected = botMachines.find(
           (entry) => JSON.stringify(entry.environmentId) === nativeEvent.event,
         );
-        if (selected) props.onSelectMachine(selected.environmentId);
+        if (selected) props.onChooseMachine(pickedBotMachine(selected.environmentId));
       }}
     >
-      {props.children(labelOf(props.environmentId))}
+      {props.children(
+        shown?.state === "backup"
+          ? `${shownLabel} · ${m(botMachineStateLabel("backup"))}`
+          : shownLabel,
+      )}
     </Menu>
   );
 }
@@ -627,7 +632,7 @@ function BotMachineMenu(props: {
 /** Top-left machine picker used when close and work controls live on the vertical rail. */
 function BotMachineCornerHeader(props: {
   readonly environmentId: EnvironmentId;
-  readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly onChooseMachine: (choice: BotMachinePreferences) => void;
   readonly onOpenSync: () => void;
   readonly compact: boolean;
   readonly topPadding: number;
@@ -644,7 +649,7 @@ function BotMachineCornerHeader(props: {
     >
       <BotMachineMenu
         environmentId={props.environmentId}
-        onSelectMachine={props.onSelectMachine}
+        onChooseMachine={props.onChooseMachine}
         onOpenSync={props.onOpenSync}
       >
         {(machine) =>
@@ -693,7 +698,7 @@ function BotMachineCornerHeader(props: {
 
 function BotFloatingHeader(props: {
   readonly environmentId: EnvironmentId;
-  readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly onChooseMachine: (choice: BotMachinePreferences) => void;
   readonly onOpenSync: () => void;
   readonly workShown: boolean;
   readonly onToggleWork: () => void;
@@ -740,7 +745,7 @@ function BotFloatingHeader(props: {
         >
           <BotMachineMenu
             environmentId={props.environmentId}
-            onSelectMachine={props.onSelectMachine}
+            onChooseMachine={props.onChooseMachine}
             onOpenSync={props.onOpenSync}
           >
             {(machine) => (

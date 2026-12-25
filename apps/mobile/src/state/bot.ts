@@ -1,7 +1,6 @@
 import {
   type BotMachineChoice,
-  createBotMachinesAtom,
-  createBotTargetAtom,
+  createBotMachineAtoms,
   createConnectedEnvironmentIdsAtom,
   createPairedBotPeersAtom,
   createPairedBotPeerWorkSnapshotsAtom,
@@ -36,20 +35,18 @@ export const botCleanViewAtom = Atom.make((get) => {
   return !(AsyncResult.isSuccess(preferences) && preferences.value.botCleanView === false);
 }).pipe(Atom.withLabel("mobile-bot-clean-view"));
 
-const botMachineAtoms = {
+const botMachineAtoms = createBotMachineAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
   botSyncStatusValueAtom: botSync.statusValueAtom,
-};
+  botMachineChoiceAtom,
+});
 
-export const botTargetAtom = createBotTargetAtom({ ...botMachineAtoms, botMachineChoiceAtom });
+export const botTargetAtom = botMachineAtoms.botTargetAtom;
 
 /** Every machine that offers a bot, for choosing which one this device shows. */
-export const botMachinesAtom = createBotMachinesAtom({
-  ...botMachineAtoms,
-  label: "mobile-bot-machines",
-});
+export const botMachinesAtom = botMachineAtoms.botMachinesAtom;
 
 /** The shown bot together with every BotSync peer paired with it. */
 export const pairedBotPeersAtom = createPairedBotPeersAtom({
