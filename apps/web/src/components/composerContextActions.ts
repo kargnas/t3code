@@ -9,7 +9,7 @@ export interface ComposerContextActions {
   expandVideo: (fileId: string) => void;
   openFile: (fileId: string) => void;
   retryFileUpload?: (fileId: string) => void;
-  openMention: (path: string) => void;
+  openMention?: (path: string) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
 }
 
@@ -18,6 +18,5 @@ export const ComposerContextActionsContext = createContext<ComposerContextAction
   expandImage: () => {},
   expandVideo: () => {},
   openFile: () => {},
-  openMention: () => {},
   openPullRequest: () => {},
 });
