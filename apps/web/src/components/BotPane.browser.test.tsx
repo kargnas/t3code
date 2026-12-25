@@ -10,6 +10,7 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { useBotPaneStore } from "../botPane";
 import { BotPaneView } from "./BotPane";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { BotBand } from "./sidebar/SidebarBotBand";
 import { CommandDialog } from "./ui/command";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
@@ -18,6 +19,33 @@ import { botThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const environmentId = EnvironmentId.make("environment-laptop");
 const target = { environmentId, threadId: botThreadId(environmentId) };
+
+/**
+ * What the desktop window does with a press at a point. Chromium joins the app-region boxes of the
+ * whole page in document order, whatever covers or clips them. Content it skips keeps the region it
+ * was last drawn with, so such a box counts whatever its styles say now.
+ */
+function windowRegionAt({ x, y }: { readonly x: number; readonly y: number }) {
+  let region = "none";
+  for (const element of document.querySelectorAll("*")) {
+    const box = element.getBoundingClientRect();
+    if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) continue;
+    const own = element.checkVisibility()
+      ? getComputedStyle(element).getPropertyValue("-webkit-app-region")
+      : "skipped content";
+    if (own !== "none") region = own;
+  }
+  return region;
+}
+
+function giveHeadersTheDesktopClass(container: HTMLElement) {
+  for (const header of container.querySelectorAll("header")) header.classList.add("drag-region");
+}
+
+function centerOf(element: Element) {
+  const box = element.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+}
 
 function SidebarEscapeFixture({ onSidebarPress }: { readonly onSidebarPress: () => void }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -141,6 +169,38 @@ describe("BotPaneView", () => {
     // The closed pane stays mounted for its next open, and nothing of it covers the page.
     await page.getByRole("button", { name: "Page behind" }).click();
     expect(pagePress).toHaveBeenCalledOnce();
+  });
+
+  it("lets the desktop window be dragged by the empty parts of the title bar and of its own header", async () => {
+    await page.viewport(1280, 800);
+    useBotPaneStore.setState({ open: true, creation: null });
+    await using screen = await render(
+      <SidebarProvider>
+        <main className="relative flex-1">
+          <WorkspacePageHeader electron />
+          <BotPaneView target={target} />
+        </main>
+      </SidebarProvider>,
+      { router: "/" },
+    );
+    const codingTab = page.getByRole("button", { name: "Coding" });
+    const panelToggle = page.getByRole("button", { name: "Toggle agents, questions, and to-dos" });
+    const panelRail = page.getByRole("button", { name: "Agents, questions, and to-dos" });
+    await expect.element(codingTab).toBeVisible();
+    giveHeadersTheDesktopClass(screen.container);
+    const tabPlace = centerOf(codingTab.element());
+    const titleBarPlace = { x: tabPlace.x, y: 20 };
+
+    expect(windowRegionAt(titleBarPlace)).toBe("drag");
+    expect(windowRegionAt(tabPlace)).toBe("no-drag");
+
+    await panelToggle.click();
+    await expect.element(panelRail).toBeVisible();
+    expect(windowRegionAt(tabPlace)).toBe("drag");
+
+    await panelRail.click();
+    await expect.element(codingTab).toBeVisible();
+    expect(windowRegionAt(tabPlace)).toBe("no-drag");
   });
 
   it("leaves an Esc the composer used to the composer, and closes on any other Esc there", async () => {
