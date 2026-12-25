@@ -4,6 +4,7 @@ import { type StaticScreenProps, useNavigation } from "@react-navigation/native"
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { botMachineStateLabel, pickedBotMachine } from "@t3tools/client-runtime/state/bot";
 import { deriveBotSyncPresentation } from "@t3tools/client-runtime/state/bot-sync";
 import type { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
 import {
@@ -47,7 +48,12 @@ import {
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { WindowHingeContext } from "../../native/window-hinge-context";
-import { botTargetAtom, pairedBotTokensSupportedAtom } from "../../state/bot";
+import {
+  botMachineChoiceAtom,
+  botMachinesAtom,
+  botTargetAtom,
+  pairedBotTokensSupportedAtom,
+} from "../../state/bot";
 import { botSync } from "../../state/botSync";
 import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -146,12 +152,15 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const servesTokens = useAtomValue(pairedBotTokensSupportedAtom({ environmentId, threadId }));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows automatic failover primary promotion into this open route's navigation params
+  const previousBotTarget = useRef(liveBotTarget);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows this device's bot to another machine in this open route's navigation params, unless a link opened the sheet for a different machine
   useEffect(() => {
+    const previousEnvironmentId = previousBotTarget.current?.environmentId;
+    previousBotTarget.current = liveBotTarget;
     if (
       liveBotTarget !== null &&
       liveBotTarget.environmentId !== environmentId &&
-      liveBotTarget.failoverFrom === environmentId
+      (liveBotTarget.failoverFrom === environmentId || previousEnvironmentId === environmentId)
     ) {
       navigation.setParams({
         environmentId: liveBotTarget.environmentId,
@@ -246,7 +255,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
 
   const selectMachine = (next: EnvironmentId) => {
-    void savePreferences({ botEnvironmentId: next });
+    void savePreferences(pickedBotMachine(next));
     navigation.setParams({ environmentId: next, threadId: botThreadId(next) });
   };
 
@@ -527,15 +536,17 @@ function BotMachineMenu(props: {
   readonly children: (machine: string) => ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const { environments } = useEnvironments();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const syncStatus = useAtomValue(botSync.statusValueAtom(props.environmentId));
   const syncPresentation = deriveBotSyncPresentation(syncStatus);
-  const machines = environments.filter(
-    (environment) => environment.entry.enabled && environment.serverConfig?.bot !== undefined,
-  );
-  const current = environments.find((entry) => entry.environmentId === props.environmentId);
-  const machine = current?.label ?? props.environmentId;
+  const botMachines = useAtomValue(botMachinesAtom);
+  const { botFollowsRunningMachine } = useAtomValue(botMachineChoiceAtom);
+  const paired = syncStatus?.enabled === true && syncStatus.role !== null;
+  const labelOf = (id: EnvironmentId) =>
+    environments.find((entry) => entry.environmentId === id)?.label ?? id;
   const syncActionTitle =
     syncPresentation?.kind === "off"
       ? gt`Bot sync: Off (set up…)`
@@ -566,12 +577,22 @@ function BotMachineMenu(props: {
       accessibilityLabel={gt`Choose the bot's machine`}
       style={MACHINE_MENU_STYLE}
       actions={[
-        ...machines.map((environment) => ({
-          id: JSON.stringify(environment.environmentId),
-          title: environment.label,
-          state:
-            environment.environmentId === props.environmentId ? ("on" as const) : ("off" as const),
+        ...botMachines.map(({ environmentId, state, selectable }) => ({
+          id: JSON.stringify(environmentId),
+          title: labelOf(environmentId),
+          ...(state === null ? {} : { subtitle: m(botMachineStateLabel(state)) }),
+          attributes: { disabled: !selectable },
+          state: environmentId === props.environmentId ? ("on" as const) : ("off" as const),
         })),
+        ...(paired
+          ? [
+              {
+                id: "follow-running-bot",
+                title: gt`Follow the running bot`,
+                state: botFollowsRunningMachine ? ("on" as const) : ("off" as const),
+              },
+            ]
+          : []),
         { id: "bot-sync", title: syncActionTitle },
         { id: "manage-environments", title: gt`Manage environments` },
       ]}
@@ -584,13 +605,21 @@ function BotMachineMenu(props: {
           openSettings(navigation, "SettingsEnvironments");
           return;
         }
-        const selected = machines.find(
+        if (nativeEvent.event === "follow-running-bot") {
+          void savePreferences(
+            botFollowsRunningMachine
+              ? pickedBotMachine(props.environmentId)
+              : { botFollowsRunningMachine: true },
+          );
+          return;
+        }
+        const selected = botMachines.find(
           (entry) => JSON.stringify(entry.environmentId) === nativeEvent.event,
         );
         if (selected) props.onSelectMachine(selected.environmentId);
       }}
     >
-      {props.children(machine)}
+      {props.children(labelOf(props.environmentId))}
     </Menu>
   );
 }

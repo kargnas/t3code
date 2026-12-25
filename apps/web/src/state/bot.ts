@@ -1,5 +1,6 @@
 import {
-  createBotEnvironmentIdsAtom,
+  type BotMachineChoice,
+  createBotMachinesAtom,
   createBotOutbox,
   createBotTargetAtom,
   createBotWorkspaceRootAtom,
@@ -16,24 +17,38 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { botSync } from "./botSync";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
+import * as Equal from "effect/Equal";
 import * as Atom from "effect/reactivity/Atom";
 
 export const floatingBotOutbox = createBotOutbox<FloatingBotOptimisticMessage>();
 
-const botEnvironmentIdAtom = Atom.make((get) => {
-  get.addFinalizer(
-    subscribeClientSettings(() => get.setSelf(getClientSettings().botEnvironmentId)),
-  );
-  return getClientSettings().botEnvironmentId;
-}).pipe(Atom.withLabel("web-bot-environment-id"));
+const readBotMachineChoice = (): BotMachineChoice => {
+  const { botEnvironmentId, botFollowsRunningMachine } = getClientSettings();
+  return { botEnvironmentId, botFollowsRunningMachine };
+};
 
-/** The bot this device shows: its machine and thread, or null when no machine offers one. */
-export const botTargetAtom = createBotTargetAtom({
+const botMachineChoiceAtom = Atom.make((get) => {
+  get.addFinalizer(subscribeClientSettings(() => get.setSelf(readBotMachineChoice())));
+  return readBotMachineChoice();
+}).pipe(
+  Atom.withEquality<BotMachineChoice>(Equal.equals),
+  Atom.withLabel("web-bot-machine-choice"),
+);
+
+const botMachineAtoms = {
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
-  botEnvironmentIdAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
   botSyncStatusValueAtom: botSync.statusValueAtom,
+};
+
+/** The bot this device shows: its machine and thread, or null when no machine offers one. */
+export const botTargetAtom = createBotTargetAtom({ ...botMachineAtoms, botMachineChoiceAtom });
+
+/** Every machine that offers a bot, for choosing which one this device shows. */
+export const botMachinesAtom = createBotMachinesAtom({
+  ...botMachineAtoms,
+  label: "web-bot-machines",
 });
 
 /** The shown bot together with every BotSync peer paired with it. */
@@ -79,11 +94,4 @@ export const pairedBotTokensSupportedAtom = createPairedBotTokensSupportedAtom({
 export const botWorkspaceRootAtom = createBotWorkspaceRootAtom({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   labelPrefix: "web",
-});
-
-/** Every machine that offers a bot, for choosing which one this device shows. */
-export const botEnvironmentIdsAtom = createBotEnvironmentIdsAtom({
-  catalogValueAtom: environmentCatalog.catalogValueAtom,
-  serverConfigValueAtom: serverEnvironment.configValueAtom,
-  label: "web-bot-environment-ids",
 });

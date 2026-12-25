@@ -19,26 +19,16 @@ import {
 } from "lucide-react";
 import { type ComponentProps, type ReactNode, useRef } from "react";
 
-import { updateClientSettings } from "../../hooks/useSettings";
 import { FLOATING_BOT_DOCK_SELECTOR } from "../../lib/floatingBotSpring";
 import { cn } from "../../lib/utils";
-import { botEnvironmentIdsAtom, botWorkspaceRootAtom } from "../../state/bot";
+import { botWorkspaceRootAtom } from "../../state/bot";
 import { botSync } from "../../state/botSync";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
-import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { useEnvironmentIdentities } from "../../state/environments";
+import { BotMachineMenuItems } from "../botWork/BotMachineMenuItems";
 import { botEmotionDotClass } from "../chat/BotEmotionDot";
 import { Button } from "../ui/button";
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -100,8 +90,6 @@ export function FloatingBotMenu({
   const router = useRouter();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const identities = useEnvironmentIdentities();
-  const machines = useEnvironmentMachines();
-  const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(environmentId));
   const syncStatus = useAtomValue(botSync.statusValueAtom(environmentId));
   const syncPresentation = deriveBotSyncPresentation(syncStatus);
@@ -111,8 +99,8 @@ export function FloatingBotMenu({
   // Emotion metadata comes from send_message dynamic_tool items, so skip per-token live assistant text subscription.
   const { emotion } = resolveBotAgentText(tail, undefined, null);
 
-  const labelOf = (id: EnvironmentId) =>
-    identities.find((identity) => identity.environmentId === id)?.label ?? id;
+  const machine =
+    identities.find((identity) => identity.environmentId === environmentId)?.label ?? environmentId;
   const isAnimatedStatus =
     status === "working" ||
     status === "preparing" ||
@@ -137,7 +125,7 @@ export function FloatingBotMenu({
             isAnimatedStatus && "motion-safe:animate-status-pulse",
           )}
         />
-        <span className="truncate text-2xs text-muted-foreground">{labelOf(environmentId)}</span>
+        <span className="truncate text-2xs text-muted-foreground">{machine}</span>
         {syncPresentation?.prominent ? (
           <AlertTriangleIcon
             aria-label={
@@ -158,26 +146,7 @@ export function FloatingBotMenu({
         align="start"
         anchor={() => triggerRef.current?.closest(FLOATING_BOT_DOCK_SELECTOR) ?? null}
       >
-        <MenuRadioGroup
-          value={environmentId}
-          onValueChange={(next: EnvironmentId) =>
-            void updateClientSettings({ botEnvironmentId: next })
-          }
-        >
-          {botEnvironmentIds.map((id) => (
-            <MenuRadioItem key={id} value={id} closeOnClick>
-              <span className="flex items-center gap-2">
-                <EnvironmentMachineIcon
-                  aria-hidden
-                  kind={machines.get(id) ?? "server"}
-                  className="size-3.5"
-                />
-                <span className="flex-1 truncate text-xs">{labelOf(id)}</span>
-                <MenuRadioItemIndicator />
-              </span>
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
+        <BotMachineMenuItems environmentId={environmentId} compact />
         <MenuSeparator />
         {syncPresentation !== null ? (
           <MenuItem onClick={onOpenMain}>

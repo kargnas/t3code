@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  createBotEnvironmentIdsAtom,
+  createBotMachinesAtom,
   createBotTargetAtom,
   createBotWorkspaceRootAtom,
   createConnectedEnvironmentIdsAtom,
@@ -13,13 +13,16 @@ import {
   createPairedBotWorkSourcesAtom,
   findLatestActiveBotAssistantItemId,
   formatBotAgentTextSnippet,
+  pickedBotMachine,
   resolveBotAgentText,
   resolveBotComposerSendState,
   resolveBotTarget,
   resolvePairedBotPeers,
+  type BotMachineChoice,
   type BotTurnItemRow,
 } from "./bot.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
+import { ConnectionTransientError, type SupervisorConnectionState } from "../connection/model.ts";
 import {
   BOT_SYNC_INELIGIBLE_NO_BOT,
   botSyncAgeSeconds,
@@ -1050,7 +1053,7 @@ describe("shared paired bot state atom factories", () => {
   const mbp3 = EnvironmentId.make("environment-mbp3");
   const extra = EnvironmentId.make("environment-extra");
 
-  it("derives connected IDs, newest peer snapshots, work sources, token support, workspace root, and bot IDs with identity stability", () => {
+  it("derives connected IDs, newest peer snapshots, work sources, token support, and workspace root with identity stability", () => {
     const registry = AtomRegistry.make();
     const catalogAtom = Atom.make<EnvironmentCatalogState>({
       entries: new Map([
@@ -1176,10 +1179,6 @@ describe("shared paired bot state atom factories", () => {
     const workspaceRootAtom = createBotWorkspaceRootAtom({
       serverConfigValueAtom: (id) => configByEnv.get(id) ?? Atom.make(null),
     });
-    const botIdsAtom = createBotEnvironmentIdsAtom({
-      catalogValueAtom: catalogAtom,
-      serverConfigValueAtom: (id) => configByEnv.get(id) ?? Atom.make(null),
-    });
 
     const target = { environmentId: mbp4, threadId: botThreadId(mbp4) };
 
@@ -1193,7 +1192,6 @@ describe("shared paired bot state atom factories", () => {
     expect(workFirst.peerDelegations[0]?.shells).toEqual([peerDelegationShell]);
     expect(registry.get(tokensSupportedAtom(target))).toBe(true);
     expect(registry.get(workspaceRootAtom(mbp4))).toBe("/bot-mbp4");
-    expect(registry.get(botIdsAtom)).toEqual([mbp4, mbp3]);
 
     // Triggering an equivalent update preserves set/object references.
     registry.set(connByEnv.get(mbp4)!, AsyncResult.success({ phase: "connected" }));
@@ -1201,7 +1199,7 @@ describe("shared paired bot state atom factories", () => {
     expect(registry.get(workSourcesAtom(target))).toBe(workFirst);
   });
 
-  it("shows the machine the user picked, also after its peer took over the bot", () => {
+  it("shows the machine the user picked until its connection is lost, also after its peer took over the bot", () => {
     const registry = AtomRegistry.make();
     const syncStatus = (environmentId: EnvironmentId, role: "primary" | "standby", epoch: number) =>
       ({
@@ -1217,8 +1215,13 @@ describe("shared paired bot state atom factories", () => {
       [mbp3, Atom.make<BotSyncStatus | null>(syncStatus(mbp3, "primary", 14))],
       [mbp4, Atom.make<BotSyncStatus | null>(syncStatus(mbp4, "primary", 13))],
     ]);
-    const chosenAtom = Atom.make<EnvironmentId | null>(null);
-    const targetAtom = createBotTargetAtom({
+    type Connection = Pick<SupervisorConnectionState, "phase" | "lastFailure">;
+    const connected: Connection = { phase: "connected", lastFailure: null };
+    const connectionByEnv = new Map([
+      [mbp3, Atom.make(AsyncResult.success(connected))],
+      [mbp4, Atom.make(AsyncResult.success(connected))],
+    ]);
+    const machineAtoms = {
       catalogValueAtom: Atom.make({
         entries: new Map([
           [mbp3, { enabled: true, target: { _tag: "BearerConnectionTarget" } }],
@@ -1228,20 +1231,49 @@ describe("shared paired bot state atom factories", () => {
       serverConfigValueAtom: Atom.family((id: EnvironmentId) =>
         Atom.make({ bot: { threadId: botThreadId(id), workspaceRoot: "/bot" } }),
       ),
-      connectionStateAtom: Atom.family(() =>
-        Atom.make(AsyncResult.success({ phase: "connected" })),
-      ),
-      botSyncStatusValueAtom: (id) => statusByEnv.get(id)!,
-      botEnvironmentIdAtom: chosenAtom,
+      connectionStateAtom: (id: EnvironmentId) => connectionByEnv.get(id)!,
+      botSyncStatusValueAtom: (id: EnvironmentId) => statusByEnv.get(id)!,
+    };
+    const choiceAtom = Atom.make<BotMachineChoice>({
+      botEnvironmentId: null,
+      botFollowsRunningMachine: true,
     });
+    const targetAtom = createBotTargetAtom({ ...machineAtoms, botMachineChoiceAtom: choiceAtom });
+    const machinesAtom = createBotMachinesAtom(machineAtoms);
     registry.mount(targetAtom);
+    registry.mount(machinesAtom);
     const shown = () => registry.get(targetAtom)?.environmentId;
+    const setMbp4Connection = (connection: Connection) =>
+      registry.set(connectionByEnv.get(mbp4)!, AsyncResult.success(connection));
 
     expect(shown()).toBe(mbp3);
-    registry.set(chosenAtom, mbp4);
+    registry.set(choiceAtom, pickedBotMachine(mbp4));
     expect(shown()).toBe(mbp4);
     // The next status read: mbp4 has stepped down.
     registry.set(statusByEnv.get(mbp4)!, syncStatus(mbp4, "standby", 14));
     expect(shown()).toBe(mbp4);
+    expect(registry.get(machinesAtom)).toEqual([
+      { environmentId: mbp3, state: "running-as-backup", selectable: true },
+      { environmentId: mbp4, state: "backup", selectable: true },
+    ]);
+
+    // Not lost: a machine that has not reported since the app started, and a dropped session that
+    // is being replaced. Lost: a failed replacement.
+    setMbp4Connection({ phase: "available", lastFailure: null });
+    expect(shown()).toBe(mbp4);
+    setMbp4Connection({ phase: "connecting", lastFailure: null });
+    expect(shown()).toBe(mbp4);
+    const lastFailure = new ConnectionTransientError({ reason: "timeout", detail: "No answer" });
+    setMbp4Connection({ phase: "backoff", lastFailure });
+    expect(shown()).toBe(mbp3);
+    expect(registry.get(machinesAtom)).toEqual([
+      { environmentId: mbp3, state: "running-as-backup", selectable: true },
+      { environmentId: mbp4, state: "not-connected", selectable: false },
+    ]);
+
+    setMbp4Connection(connected);
+    expect(shown()).toBe(mbp4);
+    registry.set(choiceAtom, { botEnvironmentId: mbp4, botFollowsRunningMachine: true });
+    expect(shown()).toBe(mbp3);
   });
 });
