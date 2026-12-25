@@ -96,6 +96,8 @@ const budget = 8 * 1024 * 1024;
 const REACTION_SYNC_WINDOW_DAYS = 7;
 const FULL_SYNC_INTERVAL_MS = 30_000;
 const PAIR_NONCE_TTL_MS = 30_000;
+/** The longest time in which a move leaves both machines without the bot. */
+const MOVE_TIME_MS = 120_000;
 const NO_MAIN_MACHINE = "no main machine is set; pair with a preferred primary first";
 
 const Policy = Schema.Struct({
@@ -811,10 +813,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       plan.next.set(BOT_SQLITE_PATH, baseSqliteHash);
     }
 
+    const otherLeads = claim !== undefined && !isPrimary;
     const taskPlan = ScheduledSync.reconcileBotScheduledTasks(
       localTasks,
       remote.scheduledTasks ?? [],
-      reconcileMode,
+      // A machine that has just taken the bot over still gets the routines of the old one.
+      reconcileMode === "prefer-remote" || otherLeads ? "remote" : isPrimary ? "local" : null,
     );
 
     if (outgoing.length) {
@@ -1268,14 +1272,22 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       ),
   );
 
-  const pauseLocalBotSchedules = (paused: boolean) =>
+  /** Turns the routines on or off. `heardAt` is when the other machine last ran the bot for sure. */
+  const alignRoutines = (leads: boolean, heardAt: string | null = null) =>
     provideServices(
-      ScheduledSync.setBotScheduledTasksPaused({
+      ScheduledSync.alignBotScheduledTasks({
         id,
         stateDir: input.stateDir,
-        paused,
+        leads,
+        ...(heardAt === null ? {} : { missedSinceMs: Date.parse(heardAt) - MOVE_TIME_MS }),
       }),
-    ).pipe(Effect.ignoreCause);
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Bot sync could not align the bot's routines", {
+          reason: failureKind(error),
+        }),
+      ),
+    );
 
   const takePendingRuns = Effect.fn("BotSync.takePendingRuns")(function* (
     pairing: Pairing,
@@ -1338,7 +1350,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       if (state?.role === "standby") {
         yield* lease.setUntil(0);
         yield* stopTurn();
-        yield* pauseLocalBotSchedules(true);
+        yield* alignRoutines(false);
         yield* dropQueuedRuns({ takenRuns: [], onStandby: true });
         return;
       }
@@ -1353,7 +1365,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       yield* Ref.set(unsureSinceMs, null);
       const waited = yield* lease.isOver(threadId);
       yield* lease.setUntil(leads ? nowMs + Failover.PEER_SILENT_AFTER_MS : Infinity);
-      if (leads && waited) yield* pauseLocalBotSchedules(false);
+      if (leads) yield* alignRoutines(true, state.lastPeerContactAt);
       if (waited && input.startWaitingRun) yield* input.startWaitingRun;
       if (pairing && state && leads) yield* takePendingRuns(pairing, state);
     },

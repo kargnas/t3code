@@ -452,6 +452,7 @@ const openPair = Effect.fn("test.openPair")(function* (
     const schedules = makeInMemoryScheduledTasks(isPrimary ? [botRoutine(id, projectId)] : []);
     /** How often the next calls of the scheduler fail. */
     const failing = { setEnabled: 0, upsert: 0 };
+    const ranNow: string[] = [];
     const refuse = (message: string) => Effect.fail(new ScheduledTaskError({ message }));
     const layerSchedules = Layer.effect(
       ScheduledTaskService.ScheduledTaskService,
@@ -479,6 +480,13 @@ const openPair = Effect.fn("test.openPair")(function* (
               return refuse("database is locked");
             }
             return service.upsert(input);
+          }),
+        runNow: (input: { readonly id: ScheduledTaskId }) =>
+          Effect.sync(() => {
+            const task = { ...schedules.tasks.get(input.id)!, lastRunAt: time.nowIso() };
+            schedules.tasks.set(input.id, task);
+            ranNow.push(task.prompt);
+            return { task, threadId: null };
           }),
       })),
     ).pipe(Layer.provide(schedules.layer));
@@ -588,6 +596,11 @@ const openPair = Effect.fn("test.openPair")(function* (
       turns,
       sent: () => [...sent.values()],
       tasks: schedules.tasks,
+      routines: () =>
+        [...schedules.tasks.values()].map(
+          (task) => `${task.prompt}: ${task.enabled ? "on" : "off"}`,
+        ),
+      ranNow,
       setPluggedIn: server.setPluggedIn,
       restart: Effect.gen(function* () {
         lease = Context.get(yield* Layer.build(layerLease), BotLease.BotLease);
@@ -1511,6 +1524,7 @@ it.live.each(["both", "b-to-a"] as const)(
       yield* old.write("TODO.json", "synced");
       yield* settle(1);
       yield* old.write("TODO.json", "newest");
+      for (const task of old.tasks.values()) old.tasks.set(task.id, { ...task, prompt: "newest" });
       yield* next.move(runHere);
       yield* settle();
       expect(yield* roles).toEqual(["standby", "primary"]);
@@ -1518,6 +1532,7 @@ it.live.each(["both", "b-to-a"] as const)(
         "newest",
         "newest",
       ]);
+      expect([old.routines(), next.routines()]).toEqual([["newest: off"], ["newest: on"]]);
     }).pipe(Effect.provide(layerPair)),
 );
 
@@ -1723,6 +1738,116 @@ it.live.each(["both", "a-to-b", "b-to-a"] as const)(
         "Go on: cancelled",
       ]);
     }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("routines survive a takeover and the way back", () =>
+  Effect.gen(function* () {
+    const { a: old, b: next, time, settle } = yield* openPair();
+    const fs = yield* FileSystem.FileSystem;
+    const routine = (name: string, over: Partial<ScheduledTask> = {}) => {
+      const task = botRoutine(old.id, old.projectId, {
+        id: ScheduledTaskId.make(`scheduled-task:${name}`),
+        prompt: name,
+        ...over,
+      });
+      old.tasks.set(task.id, task);
+      return task;
+    };
+    /** Older builds listed what is on for the bot, and the main machine only when it synced. */
+    const writeOldLedger = Effect.fnUntraced(function* (host: typeof old) {
+      const file = `${host.bot.stateDir}/bot-schedules-ledger.json`;
+      const ledger = decodeJson(yield* fs.readFileString(file)) as Record<string, object>;
+      for (const { id, prompt, updatedAt } of host.tasks.values()) {
+        const desiredEnabled = host === old || prompt !== "paused";
+        ledger[id] = { desiredEnabled, updatedAt, deletedAt: null };
+      }
+      yield* fs.writeFileString(file, encodePolicy(ledger));
+    });
+    const at = (seconds: number) => DateTime.formatIso(DateTime.add(time.now(), { seconds }));
+    old.tasks.clear();
+    const edited = routine("edited");
+    const secret = routine("secret");
+    routine("once", { schedule: { type: "once", runAt: at(140) } });
+    // The scheduler leaves a one-time routine on after its run.
+    routine("done", {
+      schedule: { type: "once", runAt: at(-20) },
+      lastRunAt: at(-19),
+    });
+    routine("paused", { enabled: false });
+    yield* settle(1);
+    expect(next.routines()).toEqual([
+      "edited: off",
+      "secret: off",
+      "once: off",
+      "done: off",
+      "paused: off",
+    ]);
+    yield* next.move(runHere);
+    yield* old.move(runHere);
+    expect(old.routines()).toEqual([
+      "edited: on",
+      "secret: on",
+      "once: on",
+      "done: off",
+      "paused: off",
+    ]);
+    expect([...old.ranNow, ...next.ranNow]).toEqual([]);
+
+    // The backup does not get what changes now: it cannot save one, and the other looks like a secret.
+    routine("added");
+    old.tasks.set(secret.id, { ...secret, prompt: "Read the token: field" });
+    next.failing.upsert = 1;
+    yield* writeOldLedger(old);
+    yield* time.advance(120_000);
+    yield* old.check;
+    expect(old.routines()).toContain("paused: off");
+    yield* old.setPluggedIn(false);
+    yield* writeOldLedger(next);
+    next.failing.setEnabled = 1;
+    yield* next.move(takeOver);
+    yield* next.check;
+    expect(next.routines()).toEqual([
+      "edited: on",
+      "secret: on",
+      "once: off",
+      "done: off",
+      "paused: off",
+    ]);
+    expect(next.ranNow).toEqual(["once"]);
+
+    next.tasks.set(edited.id, { ...next.tasks.get(edited.id)!, prompt: "changed", enabled: false });
+    yield* old.setPluggedIn(true);
+    yield* settle();
+    expect(next.routines()).toEqual([
+      "changed: off",
+      "secret: on",
+      "once: off",
+      "done: off",
+      "paused: off",
+      "added: on",
+    ]);
+    expect(old.routines()).toEqual([
+      "changed: off",
+      "Read the token: field: off",
+      "once: off",
+      "done: off",
+      "paused: off",
+      "added: off",
+    ]);
+
+    yield* old.move(runHere);
+    yield* settle();
+    expect(old.routines()).toEqual([
+      "changed: off",
+      "Read the token: field: on",
+      "once: off",
+      "done: off",
+      "paused: off",
+      "added: on",
+    ]);
+    expect(next.routines().filter((routine) => routine.endsWith(": on"))).toEqual([]);
+    expect(old.ranNow).toEqual([]);
+  }).pipe(Effect.provide(layerPair)),
 );
 
 it.live(

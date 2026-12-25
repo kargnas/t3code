@@ -35,7 +35,10 @@ import type {
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 
 const LedgerEntry = Schema.Struct({
-  desiredEnabled: Schema.Boolean,
+  /** The routine is on for the bot, but off here until this machine leads. */
+  keptOff: Schema.optionalKey(Schema.Boolean),
+  /** Older builds wrote this instead, on the machine that leads for each routine that is on. */
+  desiredEnabled: Schema.optionalKey(Schema.Boolean),
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
 });
@@ -65,6 +68,12 @@ const saveScheduleLedger = Effect.fn("BotScheduledSync.saveLedger")(function* (
   yield* writeFileStringAtomically({ filePath, contents });
 });
 
+/** A one-time routine stays as it is after its run, so only the time of that run tells. */
+const hasRunOnce = ({ schedule, lastRunAt }: Pick<ScheduledTask, "schedule" | "lastRunAt">) =>
+  schedule.type === "once" &&
+  lastRunAt !== null &&
+  Date.parse(lastRunAt) >= Date.parse(schedule.runAt);
+
 function toUpsertSchedule(schedule: ScheduledTask["schedule"]): ScheduledTaskUpsertSchedule | null {
   switch (schedule.type) {
     case "interval":
@@ -83,7 +92,6 @@ export const exportBotScheduledTasks = Effect.fn("BotScheduledSync.export")(func
   readonly id: EnvironmentId;
   readonly stateDir: string;
   readonly isPrimary: boolean;
-  readonly preserveDesiredEnabled?: boolean;
 }) {
   const scheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   if (scheduled._tag === "None") return [] as BotScheduledTaskSyncEntry[];
@@ -99,31 +107,24 @@ export const exportBotScheduledTasks = Effect.fn("BotScheduledSync.export")(func
   let ledgerChanged = false;
 
   for (const task of botTasks) {
-    if (sensitive(task.prompt)) continue;
     seenIds.add(task.id);
+    if (sensitive(task.prompt)) continue;
     const existing = ledger[task.id];
-    const desiredEnabled =
-      input.isPrimary && !input.preserveDesiredEnabled
-        ? task.enabled
-        : (existing?.desiredEnabled ?? task.enabled);
+    const keptOff = !task.enabled && existing?.keptOff === true;
     if (
       !existing ||
-      existing.desiredEnabled !== desiredEnabled ||
+      existing.keptOff !== keptOff ||
       existing.deletedAt !== null ||
       existing.updatedAt !== task.updatedAt
     ) {
-      ledger[task.id] = {
-        desiredEnabled,
-        updatedAt: task.updatedAt,
-        deletedAt: null,
-      };
+      ledger[task.id] = { keptOff, updatedAt: task.updatedAt, deletedAt: null };
       ledgerChanged = true;
     }
     entries.push({
       id: task.id,
       title: task.title,
       prompt: task.prompt,
-      desiredEnabled,
+      desiredEnabled: (task.enabled || keptOff) && !hasRunOnce(task),
       schedule: task.schedule,
       threadMode: scheduledTaskThreadMode(task),
       sendMode: scheduledTaskEffectiveSendMode(task),
@@ -187,45 +188,35 @@ function entryStamp(entry: BotScheduledTaskSyncEntry): number {
   );
 }
 
+/**
+ * The routines each machine still needs from the other one. A machine that has none under an id takes
+ * the other one's, also when that is a record of a deletion. Of two that differ, the one of the
+ * machine that leads stays, and without such a machine the newer one.
+ */
 export function reconcileBotScheduledTasks(
   local: ReadonlyArray<BotScheduledTaskSyncEntry>,
   remote: ReadonlyArray<BotScheduledTaskSyncEntry>,
-  mode: "three-way" | "prefer-local" | "prefer-remote",
+  leader: "local" | "remote" | null,
 ): {
   readonly pull: ReadonlyArray<BotScheduledTaskSyncEntry>;
   readonly push: ReadonlyArray<BotScheduledTaskSyncEntry>;
 } {
   const localMap = new Map(local.map((entry) => [entry.id, entry]));
   const remoteMap = new Map(remote.map((entry) => [entry.id, entry]));
-  const allIds = new Set([...localMap.keys(), ...remoteMap.keys()]);
   const pull: BotScheduledTaskSyncEntry[] = [];
   const push: BotScheduledTaskSyncEntry[] = [];
 
-  for (const id of allIds) {
+  for (const id of new Set([...localMap.keys(), ...remoteMap.keys()])) {
     const l = localMap.get(id);
     const r = remoteMap.get(id);
-    if (l && r && sameEntry(l, r)) continue;
-    if (mode === "prefer-local") {
-      if (l) push.push(l);
-      else if (r && r.deletedAt === null) {
-        push.push({ ...r, desiredEnabled: false, deletedAt: r.updatedAt });
-      }
-      continue;
-    }
-    if (mode === "prefer-remote") {
-      if (r) pull.push(r);
-      else if (l && l.deletedAt === null) {
-        pull.push({ ...l, desiredEnabled: false, deletedAt: l.updatedAt });
-      }
-      continue;
-    }
-    if (l && !r) {
-      push.push(l);
-    } else if (!l && r) {
-      pull.push(r);
-    } else if (l && r) {
-      if (entryStamp(r) >= entryStamp(l)) pull.push(r);
+    if (l && r) {
+      if (sameEntry(l, r)) continue;
+      if (leader === null ? entryStamp(r) >= entryStamp(l) : leader === "remote") pull.push(r);
       else push.push(l);
+    } else if (l) {
+      push.push(l);
+    } else if (r) {
+      pull.push(r);
     }
   }
   return { pull, push };
@@ -262,18 +253,20 @@ export const applyBotScheduledTasks = Effect.fn("BotScheduledSync.apply")(functi
 
   const threadId = botThreadId(input.id);
   const { projectId } = yield* folders.value.ensureScratchProject;
+  const { tasks } = yield* scheduled.value.list();
+  const localTasks = new Map(tasks.map((task) => [task.id, task]));
   const ledger = { ...(yield* loadScheduleLedger(input.stateDir)) };
   const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
   let ensuredThread = false;
 
   for (const entry of input.entries) {
-    if (entry.deletedAt !== null) {
-      ledger[entry.id] = {
-        desiredEnabled: false,
-        updatedAt: entry.updatedAt,
-        deletedAt: entry.deletedAt,
-      };
-      yield* scheduled.value.delete({ id: entry.id }).pipe(Effect.ignore);
+    const localTask = localTasks.get(entry.id);
+    // The other machine never gets such a routine, so what it has under the id is older.
+    if (localTask !== undefined && sensitive(localTask.prompt)) continue;
+    const { updatedAt, deletedAt } = entry;
+    if (deletedAt !== null) {
+      yield* scheduled.value.delete({ id: entry.id });
+      ledger[entry.id] = { keptOff: false, updatedAt, deletedAt };
       continue;
     }
     if (sensitive(entry.prompt)) continue;
@@ -284,19 +277,16 @@ export const applyBotScheduledTasks = Effect.fn("BotScheduledSync.apply")(functi
       ensuredThread = true;
     }
 
-    // A one-time schedule in the past cannot be saved as enabled; keep it disabled if already past.
-    const isPastOnce =
-      upsertSchedule.type === "once" &&
-      (!Number.isFinite(Date.parse(upsertSchedule.runAt)) ||
-        Date.parse(upsertSchedule.runAt) <= nowMs);
-    const effectiveEnabled = input.activateEnabled && entry.desiredEnabled && !isPastOnce;
+    // The scheduler refuses to turn on a one-time routine whose time is over.
+    const isOver = upsertSchedule.type === "once" && !(Date.parse(upsertSchedule.runAt) > nowMs);
+    const enabled = input.activateEnabled && entry.desiredEnabled && !isOver;
 
-    yield* scheduled.value
+    const saved = yield* scheduled.value
       .upsert({
         id: entry.id,
         title: entry.title,
         prompt: entry.prompt,
-        enabled: effectiveEnabled,
+        enabled,
         schedule: upsertSchedule,
         projectId,
         threadId,
@@ -310,76 +300,78 @@ export const applyBotScheduledTasks = Effect.fn("BotScheduledSync.apply")(functi
         creationSource: entry.creationSource,
         ...(entry.gateScript === undefined ? {} : { gateScript: entry.gateScript }),
       })
-      .pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Bot sync could not mirror scheduled task", {
-            taskId: entry.id,
-            reason: error._tag,
-          }),
-        ),
-      );
-    ledger[entry.id] = {
-      desiredEnabled: entry.desiredEnabled && !isPastOnce,
-      updatedAt: entry.updatedAt,
-      deletedAt: null,
-    };
+      .pipe(Effect.result);
+    if (saved._tag === "Failure") {
+      yield* Effect.logWarning("Bot sync could not mirror scheduled task", {
+        taskId: entry.id,
+        reason: saved.failure._tag,
+      });
+      continue;
+    }
+    ledger[entry.id] = { keptOff: entry.desiredEnabled && !enabled, updatedAt, deletedAt };
   }
 
   yield* saveScheduleLedger(input.stateDir, ledger);
 });
 
-/** Pauses every bot scheduled task on standby, and resumes desired tasks on promotion. */
-export const setBotScheduledTasksPaused = Effect.fn("BotScheduledSync.setPaused")(
-  function* (input: {
-    readonly id: EnvironmentId;
-    readonly stateDir: string;
-    readonly paused: boolean;
-  }) {
-    const scheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
-    if (scheduled._tag === "None") return;
-    const threadId = botThreadId(input.id);
-    const { tasks } = yield* scheduled.value.list();
-    const botTasks = tasks.filter(
-      (task) => task.threadId === threadId && task.schedule.type !== "webhook",
-    );
-    const ledger = { ...(yield* loadScheduleLedger(input.stateDir)) };
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    let changed = false;
+/**
+ * Turns the bot's routines off on standby, and turns on again what was off for that once the machine
+ * leads. A one-time routine that came due while no machine ran the bot runs then.
+ */
+export const alignBotScheduledTasks = Effect.fn("BotScheduledSync.align")(function* (input: {
+  readonly id: EnvironmentId;
+  readonly stateDir: string;
+  readonly leads: boolean;
+  /** Since when the other machine may have missed one-time routines. It ran the ones before. */
+  readonly missedSinceMs?: number;
+}) {
+  const scheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
+  if (scheduled._tag === "None") return;
+  const ledger = { ...(yield* loadScheduleLedger(input.stateDir)) };
+  if (input.leads && !Object.values(ledger).some((entry) => entry.keptOff)) return;
+  const mark = (task: ScheduledTask, keptOff: boolean) => {
+    ledger[task.id] = { keptOff, updatedAt: task.updatedAt, deletedAt: null };
+    return saveScheduleLedger(input.stateDir, ledger);
+  };
+  const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
 
-    for (const task of botTasks) {
-      const existing = ledger[task.id];
-      if (input.paused) {
-        if (task.enabled) {
-          ledger[task.id] = {
-            desiredEnabled: true,
-            updatedAt: task.updatedAt,
-            deletedAt: null,
-          };
-          changed = true;
-          yield* scheduled.value.setEnabled({ id: task.id, enabled: false }).pipe(Effect.ignore);
-        } else if (!existing) {
-          ledger[task.id] = {
-            desiredEnabled: false,
-            updatedAt: task.updatedAt,
-            deletedAt: null,
-          };
-          changed = true;
-        }
-      } else {
-        const wantEnabled = existing?.desiredEnabled ?? false;
-        const isPastOnce =
-          task.schedule.type === "once" && Date.parse(task.schedule.runAt) <= nowMs;
-        if (wantEnabled && !task.enabled && !isPastOnce) {
-          yield* scheduled.value.setEnabled({ id: task.id, enabled: true }).pipe(Effect.ignore);
-        }
-      }
+  const align = Effect.fnUntraced(function* (task: ScheduledTask) {
+    const { id, enabled, schedule } = task;
+    const { keptOff, desiredEnabled } = ledger[id] ?? {};
+    if (!input.leads) {
+      const isKeptOffByOlderBuild = keptOff === undefined && desiredEnabled === true;
+      if (!enabled && !isKeptOffByOlderBuild) return;
+      yield* mark(task, true);
+      if (enabled) yield* scheduled.value.setEnabled({ id, enabled: false });
+      return;
     }
+    if (enabled || keptOff !== true) return;
+    const endsAtMs = schedule.type === "once" ? Date.parse(schedule.runAt) : Infinity;
+    if (endsAtMs > nowMs) {
+      yield* scheduled.value.setEnabled({ id, enabled: true });
+    } else if (endsAtMs >= (input.missedSinceMs ?? nowMs) && !hasRunOnce(task)) {
+      yield* scheduled.value.runNow({ id });
+    }
+    yield* mark(task, false);
+  });
 
-    if (changed) {
-      yield* saveScheduleLedger(input.stateDir, ledger);
-    }
-  },
-);
+  const { tasks } = yield* scheduled.value.list();
+  yield* Effect.forEach(
+    tasks.filter(
+      (task) => task.threadId === botThreadId(input.id) && task.schedule.type !== "webhook",
+    ),
+    (task) =>
+      align(task).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Bot sync could not turn a routine on or off", {
+            taskId: task.id,
+            reason: error._tag,
+          }),
+        ),
+      ),
+    { discard: true },
+  );
+});
 
 /** Counts non-webhook scheduled tasks currently bound to this machine's bot thread. */
 export const countBotScheduledTasks = Effect.fn("BotScheduledSync.count")(function* (
