@@ -2266,6 +2266,72 @@ export default function Sidebar({
       }
     })();
   };
+  const archiveThreads = async (targets: readonly EnvironmentThreadShell[]) => {
+    const count = targets.length;
+    if (confirmThreadArchive) {
+      const api = readLocalApi();
+      if (!api) return null;
+      const confirmed = await settlePromise(() =>
+        api.dialogs.confirm(
+          count === 1
+            ? gt`Archive thread "${{ title: targets[0]!.title }}"?`
+            : gt`${plural(
+                { count },
+                {
+                  one: part`Archive ${{ count }} thread?`,
+                  other: part`Archive ${{ count }} threads?`,
+                },
+              )}`,
+        ),
+      );
+      if (confirmed._tag === "Failure" || !confirmed.value) return null;
+    }
+    const outcomes = await Promise.all(
+      targets.map(async (thread) => {
+        let archived = false;
+        const result = await archiveThread(scopeThreadRef(thread.environmentId, thread.id), {
+          onArchived: () => {
+            archived = true;
+          },
+        });
+        return { threadKey: threadShellKey(thread), archived, result };
+      }),
+    );
+    const failures = outcomes.flatMap(({ threadKey, archived, result }) =>
+      result._tag === "Failure" ? [{ threadKey, archived, result }] : [],
+    );
+    const kept = failures.filter((failure) => !failure.archived);
+    const reported = [...kept, ...failures].find(({ result }) => !isAtomCommandInterrupted(result));
+    if (reported) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: reported.archived
+            ? gt`Thread archived, but navigation failed`
+            : count === 1
+              ? gt`Failed to archive thread`
+              : gt`${plural(
+                  { count: kept.length },
+                  {
+                    one: part`Failed to archive ${{ count: kept.length }} thread`,
+                    other: part`Failed to archive ${{ count: kept.length }} threads`,
+                  },
+                )}`,
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(reported.result), messages) ??
+            gt`An error occurred.`,
+        }),
+      );
+    }
+    return kept.map(({ threadKey }) => threadKey);
+  };
+  const archiveThreadRow = useStableCallback(async (threadRef: ScopedThreadRef) => {
+    const threadKey = scopedThreadKey(threadRef);
+    const thread = threadByKeyRef.current.get(threadKey);
+    if (!thread) return;
+    const keptThreadKeys = await archiveThreads([thread]);
+    if (keptThreadKeys?.length === 0) removeFromSelection([threadKey]);
+  });
   const attemptUnsnooze = (threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await unsnoozeThread(threadRef);
@@ -3316,6 +3382,12 @@ export default function Sidebar({
           canMarkLatestRunUnread(thread.latestRun, thread.source) &&
           threadRuntimeCanArchive(thread.runtime),
       );
+      const settledSelectedThreads = selectedThreads.filter((thread) =>
+        settledThreadKeysRef.current.has(threadShellKey(thread)),
+      );
+      const archivableThreads = settledSelectedThreads.filter((thread) =>
+        threadRuntimeCanArchive(thread.runtime),
+      );
       // Presets sync across environments, so the first selected thread's stand for all.
       const menuOpenedAt = new Date();
       const snoozePresets = resolveSnoozePresets(
@@ -3393,6 +3465,16 @@ export default function Sidebar({
                 : []),
             ],
             [
+              ...(settledSelectedThreads.length > 0
+                ? [
+                    {
+                      id: "archive",
+                      label: gt`Archive (${{ count: archivableThreads.length }})`,
+                      disabled:
+                        archivableThreads.length === 0 || !canOperateThreads(archivableThreads),
+                    },
+                  ]
+                : []),
               {
                 id: "delete",
                 label: gt`Delete (${{ count }})`,
@@ -3418,8 +3500,15 @@ export default function Sidebar({
                   );
                   return current && current.settledOverride !== "settled" ? [current] : [];
                 })
-              : selectedThreads;
-      if (clicked.value === "settle" && actionTargets.length === 0) return;
+              : clicked.value === "archive"
+                ? archivableThreads.flatMap((thread) => {
+                    const key = threadShellKey(thread);
+                    const current = threadByKeyRef.current.get(key);
+                    return current && settledThreadKeysRef.current.has(key) ? [current] : [];
+                  })
+                : selectedThreads;
+      if ((clicked.value === "settle" || clicked.value === "archive") && actionTargets.length === 0)
+        return;
       if (
         clicked.value !== "mark-unread" &&
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value), messages)
@@ -3495,6 +3584,12 @@ export default function Sidebar({
           markThreadUnread(scopeThreadRef(thread.environmentId, thread.id));
         }
         clearSelection();
+        return;
+      }
+      if (clicked.value === "archive") {
+        const keptThreadKeys = await archiveThreads(actionTargets);
+        if (keptThreadKeys === null) return;
+        removeFromSelection(selectedThreadKeys.filter((key) => !keptThreadKeys.includes(key)));
         return;
       }
       if (clicked.value !== "delete") return;
@@ -3866,34 +3961,9 @@ export default function Sidebar({
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
-          case "archive": {
-            if (confirmThreadArchive) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt`Archive thread "${{ title: thread.title }}"?`),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            let didArchive = false;
-            const result = await archiveThread(threadRef, {
-              onArchived: () => {
-                didArchive = true;
-              },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: didArchive
-                    ? gt`Thread archived, but navigation failed`
-                    : gt`Failed to archive thread`,
-                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-                }),
-              );
-              return;
-            }
+          case "archive":
+            await archiveThreads([thread]);
             return;
-          }
           case "archive-older": {
             if (section !== "settled" && section !== "active") return;
             const latestArchiveServerConfigs = appAtomRegistry.get(
@@ -4511,6 +4581,7 @@ export default function Sidebar({
                           onSettle={attemptSettleStable}
                           onActionSweepStart={startActionSweep}
                           onUnsettle={attemptUnsettle}
+                          onArchive={archiveThreadRow}
                           onSnooze={attemptSnooze}
                           onUnsnooze={attemptUnsnooze}
                           onUnpin={attemptUnpin}
