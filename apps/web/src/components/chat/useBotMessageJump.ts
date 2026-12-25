@@ -1,10 +1,11 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import type { RunId } from "@t3tools/contracts";
+
 import { useEffect, useState, type RefObject } from "react";
 
 import { finishBotMessageJump, flashBotMessage, type BotMessageJump } from "../../botMessageJump";
 import type { TimelineEntry } from "../../session-logic";
 import { TIMELINE_MINIMAP_TARGET_OFFSET, type MessagesTimelineRow } from "./MessagesTimeline.logic";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 
 const entryShows = (sourceId: string) => (entry: TimelineEntry) =>
   (entry.kind === "message" && entry.message.id === sourceId) ||

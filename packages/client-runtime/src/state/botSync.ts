@@ -1,3 +1,19 @@
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import { msg } from "gt-i18n";
+
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
+import { createRuntimeCommand, followStreamInEnvironment } from "./runtime.ts";
 import {
   BOT_SYNC_CANDIDATES_ROUTE,
   BOT_SYNC_FAILOVER_ROUTE,
@@ -14,25 +30,15 @@ import {
   type BotPeerWorkSnapshot,
   type BotSyncCandidate,
   type BotSyncSkippedFile,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpMethod } from "effect/http";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-i18n";
-
-import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as ManagedRelay from "../relay/managedRelay.ts";
-import { createRuntimeCommand, followStreamInEnvironment } from "./runtime.ts";
+} from "@t3tools/contracts/botSync";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpMethod from "effect/http/HttpMethod";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const BOT_SYNC_POLL_INTERVAL = "15 seconds";
 const BOT_SYNC_PEER_WORK_POLL_INTERVAL = "30 seconds";

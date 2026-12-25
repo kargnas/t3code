@@ -3,7 +3,7 @@ import { useIsFocused } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import { botThreadId, type EnvironmentId } from "@t3tools/contracts";
+
 import { GlassView } from "expo-glass-effect";
 import { part, plural, useGT } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
@@ -23,6 +23,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotQuestions } from "./BotQuestions";
 import { useBotTodos } from "./botTodoClose";
+import { botThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const WORKING_DOT_STEP_MS = 750;
 

@@ -2,12 +2,13 @@ import {
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { isBotThreadId, type ThreadId } from "@t3tools/contracts";
+
 import { mSource, msg, type Msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
+import { isBotThreadId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export interface ComposerSendPresentation {
   readonly label: string;

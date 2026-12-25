@@ -1,5 +1,5 @@
-import type { EnvironmentId, ProjectId, PullRequestContextMetadata } from "@t3tools/contracts";
-import { todoIdOfContextId } from "@t3tools/shared/composerContextReferences";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import { useGT } from "gt-react";
 import {
   CircleDashedIcon,
@@ -21,6 +21,7 @@ import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
 import { preloadPullRequestDetailPanel } from "./chat/rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { todoIdOfContextId } from "@t3tools/shared/composerContextReferences";
 
 export const PULL_REQUEST_CHIP_KINDS = {
   open: "pr-open",

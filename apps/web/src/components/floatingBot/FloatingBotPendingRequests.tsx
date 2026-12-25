@@ -1,10 +1,4 @@
 import {
-  AuthOrchestrationOperateScope,
-  type ProviderApprovalDecision,
-  type RuntimeRequestId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -27,6 +21,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalActions";
 import { Button } from "../ui/button";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const APPROVAL_LABEL_MESSAGES: Readonly<Record<PendingApproval["requestKind"], string>> = {
   command: msg("Command approval"),

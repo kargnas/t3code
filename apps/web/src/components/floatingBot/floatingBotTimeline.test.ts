@@ -1,16 +1,3 @@
-import {
-  ChatAttachmentId,
-  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
-  matchesFromThreadDeliveryStatusRuleIds,
-  MessageId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
-  type ProviderTurnId,
-  RunId,
-  ScheduledTaskId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -29,6 +16,23 @@ import {
   resolveFloatingBotDeliveryStatusBubbleId,
   shouldAutoLoadEarlierFloatingBotHistory,
 } from "./floatingBotTimeline";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import {
+  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+  matchesFromThreadDeliveryStatusRuleIds,
+} from "@t3tools/contracts/threadDeliveryStatus";
+import {
+  MessageId,
+  type ProviderTurnId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 
 const THREAD_ID = ThreadId.make("bot-local");
 const RUN_ID = RunId.make("run-1");

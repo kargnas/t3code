@@ -1,11 +1,3 @@
-import type {
-  BotSyncedCodingAgent,
-  NodeId,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
-  ScopedProjectRef,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type { M } from "gt-i18n";
 
@@ -28,6 +20,13 @@ import {
   type ThreadSubagentOverviewRow,
 } from "./threadSubagents.ts";
 import { subagentRequest } from "./threads.ts";
+import type { BotSyncedCodingAgent } from "@t3tools/contracts/botSync";
+import type { NodeId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 
 export type BotWorkAgent =
   | {

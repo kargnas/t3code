@@ -20,7 +20,7 @@ import {
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 // Runs on every resize, so it asks for the running animations and never searches the page's elements.
 function panelWidthTransitions(element: HTMLElement) {

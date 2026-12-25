@@ -1,22 +1,22 @@
 import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
+  type EnvironmentId,
+  ProjectId,
   botThreadId,
   CommandId,
-  type EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ProjectId,
-  type ProjectReadFileResult,
-  type ScopedProjectRef,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   type EnvironmentRpcInput,
@@ -35,6 +35,7 @@ import { createProject, deleteProject, updateProject } from "../operations/comma
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
 import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 
 export type {
   CreateProjectInput,

@@ -8,15 +8,17 @@ import {
   threadListTabProjectKeys,
   type ThreadListTab,
 } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId } from "@t3tools/contracts";
+
 import type { LegendListRef } from "@legendapp/list/react-native";
-import { AsyncResult } from "effect/reactivity";
+
 import { type RefObject, useMemo, useState } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectScope } from "./homeThreadList";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 /**
  * The thread list's tab, saved per device, and the scope it lists: the Projects tab's project

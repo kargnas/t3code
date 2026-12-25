@@ -8,7 +8,7 @@ import {
   type BotTodoTree,
 } from "@t3tools/client-runtime/state/bot-work";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+
 import { getMessages, msg, part, plural } from "gt-react-native";
 import { AppState } from "react-native";
 
@@ -17,6 +17,8 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const mobileBotTodoDeleteBatcher = createBotTodoDeleteBatcher({
   registry: appAtomRegistry,

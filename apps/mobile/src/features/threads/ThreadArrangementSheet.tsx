@@ -5,15 +5,21 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
+  getThreadListOrderedSection,
+  THREAD_LIST_SETTLED_INITIAL_COUNT,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadListInboxReturns,
+} from "@t3tools/client-runtime/state/thread-list";
+import {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
-import { isBotThreadId } from "@t3tools/contracts";
+
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
-import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import Reanimated from "react-native-reanimated";
 import { threadDragGapOffset } from "./threadDragGap";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -46,15 +52,11 @@ import {
   threadDragAction,
   type ThreadMoveDestination,
 } from "./threadOrder";
-import {
-  getThreadListOrderedSection,
-  THREAD_LIST_SETTLED_INITIAL_COUNT,
-  THREAD_LIST_SETTLED_PAGE_COUNT,
-  threadListInboxReturns,
-} from "./threadList";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { isBotThreadId } from "@t3tools/contracts/baseSchemas";
+import { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 
 const keyOf = (thread: EnvironmentThreadShell) => scopedThreadKey(thread.environmentId, thread.id);
 type Section = "pinned" | "active" | "snoozed" | "settled";

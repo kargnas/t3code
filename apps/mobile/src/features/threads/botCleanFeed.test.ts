@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 
 import {
   BOT_TIMESTAMP_GAP_MS,
@@ -9,6 +8,7 @@ import {
   filterBotCleanFeedEntries,
 } from "./botCleanFeed";
 import type { ThreadFeedRow } from "./pending-thread-feed";
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 
 const runId = RunId.make("run-1");
 const threadId = ThreadId.make("bot-env-1");

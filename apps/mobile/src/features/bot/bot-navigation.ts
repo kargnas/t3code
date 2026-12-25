@@ -1,15 +1,22 @@
-import { CommonActions } from "@react-navigation/native";
-import type { NavigationState, PartialState } from "@react-navigation/native";
+import { CommonActions, type NavigationState, type PartialState } from "@react-navigation/native";
+
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
-import { isBotThreadId } from "@t3tools/contracts";
 
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
+import { isBotThreadId } from "@t3tools/contracts/baseSchemas";
 
 export const BOT_SHEET_ROUTE = "BotSheet";
 
 type RouteLike = { readonly name: string; readonly params?: object | undefined };
 
-function botSheetAction(params: { readonly environmentId: string; readonly threadId: string }) {
+export type BotSheetParams = {
+  readonly environmentId: string;
+  readonly threadId: string;
+  /** The sheet shows this device's bot, wherever that moves. Unset for a link to one machine's bot. */
+  readonly followsBotTarget?: true;
+};
+
+function botSheetAction(params: BotSheetParams) {
   // `pop` returns to a sheet already under another sheet instead of stacking a second one.
   return CommonActions.navigate({ name: BOT_SHEET_ROUTE, params, pop: true });
 }
@@ -17,7 +24,11 @@ function botSheetAction(params: { readonly environmentId: string; readonly threa
 export function openBotSheet(target: BotTarget) {
   whenRootNavigationReady(() =>
     rootNavigationRef.dispatch({
-      ...botSheetAction({ environmentId: target.environmentId, threadId: target.threadId }),
+      ...botSheetAction({
+        environmentId: target.environmentId,
+        threadId: target.threadId,
+        followsBotTarget: true,
+      }),
       target: rootNavigationRef.getRootState()?.key,
     }),
   );

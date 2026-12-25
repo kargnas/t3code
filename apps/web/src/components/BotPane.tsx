@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EditorId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -33,8 +33,7 @@ import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useRemoteOpenState } from "../remoteOpen";
-import { botEnvironmentIdsAtom, botTargetAtom, botWorkspaceRootAtom } from "../state/bot";
-import { botSync } from "../state/botSync";
+import { botTargetAtom, botWorkspaceRootAtom } from "../state/bot";
 import { useQuietThreadShell } from "../state/entities";
 import {
   useEnvironmentIdentities,
@@ -46,6 +45,7 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { BotWorkSidebar, BotWorkSidebarRail } from "./BotWorkSidebar";
+import { BotMachineMenuItems } from "./botWork/BotMachineMenuItems";
 import { BotSyncControl } from "./botWork/BotSyncControl";
 import { BotTokenStrip } from "./botWork/BotTokenStrip";
 import ChatView from "./ChatView";
@@ -59,20 +59,14 @@ import { ESCAPE_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { ComposerFooterActionsContext } from "./chat/composerFooterActions";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSeparator,
-  MenuTrigger,
-} from "./ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useSidebar } from "./ui/sidebar";
 import { Spinner } from "./ui/spinner";
 import { Toggle } from "./ui/toggle";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 // Open layers that take Escape before the bot pane, even when focus is outside them
 // (for instance a popover with `initialFocus={false}` opened after the pane).
@@ -255,7 +249,6 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
   const navigate = useNavigate();
   const identities = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
-  const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(environmentId));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const availableEditors =
@@ -274,9 +267,8 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
       hostEnvironmentId,
       remoteOpenMode: remoteOpenState.mode,
     });
-  const labelOf = (id: EnvironmentId) =>
-    identities.find((identity) => identity.environmentId === id)?.label ?? id;
-  const machine = labelOf(environmentId);
+  const machine =
+    identities.find((identity) => identity.environmentId === environmentId)?.label ?? environmentId;
   const title = gt`Bot · ${{ machine }}`;
   const openBotFolderSettings = () =>
     void navigate({
@@ -304,21 +296,7 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
           <ChevronDownIcon aria-hidden />
         </MenuTrigger>
         <MenuPopup align="start">
-          <MenuRadioGroup
-            value={environmentId}
-            onValueChange={(next: EnvironmentId) =>
-              void updateClientSettings({ botEnvironmentId: next })
-            }
-          >
-            {botEnvironmentIds.map((id) => (
-              <BotMachinePickerItem
-                key={id}
-                environmentId={id}
-                label={labelOf(id)}
-                kind={machines.get(id) ?? "server"}
-              />
-            ))}
-          </MenuRadioGroup>
+          <BotMachineMenuItems shownEnvironmentId={environmentId} />
           <MenuSeparator />
           <MenuItem
             onClick={() =>
@@ -371,44 +349,6 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
         <XIcon />
       </DialogPrimitive.Close>
     </WorkspacePageHeader>
-  );
-}
-
-function BotMachinePickerItem({
-  environmentId,
-  label,
-  kind,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly kind: Parameters<typeof EnvironmentMachineIcon>[0]["kind"];
-}) {
-  const gt = useGT();
-  const syncStatus = useAtomValue(botSync.statusValueAtom(environmentId));
-  const roleLabel =
-    syncStatus?.enabled === true && syncStatus.role !== null
-      ? syncStatus.role === "primary"
-        ? syncStatus.preferredPrimaryId !== null &&
-          syncStatus.preferredPrimaryId !== syncStatus.environmentId
-          ? gt`Running as backup`
-          : gt`Running bot`
-        : gt`Backup`
-      : null;
-  const standbyWithConnectedPrimary =
-    syncStatus?.enabled === true &&
-    syncStatus.role === "standby" &&
-    syncStatus.peerConnection === "connected";
-  return (
-    <MenuRadioItem value={environmentId} disabled={standbyWithConnectedPrimary} closeOnClick>
-      <span className="flex items-center gap-2">
-        <EnvironmentMachineIcon aria-hidden kind={kind} />
-        <span className="flex-1 truncate">{label}</span>
-        {roleLabel !== null ? (
-          <span className="text-2xs text-muted-foreground">{roleLabel}</span>
-        ) : null}
-        <MenuRadioItemIndicator />
-      </span>
-    </MenuRadioItem>
   );
 }
 

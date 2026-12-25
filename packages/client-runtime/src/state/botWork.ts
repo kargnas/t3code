@@ -1,24 +1,8 @@
-import {
-  BotCloseTodosError,
-  repositoryGroupingDisplayNameOf,
-  repositoryGroupingKeyOf,
-  type BotCloseTodosInput,
-  type BotPeerWorkSnapshot,
-  type BotSyncedCodingAgent,
-  type EnvironmentId,
-  type MessageId,
-  type NodeId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
-  type RunId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
 import { todoContextReference } from "@t3tools/shared/composerContextReferences";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+
 import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
 
@@ -48,6 +32,25 @@ import {
   type AtomCommandResult,
 } from "./runtime.ts";
 import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
+import {
+  BotCloseTodosError,
+  type BotCloseTodosInput,
+  type BotPeerWorkSnapshot,
+  type BotSyncedCodingAgent,
+} from "@t3tools/contracts/botSync";
+import {
+  repositoryGroupingDisplayNameOf,
+  repositoryGroupingKeyOf,
+  type ScopedThreadRef,
+} from "@t3tools/contracts/environment";
+import type { EnvironmentId, MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 // The bot folder's hooks own these files. T3 reads them (and closes review to-dos directly via
 // `bot.closeTodos`), so a format it does not know shows as unreadable (to-dos, questions) or as no

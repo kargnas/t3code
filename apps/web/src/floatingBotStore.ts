@@ -1,10 +1,3 @@
-import {
-  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
-  FLOATING_BOT_MIN_CONTENT_SIZE,
-  type FloatingBotContentSize,
-  type FloatingBotNativeGlassKind,
-  type FloatingBotStash,
-} from "@t3tools/contracts";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
@@ -18,6 +11,13 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 import { setFocusedFloatingWindow, type FloatingWindow } from "./threadPopoutStore";
+import {
+  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
+  FLOATING_BOT_MIN_CONTENT_SIZE,
+  type FloatingBotContentSize,
+  type FloatingBotNativeGlassKind,
+  type FloatingBotStash,
+} from "@t3tools/contracts/ipc";
 
 export interface FloatingBotSurface extends FloatingBotLayer {
   readonly dock: FloatingBotLayer;

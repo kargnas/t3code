@@ -1,8 +1,8 @@
 import {
-  FLOATING_BOT_CONTENT_INSETS,
   type ContextMenuItem,
   type ContextMenuSource,
-} from "@t3tools/contracts";
+  FLOATING_BOT_CONTENT_INSETS,
+} from "@t3tools/contracts/ipc";
 import { type M, mSource, msg } from "gt-react";
 
 import { FLOATING_BOT_DOCK_SELECTOR } from "./lib/floatingBotSpring";

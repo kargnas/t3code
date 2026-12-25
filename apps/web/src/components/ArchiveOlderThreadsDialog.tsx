@@ -10,7 +10,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import type { EnvironmentId, OrchestrationV2ArchiveOlderThreadsResult } from "@t3tools/contracts";
+
 import { useRouter } from "@tanstack/react-router";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
@@ -53,6 +53,8 @@ import {
 } from "./ui/dialog";
 import { Spinner } from "./ui/spinner";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ArchiveOlderThreadsResult } from "@t3tools/contracts/orchestrationV2";
 
 const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin"];
 

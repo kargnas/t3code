@@ -1,16 +1,4 @@
 import {
-  type BotMessageReaction,
-  BotMessageReactionError,
-  EventId,
-  isBotThreadId,
-  type MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
-  type RunId,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
-import {
   MAX_BOT_MESSAGE_REACTIONS,
   mergeBotMessageReactions,
   shownBotMessageReactions,
@@ -25,6 +13,20 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import {
+  type BotMessageReaction,
+  EventId,
+  isBotThreadId,
+  type MessageId,
+  type RunId,
+  type ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { BotMessageReactionError } from "@t3tools/contracts/botSync";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 
 export type BotReactionTarget = "turn_start" | "latest" | "latest_unreacted";
 

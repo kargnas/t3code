@@ -10,7 +10,7 @@ import {
   type BotTodoCloseFailure,
   type BotTodoHeldClose,
 } from "@t3tools/client-runtime/state/bot-work";
-import type { EnvironmentId } from "@t3tools/contracts";
+
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import {
   createContext,
@@ -21,7 +21,7 @@ import {
   type RefObject,
 } from "react";
 import { Pressable, View, type ScrollViewInstance, type ViewInstance } from "react-native";
-import Animated, { useAnimatedStyle, withTiming } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -32,6 +32,8 @@ import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 import { BotTodoTimeLabelsRow, BotTodoTimes, useBotTodoTimeLabels } from "./BotTodoTimes";
 import { botTodoRowDismissalKey } from "./botTodoClose";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useAnimatedStyle, withTiming } from "react-native-reanimated";
 
 /** Where a tree line runs, from the left edge of the rows it holds. */
 const LINE_INSET = 9;

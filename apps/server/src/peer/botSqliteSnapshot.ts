@@ -4,8 +4,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
-import { BOT_SQLITE_PATH, type BotSqliteSnapshot } from "@t3tools/contracts";
+
 import { backupsDirectory, checkDirectory, digest } from "./botDocuments.ts";
+import { BOT_SQLITE_PATH, type BotSqliteSnapshot } from "@t3tools/contracts/botSync";
 
 const MAX_SQLITE_RAW_BYTES = 32 * 1024 * 1024;
 const MAX_SQLITE_GZIP_BYTES = 4 * 1024 * 1024;

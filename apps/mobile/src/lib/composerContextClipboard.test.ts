@@ -1,13 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ChatAttachmentId,
   ComposerContextId,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
@@ -69,6 +65,11 @@ import {
   prepareRewindComposerContent,
 } from "./composerContextClipboard";
 import { createComposerContextHistory } from "./composerContext";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  ChatAttachmentId,
+} from "@t3tools/contracts/chatAttachment";
 
 const image = {
   version: 1 as const,

@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ResponseContextRecord, ScopedThreadRef } from "@t3tools/contracts";
+
 import type { ReactNode } from "react";
 
 import {
@@ -9,6 +9,8 @@ import {
 } from "../../state/queued-run-edit";
 import { requestComposerDraftFocus, setComposerDraftReply } from "../../state/use-composer-drafts";
 import { StartReplyContext } from "../threads/MessageReply";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /** Lets the messages of the bot's conversation be replied to; other threads only show replies. */
 export function BotMessageReplies(props: {

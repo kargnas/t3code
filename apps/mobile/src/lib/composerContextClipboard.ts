@@ -1,19 +1,21 @@
 import { requireNativeModule } from "expo";
 import { type M, getMessages, mSource, msg } from "gt-react-native";
 import { translatableError } from "@t3tools/client-runtime/errors";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  ComposerContextId,
-  type ChatAttachment,
-  type OrchestrationMessageContext,
-  type ComposerContextClipboardFragment,
-  type ComposerContextRecord,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ChatAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import {
+  type ComposerContextRecord,
   COMPOSER_CONTEXT_MAX_RECORDS,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+  ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import {
   decodeComposerContextClipboardHtml,
   decodeComposerContextFragment,

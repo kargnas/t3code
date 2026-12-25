@@ -4,12 +4,13 @@ import {
   sameProjectGroupOrder,
   sortProjectsByGroupOrder,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { isBotThreadId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
+import { isBotThreadId } from "@t3tools/contracts/baseSchemas";
 
 // Thread shells change on every agent tick, but the sidebar order they decide rarely does. The
 // equality check keeps screens that list projects from re-rendering on each tick.

@@ -1,4 +1,4 @@
-import type { FloatingBotStash } from "@t3tools/contracts";
+import type { FloatingBotStash } from "@t3tools/contracts/ipc";
 
 export function isFloatingBotStash(value: unknown): value is FloatingBotStash {
   if (typeof value !== "object" || value === null) return false;

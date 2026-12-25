@@ -1,7 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createThreadDeliveryStatusRefresh } from "@t3tools/client-runtime/state/thread-delivery-status-refresh";
-import { type MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+
 import { useGT } from "gt-react";
 
 import { useQuietThreadShellSelector } from "../../state/entities";
@@ -10,6 +10,8 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { hasThreadDeliveryStatus, ThreadDeliveryStatusLabels } from "../ThreadDeliveryStatusBadge";
 import { Spinner } from "../ui/spinner";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const threadDeliveryStatusRefresh = createThreadDeliveryStatusRefresh({
   refresh: orchestrationEnvironment.refreshThreadDeliveryStatus,

@@ -30,14 +30,9 @@ import {
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
-import {
-  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
-  EnvironmentId,
-  matchesFromThreadDeliveryStatusRuleIds,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -66,6 +61,10 @@ import { resolveThreadProviderInstance } from "../threads/thread-provider-instan
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
+import {
+  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+  matchesFromThreadDeliveryStatusRuleIds,
+} from "@t3tools/contracts/threadDeliveryStatus";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
 const SAMPLE_NOW = Date.parse("2026-01-02T12:00:00Z");
@@ -100,6 +99,7 @@ function useSampleChipContent(): ThreadRowItemContent {
       workspaceRoot: null,
       faviconPath: null,
     },
+    projectDisplayName: "t3code",
     branch: "t3/mobile-workflows",
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
@@ -402,6 +402,7 @@ export function SettingsThreadRowsRouteScreen() {
                   snoozePresetMinute={undefined}
                   resolvedSnoozePresets={undefined}
                   project={sample.project}
+                  projectDisplayName={sample.project.title}
                   projectIconFallbacks={undefined}
                   providers={previewProviders}
                   providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}

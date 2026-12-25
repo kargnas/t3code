@@ -1,4 +1,3 @@
-import type { BotMessageReaction, TurnItemId } from "@t3tools/contracts";
 import {
   hasBotMessageReaction,
   MORE_REACTION_EMOJI,
@@ -9,12 +8,14 @@ import * as Haptics from "expo-haptics";
 import { msg, useMessages } from "gt-react-native";
 import { createContext, Fragment, use, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
-import Animated, { css } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import type { BotMessageReaction, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { css } from "react-native-reanimated";
 
 type Reactions = ReadonlyArray<BotMessageReaction> | undefined;
 

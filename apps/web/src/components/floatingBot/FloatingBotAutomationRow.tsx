@@ -1,4 +1,3 @@
-import type { EnvironmentId } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, useGT, useMessages } from "gt-react";
 import { CalendarClockIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
@@ -11,6 +10,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { formatDayAwareTimestamp, formatShortTimestamp } from "../../timestampFormat";
 import type { FloatingBotAutomationRun, FloatingBotBubble } from "./floatingBotTimeline";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /** From the first run to the last. A last run on the first one's day gives its time only. */
 function formatRunTimeRange(

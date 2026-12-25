@@ -1,14 +1,3 @@
-import {
-  BotPeerWorkSnapshot,
-  botThreadId,
-  type BotDigest,
-  type BotSyncedAgentGroup,
-  type BotSyncedCodingAgent,
-  type BotSyncedPullRequest,
-  type EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -23,6 +12,15 @@ import * as BotTokenUsage from "../orchestration-v2/BotTokenUsage.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as Documents from "./botDocuments.ts";
+import {
+  BotPeerWorkSnapshot,
+  type BotDigest,
+  type BotSyncedAgentGroup,
+  type BotSyncedCodingAgent,
+  type BotSyncedPullRequest,
+} from "@t3tools/contracts/botSync";
+import { botThreadId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 
 const MAX_SYNCED_CODING_AGENTS = 200;
 const MAX_WORK_SNAPSHOT_BYTES = 512 * 1024;

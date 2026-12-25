@@ -1,7 +1,7 @@
-import { DEFAULT_THREAD_DELIVERY_STATUS_RULES } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildThreadDeliveryStatusPrompt } from "./threadDeliveryStatusPrompt.ts";
+import { DEFAULT_THREAD_DELIVERY_STATUS_RULES } from "@t3tools/contracts/threadDeliveryStatus";
 
 const rules = DEFAULT_THREAD_DELIVERY_STATUS_RULES.map((rule) => ({
   id: rule.id,

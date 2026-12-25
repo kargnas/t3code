@@ -1,4 +1,3 @@
-import type { BotMessageReaction } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +5,7 @@ import {
   mergeBotMessageReactions,
   shownBotMessageReactions,
 } from "./botMessageReactions.ts";
+import type { BotMessageReaction } from "@t3tools/contracts/baseSchemas";
 
 const at = (second: number) => `2026-12-23T10:00:0${second}.000Z`;
 const merged = (current: ReadonlyArray<BotMessageReaction>, incoming: BotMessageReaction[]) =>

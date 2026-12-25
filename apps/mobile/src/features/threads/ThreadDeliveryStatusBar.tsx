@@ -1,11 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  hasAnyThreadDeliveryStatus,
-  type ThreadDeliveryStatusBuiltinIcon,
-  type ThreadDeliveryStatusIcon,
-  type ThreadDeliveryStatusMatch,
-  type ThreadDeliveryStatusTone,
-} from "@t3tools/contracts";
+
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
@@ -13,6 +7,13 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import {
+  hasAnyThreadDeliveryStatus,
+  type ThreadDeliveryStatusBuiltinIcon,
+  type ThreadDeliveryStatusIcon,
+  type ThreadDeliveryStatusMatch,
+  type ThreadDeliveryStatusTone,
+} from "@t3tools/contracts/threadDeliveryStatus";
 
 const DELIVERY_STATUS_SYMBOL_BY_ICON: Record<ThreadDeliveryStatusBuiltinIcon, AppSymbolName> = {
   "git-commit": "git.commit",

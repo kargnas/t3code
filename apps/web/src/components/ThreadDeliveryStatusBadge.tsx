@@ -1,11 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  hasAnyThreadDeliveryStatus,
-  type ThreadDeliveryStatusBuiltinIcon,
-  type ThreadDeliveryStatusIcon,
-  type ThreadDeliveryStatusMatch,
-  type ThreadDeliveryStatusTone,
-} from "@t3tools/contracts";
+
 import { useGT } from "gt-react";
 import {
   AlertTriangleIcon,
@@ -26,6 +20,13 @@ import { cn } from "../lib/utils";
 import { PULL_REQUEST_STATE_PRESENTATION, PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { Badge } from "./ui/badge";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import {
+  hasAnyThreadDeliveryStatus,
+  type ThreadDeliveryStatusBuiltinIcon,
+  type ThreadDeliveryStatusIcon,
+  type ThreadDeliveryStatusMatch,
+  type ThreadDeliveryStatusTone,
+} from "@t3tools/contracts/threadDeliveryStatus";
 
 type ThreadDeliveryStatusValue = NonNullable<EnvironmentThreadShell["deliveryStatus"]>;
 

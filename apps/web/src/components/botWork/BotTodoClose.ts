@@ -16,14 +16,16 @@ import {
   type BotTodoRowClose,
 } from "@t3tools/client-runtime/state/bot-work";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+
 import { useContext, useEffect } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useQuietThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useBotFileRevision, useBotFolderFile } from "./BotQuestions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const closersByRegistry = new WeakMap<
   AtomRegistry.AtomRegistry,

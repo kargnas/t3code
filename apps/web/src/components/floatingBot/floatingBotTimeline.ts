@@ -5,18 +5,7 @@ import {
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import {
-  type BotMessageReaction,
-  hasAnyThreadDeliveryStatus,
-  type MessageId,
-  type OrchestrationMessageContext,
-  type OrchestrationV2MessageMediaSizes,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
-  type RunId,
-  type ScheduledTaskId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   botMessageFromToolItem,
@@ -29,6 +18,20 @@ import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { ChatAttachment } from "../../types";
+import type {
+  BotMessageReaction,
+  MessageId,
+  RunId,
+  ScheduledTaskId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { hasAnyThreadDeliveryStatus } from "@t3tools/contracts/threadDeliveryStatus";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type {
+  OrchestrationV2MessageMediaSizes,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 
 export interface FloatingBotOptimisticMessage {
   readonly id: string;

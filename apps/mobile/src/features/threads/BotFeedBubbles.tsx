@@ -1,5 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
-import type { BotMessageReaction, TurnItemId } from "@t3tools/contracts";
+
 import { requireOptionalNativeModule } from "expo";
 import * as Haptics from "expo-haptics";
 import { getNativeLocales, useGT } from "gt-react-native";
@@ -15,17 +15,7 @@ import {
 } from "react";
 import { AppState, Platform, View, type StyleProp, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector, State } from "react-native-gesture-handler";
-import Animated, {
-  cancelAnimation,
-  css,
-  cubicBezier,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-  type SharedValue,
-} from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
@@ -46,6 +36,18 @@ import {
   type BotSwipeTimestampParts,
 } from "./botTimestampReveal";
 import type { ThreadFeedRow } from "./pending-thread-feed";
+import type { BotMessageReaction, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  cancelAnimation,
+  css,
+  cubicBezier,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
 
 // The messages-only view of the bot's conversation keeps only plain, borderless bubbles and
 // centered timestamps so the phone screen stays focused on the dialogue.

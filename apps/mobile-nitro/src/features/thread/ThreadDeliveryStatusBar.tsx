@@ -1,11 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  hasAnyThreadDeliveryStatus,
-  type ThreadDeliveryStatusBuiltinIcon,
-  type ThreadDeliveryStatusIcon,
-  type ThreadDeliveryStatusMatch,
-  type ThreadDeliveryStatusTone,
-} from "@t3tools/contracts";
+
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -13,6 +7,13 @@ import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
+import {
+  hasAnyThreadDeliveryStatus,
+  type ThreadDeliveryStatusBuiltinIcon,
+  type ThreadDeliveryStatusIcon,
+  type ThreadDeliveryStatusMatch,
+  type ThreadDeliveryStatusTone,
+} from "@t3tools/contracts/threadDeliveryStatus";
 
 const ROW_LAYOUT = {
   flexDirection: "row" as const,

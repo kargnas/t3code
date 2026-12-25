@@ -38,7 +38,7 @@ The **Tokens** tab splits usage across the conversation, routines and delegated 
 
 ## Switch machines and track pull requests
 
-[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules. Open the sync status on either machine to see which local files it skipped and why. With **auto-switch** on, the backup takes over if the primary stays offline.
+[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules. Open the sync status on either machine to see which local files it skipped and why. With **auto-switch** on, the backup takes over if the primary stays offline. Choose a machine in the bot header to keep its conversation on screen, or turn on **Follow the running bot** to move with the bot.
 
 **Thread badges** use the latest reply and linked pull request states to flag work in review, awaiting merge, merged or deployed. You can customize the rules and icons.
 
@@ -90,7 +90,7 @@ The original project's README and official download links follow below.
 
 T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
 
 ## What you get
 

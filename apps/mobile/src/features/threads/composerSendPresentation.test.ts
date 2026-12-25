@@ -1,10 +1,10 @@
-import { botThreadId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   resolveComposerSendDispatchMode,
   resolveComposerSendPresentation,
 } from "./composerSendPresentation";
+import { botThreadId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const BOT = botThreadId(EnvironmentId.make("environment"));
 const THREAD = ThreadId.make("thread");

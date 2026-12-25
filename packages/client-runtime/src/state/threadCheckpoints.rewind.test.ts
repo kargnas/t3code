@@ -1,4 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
+
+import {
+  deriveMessageRevertTargets,
+  deriveRevertTargets,
+  supportsThreadRollback,
+} from "./threadCheckpoints.js";
+import { v2Projection } from "./orchestrationV2TestFixtures.js";
 import {
   CheckpointId,
   CheckpointRef,
@@ -6,23 +13,19 @@ import {
   NodeId,
   TurnItemId,
   ProviderSessionId,
-  ProviderDriverKind,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
   MessageId,
   RunId,
-} from "@t3tools/contracts";
-import {
-  deriveMessageRevertTargets,
-  deriveRevertTargets,
-  supportsThreadRollback,
-} from "./threadCheckpoints.js";
-import { v2Projection } from "./orchestrationV2TestFixtures.js";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ProviderSession,
+  OrchestrationV2Checkpoint,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 
 const runId = RunId.make("run-8");
 const messageId = MessageId.make("message-8");

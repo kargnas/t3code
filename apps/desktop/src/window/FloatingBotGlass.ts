@@ -1,3 +1,10 @@
+import type * as Electron from "electron";
+
+import {
+  activateWindowsForegroundWithApi,
+  loadWindowsForegroundApi,
+} from "../electron/WindowsForeground.ts";
+import { isFloatingBotStash } from "./floatingBotStash.ts";
 import {
   FLOATING_BOT_CONTENT_INSETS,
   FLOATING_BOT_DEFAULT_CONTENT_SIZE,
@@ -11,14 +18,7 @@ import {
   type FloatingBotNativeGlassKind,
   type FloatingBotResizeEdge,
   type FloatingBotStash,
-} from "@t3tools/contracts";
-import type * as Electron from "electron";
-
-import {
-  activateWindowsForegroundWithApi,
-  loadWindowsForegroundApi,
-} from "../electron/WindowsForeground.ts";
-import { isFloatingBotStash } from "./floatingBotStash.ts";
+} from "@t3tools/contracts/ipc";
 
 export const FLOATING_BOT_BOTTOM_MARGIN = 12;
 export const DEFAULT_FLOATING_BOT_ACCELERATOR = "Alt+`";

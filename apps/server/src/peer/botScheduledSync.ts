@@ -1,20 +1,3 @@
-import {
-  botThreadId,
-  CommandId,
-  DEFAULT_MODEL,
-  IsoDateTime,
-  MessageId,
-  ProviderInstanceId,
-  ScheduledTaskId,
-  scheduledTaskEffectiveSendMode,
-  scheduledTaskThreadMode,
-  type BotActiveRunNotice,
-  type BotPendingRun,
-  type BotScheduledTaskSyncEntry,
-  type EnvironmentId,
-  type ScheduledTask,
-  type ScheduledTaskUpsertSchedule,
-} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -27,6 +10,27 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { digest, sendableMessage, sensitive } from "./botDocuments.ts";
+import {
+  botThreadId,
+  CommandId,
+  IsoDateTime,
+  MessageId,
+  ScheduledTaskId,
+  type EnvironmentId,
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  scheduledTaskEffectiveSendMode,
+  scheduledTaskThreadMode,
+  type ScheduledTask,
+  type ScheduledTaskUpsertSchedule,
+} from "@t3tools/contracts/scheduledTask";
+import type {
+  BotActiveRunNotice,
+  BotPendingRun,
+  BotScheduledTaskSyncEntry,
+} from "@t3tools/contracts/botSync";
 
 const LedgerEntry = Schema.Struct({
   desiredEnabled: Schema.Boolean,

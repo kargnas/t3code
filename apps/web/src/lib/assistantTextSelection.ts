@@ -1,5 +1,4 @@
-import { messageReplyOpening } from "@t3tools/client-runtime/message-reply";
-import { type AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 
 import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 
@@ -12,6 +11,7 @@ import {
   findAssistantCitationText,
   type AssistantTextSelector,
 } from "@t3tools/shared/assistantCitations";
+import { messageReplyOpening } from "@t3tools/client-runtime/message-reply";
 export type { AssistantTextSelector } from "@t3tools/shared/assistantCitations";
 
 export type AssistantCitationSourceAnchor = {

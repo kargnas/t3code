@@ -1,10 +1,14 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { botThreadId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, botThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
 import { useBotPaneStore } from "../botPane";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
-import { selectThreadRightPanelState } from "../rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+  selectThreadRightPanelState,
+} from "../rightPanelStore";
+
 import { openLinkedThreadRead, openSideThread, resolveThreadOpenRoute } from "./sideChatPane";
 
 const environmentId = EnvironmentId.make("environment:test");

@@ -1,21 +1,22 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import {
-  ChatAttachmentId,
-  ComposerContextId,
-  EnvironmentId,
   MessageId,
   RunId,
+  EnvironmentId,
   ThreadId,
   TurnItemId,
-  type ChatAttachment,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  ComposerContextId,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
-} from "@t3tools/contracts";
-import { responseContextRecord } from "@t3tools/client-runtime/message-reply";
+} from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { composerContentWithReply } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   beginQueuedRunEdit,
   getQueuedRunEdit,
@@ -30,6 +31,7 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
+import { responseContextRecord } from "@t3tools/client-runtime/message-reply";
 
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => false }));
@@ -207,6 +209,26 @@ describe("beginQueuedRunEdit", () => {
     await flushComposerDrafts();
 
     expect(getComposerDraftSnapshot(threadKey)).toMatchObject({ text: "revised", replyTo });
+  });
+
+  it("keeps an edit whose only change is an image still importing, and the image follows", async () => {
+    await waitForComposerDraftsLoaded();
+    const threadKey = "env-exit:thread-importing";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, edit([]), runs);
+    const paste = startComposerDraftOperation(queuedEditDraftKey(threadKey, runId));
+    paste.startAttachmentImport();
+
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    await flushComposerDrafts();
+
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("original");
+    expect(paste.signal.aborted).toBe(false);
+    expect(paste.draftKey()).toBe(threadKey);
+    paste.finish();
   });
 
   it("ends a changed edit when its run starts, without the thread's composer mounted", () => {

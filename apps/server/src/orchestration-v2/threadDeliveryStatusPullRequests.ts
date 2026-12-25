@@ -1,4 +1,3 @@
-import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts";
 import type { ThreadDeliveryStatusLinkedPullRequest } from "@t3tools/provider-core/server/textGeneration";
 
 import {
@@ -6,6 +5,10 @@ import {
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
 
 export type PullRequestLifecycleState = "unsynced" | "draft" | "open" | "closed" | "merged";
 

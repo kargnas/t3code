@@ -1,8 +1,3 @@
-import {
-  isListedThreadLineage,
-  type OrchestrationV2DomainEvent,
-  type ThreadId,
-} from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -29,6 +24,11 @@ import {
   type PullRequestLifecycleState,
 } from "./threadDeliveryStatusPullRequests.ts";
 import * as ThreadDeliveryStatusService from "./ThreadDeliveryStatusService.ts";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 // Coalesce multi-PR bursts on one thread (such as a stacked merge) into a single classification.
 const PULL_REQUEST_RECLASSIFY_DEBOUNCE = Duration.seconds(3);

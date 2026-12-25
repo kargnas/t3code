@@ -1,10 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+
 import { expect, it } from "vite-plus/test";
 
 import { createThreadDeliveryStatusRefresh } from "./threadDeliveryStatusRefresh.ts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const ref = {
   environmentId: EnvironmentId.make("env-delivery-status"),

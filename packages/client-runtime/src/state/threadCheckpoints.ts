@@ -1,16 +1,18 @@
 import type {
   CommandId,
-  OrchestrationV2ProviderTurn,
   RunAttemptId,
-  OrchestrationV2Checkpoint,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
   MessageId,
+  RunId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2ThreadProjection,
-  RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type M } from "gt-i18n";
 

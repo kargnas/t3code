@@ -1,16 +1,14 @@
-import {
-  isBotThreadId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-  type ScheduledTaskId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
+import { type ScheduledTaskId, isBotThreadId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
+import * as Effect from "effect/Effect";
 
 type Prompt = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 type PromptIndex = { byRun: Map<string, Prompt>; byMessage: Map<string, Prompt> };

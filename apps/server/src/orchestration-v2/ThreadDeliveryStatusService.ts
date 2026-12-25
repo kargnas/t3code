@@ -1,14 +1,5 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import {
-  CommandId,
-  isListedThreadLineage,
-  matchesFromThreadDeliveryStatusRuleIds,
-  type MessageId,
-  type OrchestrationV2ConversationMessage,
-  type ServerSettingsError,
-  type ThreadId,
-  threadDeliveryStatusMatchesEqual,
-} from "@t3tools/contracts";
+
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -30,6 +21,16 @@ import {
   resolvedPullRequestStateSignatureOfLinks,
 } from "./threadDeliveryStatusPullRequests.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  matchesFromThreadDeliveryStatusRuleIds,
+  threadDeliveryStatusMatchesEqual,
+} from "@t3tools/contracts/threadDeliveryStatus";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 
 type ThreadDeliveryStatusClassificationError =
   | OrchestratorV2Error

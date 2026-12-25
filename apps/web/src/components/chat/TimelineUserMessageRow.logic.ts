@@ -1,7 +1,7 @@
 import {
-  type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
+  type ChatAttachment,
   isFileAttachment,
   isImageAttachment,
   isVideoAttachment,
@@ -10,13 +10,13 @@ import type {
   ComposerContextRecord,
   KnownComposerContextRecord,
   OrchestrationMessageContext,
-} from "@t3tools/contracts";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+} from "@t3tools/contracts/composerContext";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { asKnownContextRecord, resolveUserMessageContext } from "~/lib/composerContextRecords";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 
 export function userMessageFileLabel(
   file: Pick<ChatFileAttachment, "name" | "source">,

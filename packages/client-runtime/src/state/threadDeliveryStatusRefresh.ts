@@ -1,13 +1,11 @@
-import type {
-  EnvironmentId,
-  ExecutionEnvironmentCapabilities,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
-
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ExecutionEnvironmentCapabilities,
+  ScopedThreadRef,
+} from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 
 const NOT_OPEN: Atom.Atom<void> = Atom.make(undefined).pipe(
   Atom.withLabel("thread-delivery-status-refresh:not-open"),

@@ -4,7 +4,7 @@ import { userMessageReplyText } from "@t3tools/client-runtime/message-reply";
 import { botSendFailureAtom } from "@t3tools/client-runtime/state/bot";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { type ResponseContextRecord, type ScopedThreadRef, TurnItemId } from "@t3tools/contracts";
+
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
@@ -63,7 +63,7 @@ import {
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
-import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
+import ChatMarkdown from "../ChatMarkdown";
 import { BotQuestionCard, useBotQuestionsByMessage } from "../botWork/BotQuestions";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
 import {
@@ -112,6 +112,10 @@ import {
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
 import { useBotBubbleThemeStyle } from "./useBotBubbleThemeStyle";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 
 const NO_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const selectDeliveryStatus = (shell: EnvironmentThreadShell | null) =>

@@ -1,4 +1,4 @@
-import type { BotMessageReaction } from "@t3tools/contracts";
+import type { BotMessageReaction } from "@t3tools/contracts/baseSchemas";
 
 /** The bot's own way to put an emoji on a message of the user. */
 export const SEND_REACTION_TOOL_NAME = "send_reaction";

@@ -1,20 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import {
-  type BotMessageReaction,
-  type ContextMenuItem,
-  type EnvironmentId,
-  isBotThreadId,
-  type ScopedThreadRef,
-  type TurnItemId,
-} from "@t3tools/contracts";
+
 import {
   hasBotMessageReaction,
   MORE_REACTION_EMOJI,
   QUICK_REACTION_EMOJI,
   shownBotMessageReactions,
 } from "@t3tools/shared/botMessageReactions";
-import { Atom } from "effect/reactivity";
+
 import { useGT } from "gt-react";
 import { BotIcon, SmilePlusIcon, XIcon } from "lucide-react";
 import { Fragment, type MouseEvent as ReactMouseEvent, useState } from "react";
@@ -28,6 +21,15 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import {
+  type BotMessageReaction,
+  type EnvironmentId,
+  isBotThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 
 type Reactions = ReadonlyArray<BotMessageReaction> | undefined;
 

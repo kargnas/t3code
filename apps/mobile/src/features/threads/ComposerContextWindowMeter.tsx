@@ -2,11 +2,11 @@ import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+
 import { useGT, useMessages } from "gt-react-native";
 import { memo, useMemo } from "react";
 import { View } from "react-native";
-import Svg, { Circle } from "react-native-svg";
+import Svg from "react-native-svg";
 import { withUniwind } from "uniwind";
 
 import { Menu } from "../../components/ui/Menu";
@@ -17,6 +17,8 @@ import {
   COMPACT_CONTEXT_ACTION_ID,
   resolveComposerContextWindowPresentation,
 } from "./composerContextWindowPresentation";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { Circle } from "react-native-svg";
 
 // The web meter's geometry: in a 24-unit box this radius keeps the 3-unit
 // stroke inside the edge.
@@ -41,12 +43,8 @@ export const ComposerContextWindowMeter = memo(function ComposerContextWindowMet
   const { scale } = useAndroidControlSizing();
   const { selectedThreadDetailRef } = useThreadSelection();
   const targetRef = props.threadRef !== undefined ? props.threadRef : selectedThreadDetailRef;
-  const target = {
-    environmentId: targetRef?.environmentId ?? null,
-    threadId: targetRef?.threadId ?? null,
-  };
-  const thread = useThreadProjection(target);
-  const turnItems = useThreadVisibleTurnItems(target);
+  const thread = useThreadProjection(targetRef);
+  const turnItems = useThreadVisibleTurnItems(targetRef);
   const usage = useMemo(() => {
     if (thread === null) return null;
     const { projection } = thread;
