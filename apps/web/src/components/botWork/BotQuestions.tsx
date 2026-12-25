@@ -500,7 +500,7 @@ export function PendingQuestionRow({
   const { disabled } = answers;
   const onChange = (change: BotQuestionDraft) => answers.editDraft(question, change);
   const custom = draft?.custom ?? "";
-  const picked = custom.trim().length > 0 ? null : (draft?.choice ?? question.recommended);
+  const picked = custom.trim().length > 0 ? null : (draft?.choice ?? null);
   const state = draft?.sent !== undefined ? "sent" : draft?.skipped ? "skipped" : "open";
   const line = compact ? "h-4" : "h-5";
   return (
