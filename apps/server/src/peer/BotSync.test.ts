@@ -366,12 +366,16 @@ const botRoutine = (
  * routine. A turn runs until it is stopped.
  */
 const openPair = Effect.fn("test.openPair")(function* (
-  options: { readonly links?: "both" | "a-to-b" | "b-to-a"; readonly paired?: boolean } = {},
+  options: {
+    readonly links?: "both" | "a-to-b" | "b-to-a";
+    readonly paired?: boolean;
+    readonly negotiate?: Negotiate;
+  } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const time = yield* makeSkewedClock;
-  const negotiate: Negotiate = () =>
-    Effect.succeed({ accept: true, summary: "merged", question: "" });
+  const negotiate: Negotiate =
+    options.negotiate ?? (() => Effect.succeed({ accept: true, summary: "merged", question: "" }));
 
   const boot = Effect.fnUntraced(function* (descriptor: typeof a, isPrimary: boolean) {
     const id = descriptor.environmentId;
@@ -450,8 +454,8 @@ const openPair = Effect.fn("test.openPair")(function* (
     );
 
     const schedules = makeInMemoryScheduledTasks(isPrimary ? [botRoutine(id, projectId)] : []);
-    /** How often the next calls of the scheduler fail. */
-    const failing = { setEnabled: 0, upsert: 0 };
+    /** How often the next calls fail. */
+    const failing = { setEnabled: 0, upsert: 0, interrupt: 0 };
     const ranNow: string[] = [];
     const refuse = (message: string) => Effect.fail(new ScheduledTaskError({ message }));
     const layerSchedules = Layer.effect(
@@ -503,6 +507,10 @@ const openPair = Effect.fn("test.openPair")(function* (
         }),
       interruptThread: () =>
         Effect.gen(function* () {
+          if (failing.interrupt > 0) {
+            failing.interrupt -= 1;
+            return yield* refuse("the provider does not answer");
+          }
           const run = (yield* readRuns).find(isActive);
           if (run === undefined) return;
           stopped.push(run.id);
@@ -618,6 +626,7 @@ const openPair = Effect.fn("test.openPair")(function* (
         call((current) => current.pair({ peerEnvironmentId, preferredPrimaryId })),
       read: (name: string) => fs.readFileString(bot.file(name)),
       write: (name: string, text: string) => fs.writeFileString(bot.file(name), text),
+      remove: (name: string) => fs.remove(bot.file(name)),
     };
   });
 
@@ -782,17 +791,16 @@ it.live(
             );
             const links = yield* PeerLinks.PeerLinks;
             yield* linkTo(links, peer, "full-access");
-            const sync = left.replica
-              .sync(b.environmentId)
-              .pipe(
-                Effect.provide(
-                  Layer.mergeAll(
-                    FetchHttpClient.layer,
-                    schedulesA.layer,
-                    makeScratchFoldersLayer(scratchA, left.root),
-                  ),
+            const sync = left.replica.sync(b.environmentId).pipe(
+              Effect.flatMap((left) => left ?? Effect.void),
+              Effect.provide(
+                Layer.mergeAll(
+                  FetchHttpClient.layer,
+                  schedulesA.layer,
+                  makeScratchFoldersLayer(scratchA, left.root),
                 ),
-              );
+              ),
+            );
             expect(yield* Effect.flip(sync)).toBeDefined();
             const sessionId = (yield* peer.linkedSessions)[0]!.sessionId;
             const policyFile = path.join(dirB, "data", "bot-sync.jsonc");
@@ -1521,13 +1529,17 @@ it.live.each(["both", "b-to-a"] as const)(
   (links) =>
     Effect.gen(function* () {
       const { a: old, b: next, roles, settle } = yield* openPair({ links });
+      const fs = yield* FileSystem.FileSystem;
       yield* old.write("TODO.json", "synced");
+      yield* old.write("run.sh", "#!/bin/sh");
       yield* settle(1);
       yield* old.write("TODO.json", "newest");
+      yield* fs.chmod(old.bot.file("run.sh"), 0o755);
       for (const task of old.tasks.values()) old.tasks.set(task.id, { ...task, prompt: "newest" });
       yield* next.move(runHere);
       yield* settle();
       expect(yield* roles).toEqual(["standby", "primary"]);
+      expect((yield* fs.stat(next.bot.file("run.sh"))).mode & 0o100).toBe(0o100);
       expect([yield* old.read("TODO.json"), yield* next.read("TODO.json")]).toEqual([
         "newest",
         "newest",
@@ -1570,6 +1582,142 @@ it.live.each(["both", "a-to-b", "b-to-a"] as const)(
         expect((yield* host.status).diverged).toBe(false);
       }
     }).pipe(Effect.provide(layerPair)),
+);
+
+it.live.each(["main", "backup"] as const)(
+  "two bots that are paired for the first time keep the files of both, paired from the %s",
+  (from) =>
+    Effect.gen(function* () {
+      const { a: main, b: backup, roles, settle } = yield* openPair({ paired: false });
+      yield* main.write("main.json", "main");
+      yield* backup.write("backup.json", "backup");
+      // One answer holds two of these at most.
+      const large = ["large-1.md", "large-2.md", "large-3.md"];
+      const text = "text ".repeat(380_000);
+      yield* Effect.forEach(large, (name) => backup.write(name, text));
+      yield* Effect.forEach([main, backup], (host) => host.write("both.json", host.id));
+      if (from === "main") yield* main.pairWith(backup.id);
+      else yield* backup.pairWith(main.id, main.id);
+      expect(yield* roles).toEqual(["primary", "standby"]);
+      yield* settle();
+      for (const host of [main, backup]) {
+        expect(yield* Effect.forEach(["main.json", "backup.json", "both.json"], host.read)).toEqual(
+          ["main", "backup", main.id],
+        );
+        const received = yield* Effect.forEach(large, (name) => Effect.option(host.read(name)));
+        expect(received.map(Option.isSome)).toEqual([true, true, true]);
+      }
+    }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("the bot can be called back while the machines still settle what they did apart", () =>
+  Effect.gen(function* () {
+    const asked = yield* Deferred.make<void>();
+    const answered = yield* Deferred.make<void>();
+    const {
+      a: old,
+      b: next,
+      roles,
+      settle,
+    } = yield* openPair({
+      negotiate: () =>
+        Deferred.succeed(asked, undefined).pipe(
+          Effect.andThen(Deferred.await(answered)),
+          Effect.as({ accept: true, summary: "merged", question: "" }),
+        ),
+    });
+    yield* Effect.forEach([old, next], (host) => host.setPluggedIn(false));
+    yield* next.move(takeOver);
+    yield* old.bot.say(1, "old branch");
+    yield* next.bot.say(2, "new branch");
+    yield* Effect.forEach([old, next], (host) => host.setPluggedIn(true));
+    yield* next.check;
+    const merging = yield* Effect.forkChild(old.check);
+    yield* Deferred.await(asked);
+    yield* next.write("TODO.json", "newest");
+    yield* old.move(runHere);
+    expect(yield* roles).toEqual(["primary", "standby"]);
+    expect(yield* old.mayStart).toBe(true);
+    expect(yield* old.read("TODO.json")).toBe("newest");
+    yield* Deferred.succeed(answered, undefined);
+    yield* Fiber.join(merging);
+    yield* settle();
+    for (const host of [old, next]) expect(yield* host.bot.texts).toContain("Bot handoff: merged");
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("what a turn writes after it was told to stop reaches the new main machine", () =>
+  Effect.gen(function* () {
+    const { a: old, b: next, settle } = yield* openPair();
+    yield* old.write("TODO.json", "before");
+    yield* settle(1);
+    yield* old.addRun("Long work", { status: "running" });
+    old.failing.interrupt = Infinity;
+    yield* next.move(runHere);
+    yield* old.write("TODO.json", "last words");
+    old.failing.interrupt = 0;
+    yield* next.check;
+    yield* settle();
+    expect([yield* old.read("TODO.json"), yield* next.read("TODO.json")]).toEqual([
+      "last words",
+      "last words",
+    ]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live.each([
+  "sync now on the new main machine",
+  "the bot is given back",
+  "the bot is called back",
+  "the bot is called back, and the last sync fails",
+])("no change is lost when a person acts before the machines have merged: %s", (action) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { a: old, b: next, settle } = yield* openPair();
+    const files = ["old.json", "new.json", "gone.json"];
+    yield* Effect.forEach(["same.json", ...files], (name) => old.write(name, "first"));
+    yield* settle(1);
+    // Older builds kept no record of the common files on the machine that only receives.
+    for (const name of yield* fs.readDirectory(next.bot.stateDir)) {
+      if (name.startsWith("bot-base-")) yield* fs.remove(`${next.bot.stateDir}/${name}`);
+    }
+    yield* settle(1);
+    yield* Effect.forEach(files, (name) => old.write(name, "second"));
+    yield* settle(1);
+    yield* Effect.forEach([old, next], (host) => host.setPluggedIn(false));
+    yield* next.move(takeOver);
+    yield* old.write("same.json", "changed on the old one");
+    yield* old.write("old.json", "changed on the old one");
+    yield* old.write("added.json", "added on the old one");
+    yield* next.write("new.json", "changed on the new one");
+    yield* next.remove("gone.json");
+    yield* Effect.forEach([old, next], (host) => host.setPluggedIn(true));
+    yield* next.check;
+    expect((yield* old.status).role).toBe("standby");
+
+    if (action.startsWith("sync")) yield* next.syncNow;
+    else if (action.endsWith("given back")) yield* next.move(moveToBackup);
+    else {
+      if (action.endsWith("fails")) {
+        old.before.compare = Effect.fail(new BotSync.Refused({ status: 500 }));
+      }
+      yield* old.move(runHere);
+      delete old.before.compare;
+    }
+    yield* settle(3);
+    for (const host of [old, next]) {
+      expect(
+        yield* Effect.forEach(["same.json", "old.json", "added.json", "new.json"], host.read),
+      ).toEqual([
+        "changed on the old one",
+        "changed on the old one",
+        "added on the old one",
+        "changed on the new one",
+      ]);
+      expect((yield* Effect.result(host.read("gone.json")))._tag).toBe("Failure");
+      expect((yield* host.status).diverged).toBe(false);
+    }
+  }).pipe(Effect.provide(layerPair)),
 );
 
 it.live("a move whose last sync fails loses no file and no routine", () =>

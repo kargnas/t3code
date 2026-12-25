@@ -295,6 +295,7 @@ export const BotSyncRequest = Schema.Union([
   Schema.Struct({
     ...botAddresses,
     type: Schema.Literal("compare"),
+    fromFolderId: Schema.optionalKey(BotDigest),
     known: Schema.Array(BotDigest),
     files: Schema.Array(BotDocument),
     /** Recently changed reactions. Peers from before reactions ignore them. */
@@ -308,6 +309,7 @@ export const BotSyncRequest = Schema.Union([
     ...botAddresses,
     type: Schema.Literal("apply"),
     folderId: BotDigest,
+    fromFolderId: Schema.optionalKey(BotDigest),
     messages: Schema.Array(BotMessage),
     changes: Schema.Array(BotChange),
     sqlite: Schema.optionalKey(Schema.NullOr(BotSqliteSnapshot)),

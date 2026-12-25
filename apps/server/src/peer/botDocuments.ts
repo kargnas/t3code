@@ -366,9 +366,27 @@ export async function loadBase(file: string) {
 }
 
 export async function saveBase(file: string, base: Map<string, string>) {
+  const saved = await loadBase(file);
+  if (saved.size === base.size && [...base].every(([path, hash]) => saved.get(path) === hash)) {
+    return;
+  }
   const tmp = `${file}.${NodeCrypto.randomUUID()}`;
   await NodeFSP.writeFile(tmp, JSON.stringify([...base]), { mode: 0o600, flag: "wx" });
   await NodeFSP.rename(tmp, file);
+}
+
+/** The hash that both machines have for each path, or the last common one where they differ now. */
+export function commonBase(
+  base: ReadonlyMap<string, string>,
+  local: ReadonlyMap<string, string>,
+  remote: ReadonlyMap<string, string>,
+) {
+  const next = new Map<string, string>();
+  for (const path of new Set([...base.keys(), ...local.keys()])) {
+    const hash = local.get(path) === remote.get(path) ? local.get(path) : base.get(path);
+    if (hash !== undefined) next.set(path, hash);
+  }
+  return next;
 }
 
 export type ReconcileMode = "three-way" | "prefer-local" | "prefer-remote";
@@ -386,6 +404,7 @@ export function reconcile(
   const there = new Map(remote.map((doc) => [doc.path, doc]));
   const pull: BotChange[] = [];
   const push: BotChange[] = [];
+  let isComplete = true;
   const next = new Map<string, string>();
   const paths = new Set([...here.keys(), ...there.keys(), ...base.keys()]);
   if (new Set([...paths].map((path) => path.normalize().toLowerCase())).size !== paths.size) {
@@ -396,19 +415,13 @@ export function reconcile(
     const r = there.get(path);
     const previous = base.get(path);
     const parts = path.split("/");
-    if (
-      parts.some((_, i) => blocked.has(digest(parts.slice(0, i + 1).join("/")))) ||
-      (r && r.hash !== l?.hash && r.text === undefined)
-    ) {
+    if (parts.some((_, i) => blocked.has(digest(parts.slice(0, i + 1).join("/"))))) {
       if (previous) next.set(path, previous);
       continue;
     }
     if (l?.hash === r?.hash && Boolean(l?.executable) === Boolean(r?.executable)) {
       if (l) next.set(path, l.hash);
       continue;
-    }
-    if (r && (r.text === undefined || digest(r.text) !== r.hash)) {
-      throw new Error("Incomplete document transfer");
     }
     if (mode === "prefer-local") {
       push.push({
@@ -420,11 +433,19 @@ export function reconcile(
       if (l) next.set(path, l.hash);
       continue;
     }
+    // The peer leaves out the texts that this machine has, and those that are too much for one answer.
+    const remoteText = r && r.hash === l?.hash ? l.text : r?.text;
+    if (r && remoteText === undefined) {
+      isComplete = false;
+      if (previous) next.set(path, previous);
+      continue;
+    }
+    if (r && digest(remoteText!) !== r.hash) throw new Error("Incomplete document transfer");
     if (mode === "prefer-remote") {
       pull.push({
         path,
         expected: l?.hash ?? null,
-        text: r?.text ?? null,
+        text: remoteText ?? null,
         ...(r?.executable ? { executable: true } : {}),
       });
       if (r) next.set(path, r.hash);
@@ -453,11 +474,11 @@ export function reconcile(
       pull.push({
         path,
         expected: l?.hash ?? null,
-        text: r?.text ?? null,
+        text: remoteText ?? null,
         ...(r?.executable ? { executable: true } : {}),
       });
       if (r) next.set(path, r.hash);
     }
   }
-  return { pull, push, next };
+  return { pull, push, next, isComplete };
 }

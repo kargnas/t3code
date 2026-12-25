@@ -81,7 +81,8 @@ export function initialHaState(input: {
     lastGitPushAt: null,
     lastGitPushError: null,
     gitAheadCount: null,
-    diverged: false,
+    // Neither machine knows yet what the other one has.
+    diverged: true,
     pendingRuns: [],
     takenRuns: [],
   };
@@ -257,7 +258,8 @@ export function buildBotSyncStatus(input: {
     lastGitPushAt: state.lastGitPushAt,
     lastGitPushError: state.lastGitPushError,
     gitAheadCount: state.gitAheadCount,
-    diverged: state.diverged,
+    // A new pair has not worked apart. It only waits for its first sync.
+    diverged: state.diverged && state.lastSyncAt !== null,
     pendingRunCount: state.pendingRuns.length,
     scheduledTaskCount: input.scheduledTaskCount,
     stale,

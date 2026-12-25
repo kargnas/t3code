@@ -237,6 +237,13 @@ const fileOperation = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run
 /** The stored item of each message `readMessages` returned, which holds the message's reactions. */
 const messageItems = new WeakMap<BotMessage, OrchestrationV2TurnItem>();
 
+/** The hashes of a machine's documents and of its to-do store, by path. */
+const hashesOf = (files: BotSyncResult["files"], sqliteHash: string | null | undefined) => {
+  const hashes = new Map(files.map((file) => [file.path, file.hash]));
+  if (sqliteHash) hashes.set(BOT_SQLITE_PATH, sqliteHash);
+  return hashes;
+};
+
 const page = (messages: readonly BotMessage[], known: readonly string[]) => {
   const seen = new Set(known);
   const pending: BotMessage[] = [];
@@ -492,6 +499,20 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     );
   });
 
+  const baseFileOf = (peer: EnvironmentId, peerFolderId: string) =>
+    path.join(dir, `bot-base-${Documents.digest([id, peer, root, peerFolderId].join("\0"))}.json`);
+
+  /** Keeps the base of a machine that only receives right too: it may be the one that merges later. */
+  const updateBase = (
+    { from, fromFolderId }: Extract<BotSyncRequest, { type: "compare" | "apply" }>,
+    change: (base: Map<string, string>) => Map<string, string>,
+  ) =>
+    fileOperation(async () => {
+      if (fromFolderId === undefined) return;
+      const file = baseFileOf(from, fromFolderId);
+      await Documents.saveBase(file, change(await Documents.loadBase(file)));
+    });
+
   const receive = Effect.fn("BotSync.receive")(function* (
     request: Extract<BotSyncRequest, { type: "compare" | "apply" | "review" }>,
     ha?: BotHaSummary,
@@ -583,6 +604,14 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
             ),
           ),
         );
+        yield* updateBase(request, (base) => {
+          for (const { path: name, text } of request.changes) {
+            if (text === null) base.delete(name);
+            else base.set(name, Documents.digest(text));
+          }
+          if (request.sqlite) base.set(BOT_SQLITE_PATH, request.sqlite.hash);
+          return base;
+        });
       }
       if (request.scheduledTasks && request.scheduledTasks.length > 0) {
         yield* provideReplicaCore(
@@ -637,7 +666,10 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     ).pipe(Effect.orElseSucceed(() => null));
     const workSnapshotChanged =
       localWork !== null && localWork.contentHash !== (request.workSnapshotHash ?? null);
-    const hashes = new Map(request.files.map((file) => [file.path, file.hash]));
+    const hashes = hashesOf(request.files, request.sqliteHash);
+    yield* updateBase(request, (base) =>
+      Documents.commonBase(base, hashesOf(files, sqlite?.hash), hashes),
+    );
     let remaining = budget / 2;
     if (sqlite?.gzipBase64) {
       remaining = Math.max(0, remaining - Buffer.byteLength(sqlite.gzipBase64));
@@ -670,6 +702,11 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     };
   });
 
+  /**
+   * Brings the two machines in line, and returns what is left for later, or null. That is a further
+   * sync for files that were too much for one, or what the two bots have to settle after they worked
+   * apart, which can take minutes.
+   */
   const sync = Effect.fn("BotSync.sync")(function* (
     to: EnvironmentId,
     claim?: {
@@ -713,7 +750,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(budget)),
     );
 
-    const ha = claim && { ha: claim.ha };
+    const sender = { fromFolderId: folderId, ...(claim ? { ha: claim.ha } : {}) };
     const rows = yield* readMessages(!isPrimary);
     const local = yield* scan;
     const localSqliteMeta = yield* fileOperation(() =>
@@ -747,7 +784,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       sqliteHash: localSqliteMeta?.hash ?? null,
       scheduledTasks: localTasks,
       workSnapshotHash: storedPeerWorkHash,
-      ...ha,
+      ...sender,
     });
     if (claim && remote.ha && !Failover.sameClaim(claim.ha, remote.ha)) {
       return yield* new Refused({ cause: 409 });
@@ -762,10 +799,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     yield* append(to, remote.messages);
     yield* mergeReactions(rows, remote.reactions);
     const outgoing = page(rows, remote.known);
-    const baseFile = path.join(
-      dir,
-      `bot-base-${Documents.digest([id, to, root, remote.folderId].join("\0"))}.json`,
-    );
+    const baseFile = baseFileOf(to, remote.folderId);
     const base = yield* fileOperation(() => Documents.loadBase(baseFile));
     const plan = yield* Effect.try({
       try: () =>
@@ -833,7 +867,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         folderId: remote.folderId,
         messages: outgoing,
         changes: [],
-        ...ha,
+        ...sender,
       });
     }
     for (const change of plan.push) {
@@ -844,7 +878,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         folderId: remote.folderId,
         messages: [],
         changes: [change],
-        ...ha,
+        ...sender,
       });
     }
     if (sqliteAction === "push") {
@@ -861,7 +895,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           changes: [],
           sqlite: fullSnapshot,
           sqliteExpectedHash: remoteSqliteHash,
-          ...ha,
+          ...sender,
         });
       }
     }
@@ -874,7 +908,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         messages: [],
         changes: [],
         scheduledTasks: taskPlan.push,
-        ...ha,
+        ...sender,
       });
     }
     if (localWork !== null && localWork.contentHash !== (remote.workSnapshotHash ?? null)) {
@@ -886,43 +920,31 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         messages: [],
         changes: [],
         workSnapshot: localWork,
-        ...ha,
+        ...sender,
       });
     }
 
-    if (
-      plan.pull.length > 0 ||
-      sqliteAction === "pull" ||
-      plan.next.size !== base.size ||
-      [...plan.next].some(([name, hash]) => base.get(name) !== hash)
-    ) {
-      const needsWrite = plan.pull.length > 0 || sqliteAction === "pull";
-      if (claim) yield* claim.check;
-      yield* commands.withLock(
-        threadId,
-        (needsWrite ? idle() : checkFolder()).pipe(
-          Effect.andThen(
-            fileOperation(async () => {
-              if (plan.pull.length > 0) {
-                await Documents.apply(root, dir, plan.pull);
-              }
-              if (sqliteAction === "pull" && remoteSqlite !== null) {
-                await SqliteSnapshot.restoreSqliteSnapshot(root, dir, remoteSqlite, {
-                  expectedHash: localSqliteHash,
-                  ...(sqliteDiverged ? { backupPrefix: "diverged" } : {}),
-                });
-              }
-              if (
-                plan.next.size !== base.size ||
-                [...plan.next].some(([name, hash]) => base.get(name) !== hash)
-              ) {
-                await Documents.saveBase(baseFile, plan.next);
-              }
-            }),
-          ),
+    const needsWrite = plan.pull.length > 0 || sqliteAction === "pull";
+    if (claim) yield* claim.check;
+    yield* commands.withLock(
+      threadId,
+      (needsWrite ? idle() : checkFolder()).pipe(
+        Effect.andThen(
+          fileOperation(async () => {
+            if (plan.pull.length > 0) {
+              await Documents.apply(root, dir, plan.pull);
+            }
+            if (sqliteAction === "pull" && remoteSqlite !== null) {
+              await SqliteSnapshot.restoreSqliteSnapshot(root, dir, remoteSqlite, {
+                expectedHash: localSqliteHash,
+                ...(sqliteDiverged ? { backupPrefix: "diverged" } : {}),
+              });
+            }
+            await Documents.saveBase(baseFile, plan.next);
+          }),
         ),
-      );
-    }
+      ),
+    );
 
     if (taskPlan.pull.length > 0) {
       yield* provideReplicaCore(
@@ -937,45 +959,49 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     }
 
     const branch = remote.branch;
-    if (!branch) return;
     const combined = [...rows, ...remote.messages];
     const shared = new Set([...remote.known, ...outgoing.map((row) => row.key)]);
     const present = new Set(combined.map((row) => row.key));
-    if (![...branch.source, ...branch.target].every((key) => present.has(key) && shared.has(key))) {
-      return;
+    if (
+      !branch ||
+      ![...branch.source, ...branch.target].every((key) => present.has(key) && shared.has(key))
+    ) {
+      return plan.isComplete ? null : Effect.void;
     }
-    let previous: BotProposal | undefined;
-    for (const round of [1, 2, 3] as const) {
-      yield* idle();
-      const proposal = yield* negotiation.decide({
-        source: id,
-        target: to,
-        branch,
-        rows: combined,
-        round,
-        previous,
-      });
-      const response = yield* post({
-        type: "review",
-        from: id,
-        to,
-        folderId: remote.folderId,
-        key: branch.key,
-        round,
-        proposal,
-      });
-      if (!response.counter) {
-        const result = response.messages[0];
-        if (!result?.handoff || result.key !== branch.key || result.role !== "assistant") {
-          return yield* new Refused();
+    return Effect.gen(function* () {
+      let previous: BotProposal | undefined;
+      for (const round of [1, 2, 3] as const) {
+        yield* idle();
+        const proposal = yield* negotiation.decide({
+          source: id,
+          target: to,
+          branch,
+          rows: combined,
+          round,
+          previous,
+        });
+        const response = yield* post({
+          type: "review",
+          from: id,
+          to,
+          folderId: remote.folderId,
+          key: branch.key,
+          round,
+          proposal,
+        });
+        if (!response.counter) {
+          const result = response.messages[0];
+          if (!result?.handoff || result.key !== branch.key || result.role !== "assistant") {
+            return yield* new Refused();
+          }
+          yield* append(to, [result]);
+          return;
         }
-        yield* append(to, [result]);
-        return;
+        if (!Negotiation.safeProposal(response.counter)) return yield* new Refused();
+        previous = response.counter;
       }
-      if (!Negotiation.safeProposal(response.counter)) return yield* new Refused();
-      previous = response.counter;
-    }
-    return yield* new Refused();
+      return yield* new Refused();
+    });
   });
 
   return { receive, sync, readMessages, append, folderId };
@@ -1018,6 +1044,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const unsureSinceMs = yield* Ref.make<number | null>(null);
   /** How often in a row the peer answered that it has no pair with this machine. */
   const notPairedAnswers = yield* Ref.make(0);
+  /** What the last sync from here left for later. Only the machine that began it can go on. */
+  const unfinished = yield* Ref.make<Effect.Effect<void, Error> | null>(null);
 
   // Runtime monitor state (not persisted; reinitialized cleanly on boot).
   const startedAtMs = yield* Clock.currentTimeMillis;
@@ -1200,8 +1228,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
   const openReplica = Effect.fn("BotSync.openReplica")(function* (
     folder: string,
-    { role, diverged }: Failover.BotHaState,
-    reconcileMode = Failover.reconcileModeForHa(role, diverged),
+    { role, diverged }: Pick<Failover.BotHaState, "role" | "diverged">,
   ) {
     const validFolder = yield* resolveBotRoot(folder);
     return yield* provideServices(
@@ -1213,7 +1240,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         ensureThread,
         negotiate: input.negotiate,
         isPrimary: role === "primary",
-        reconcileMode,
+        reconcileMode: Failover.reconcileModeForHa(role, diverged),
         skippedFiles,
       }),
     );
@@ -1436,15 +1463,15 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   });
 
   /**
-   * Syncs with the peer in the way the role asks for, unless told another one, and returns why it
-   * failed. The caller holds `lock`.
+   * Syncs with the peer in the way this machine's part asks for, and returns why it failed. The
+   * caller holds `lock`.
    */
   const syncWithPeer = Effect.fn("BotSync.syncWithPeer")(function* (
     pairing: Pairing,
-    mode?: Documents.ReconcileMode,
+    part?: Pick<Failover.BotHaState, "role" | "diverged">,
   ): Effect.fn.Return<string | null, Refused> {
     const state = yield* readState(pairing);
-    const replica = yield* openReplica(pairing.folder, state, mode);
+    const replica = yield* openReplica(pairing.folder, part ?? state);
     const ha = yield* summarize(state);
     const check = Effect.gen(function* () {
       if (!Failover.sameClaim(yield* readState(pairing), state)) {
@@ -1459,13 +1486,15 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         Effect.result,
       );
     if (outcome._tag === "Success") {
+      const left = outcome.success;
+      yield* Ref.set(unfinished, left);
       const nowIso = DateTime.formatIso(yield* DateTime.now);
       yield* updateState(pairing, (current) => ({
         ...current,
         lastPeerContactAt: nowIso,
         lastSyncAt: nowIso,
         lastSyncError: null,
-        diverged: current.diverged && !Failover.sameClaim(current, state),
+        diverged: current.diverged && (left !== null || !Failover.sameClaim(current, state)),
       }));
       return null;
     }
@@ -1512,11 +1541,13 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     if (failure !== null && asked.by === "local") {
       return yield* new Refused({ cause: failure === "HTTP 409" ? 409 : failure });
     }
+    const isInLine =
+      failure === null && (yield* Ref.get(unfinished)) === null && (yield* readActiveRun) === null;
     return yield* changeRole(pairing, (current) =>
       Failover.withClaim(current, id, {
         epoch: Math.max(asked.epoch, current.epoch + 1),
         primaryEnvironmentId: pairing.peer,
-        diverged: failure !== null,
+        diverged: !isInLine,
       }),
     );
   }, whileMoving);
@@ -1537,6 +1568,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     yield* stateLock.withPermit(saveState(state));
     yield* Ref.set(unsureSinceMs, null);
     yield* Ref.set(notPairedAnswers, 0);
+    yield* Ref.set(unfinished, null);
     yield* settle();
     return state;
   });
@@ -1796,17 +1828,28 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
     // After a takeover, the machine that lost the bot merges: its last sync tells what changed since.
     const initiator = state.diverged ? "standby" : "primary";
+    const goesOn = (yield* Ref.get(unfinished)) !== null;
     const initiates =
       pairing.outbound.includes(pairing.peer) &&
-      (pairing.inbound.length === 0 || state.role === null || state.role === initiator);
+      (pairing.inbound.length === 0 || state.role === null || state.role === initiator || goesOn);
     if (
       initiates &&
       (nowMs - (yield* Ref.get(lastFullSyncAttemptMs)) >= FULL_SYNC_INTERVAL_MS ||
         state.diverged ||
-        state.lastSyncAt === null)
+        state.lastSyncAt === null ||
+        goesOn)
     ) {
       yield* Ref.set(lastFullSyncAttemptMs, nowMs);
       yield* lock.withPermit(syncWithPeer(pairing));
+      const left = yield* Ref.get(unfinished);
+      if (left !== null) {
+        // Without `lock`, so that the bot can move meanwhile.
+        yield* left.pipe(
+          Effect.catch((error) =>
+            Effect.logDebug("Bot sync goes on later", { reason: failureKind(error) }),
+          ),
+        );
+      }
     }
 
     const { role, gitAheadCount, lastGitPushError } = yield* readState(pairing);
@@ -2092,22 +2135,20 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
             cause: "peer is unreachable; confirm forced takeover to promote locally",
           });
         }
-        const epoch = Math.max(state.epoch, told?.ha?.epoch ?? 0) + 1;
-        yield* Ref.set(unsureSinceMs, null);
-        yield* lock.withPermit(
-          Effect.gen(function* () {
-            const taken = given
-              ? yield* hear(pairing, told)
-              : yield* changeRole(pairing, (current) =>
-                  Failover.withClaim(current, id, {
-                    epoch,
-                    primaryEnvironmentId: id,
-                    diverged: true,
-                  }),
-                );
-            if (given && taken.diverged) yield* syncWithPeer(pairing, "prefer-remote");
-          }),
-        );
+        if (!given) {
+          const epoch = Math.max(state.epoch, told?.ha?.epoch ?? 0) + 1;
+          yield* Ref.set(unsureSinceMs, null);
+          yield* changeRole(pairing, (current) =>
+            Failover.withClaim(current, id, { epoch, primaryEnvironmentId: id, diverged: true }),
+          );
+          return;
+        }
+        const taken = yield* hear(pairing, told);
+        if (taken.diverged) {
+          // As the backup once more, this machine gets what the last sync did not bring.
+          const { diverged } = state;
+          yield* lock.withPermit(syncWithPeer(pairing, { role: "standby", diverged }));
+        }
       }).pipe(whileMoving);
       return yield* getStatus();
     },
