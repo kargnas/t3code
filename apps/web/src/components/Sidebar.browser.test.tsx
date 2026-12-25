@@ -1815,7 +1815,7 @@ describe("sidebar thread group rows", () => {
       </SidebarProvider>,
     );
     const groupedRow = () =>
-      screen.container.querySelector<HTMLElement>('[data-testid="sidebar-row-outline"]');
+      screen.container.querySelector<HTMLElement>('[data-testid="sidebar-row-card"]');
     await expect.poll(groupedRow).not.toBeNull();
 
     expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
