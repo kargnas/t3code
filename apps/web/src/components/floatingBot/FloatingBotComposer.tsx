@@ -926,7 +926,6 @@ export function FloatingBotComposer({
     expandVideo: expandDraftVideo,
     openFile: setPreviewFileId,
     ...(canOperate ? { retryFileUpload } : {}),
-    openMention: ignoreContextAction,
     openPullRequest: ignoreContextAction,
   };
 

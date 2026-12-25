@@ -152,7 +152,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { SavedSecretChip } from "./chat/SavedSecretChip";
 import { FileTagChipContent } from "./chat/FileTagChip";
-import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
+import { ComposerSkillChip, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
@@ -353,7 +353,10 @@ function resolveAssistantCitationOccurrence(
   );
 }
 
-const RichComposerSkillsContext = createContext<ReadonlyArray<ServerProviderSkill>>([]);
+const RichComposerSkillsContext = createContext<{
+  skills: ReadonlyArray<ServerProviderSkill>;
+  disabled: boolean;
+}>({ skills: [], disabled: false });
 
 const SURROUND_CLOSE: Record<string, string> = {
   "(": ")",
@@ -436,7 +439,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
       kind={documentChipKindForFileName(path) ?? "mention"}
       dir="ltr"
       render={<button type="button" />}
-      onClick={() => actions.openMention(path)}
+      onClick={() => actions.openMention?.(path)}
       aria-label={gt`Preview ${{ path }}`}
       contentEditable={false}
       spellCheck={false}
@@ -549,9 +552,9 @@ function composerSkillMeta(
   };
 }
 
-function ComposerSkillNodeView({ node }: NodeViewProps) {
-  const actions = use(ComposerContextActionsContext);
-  const skills = use(RichComposerSkillsContext);
+function ComposerSkillNodeView({ node, editor, getPos }: NodeViewProps) {
+  const { environmentId, openMention } = use(ComposerContextActionsContext);
+  const { skills, disabled } = use(RichComposerSkillsContext);
   const skillName = (node.attrs.skillName as string) ?? "";
   const skillDescription = (node.attrs.skillDescription as string | null) ?? null;
   const skill = skills.find(
@@ -561,16 +564,29 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
   const skillLabel = skill
     ? formatProviderSkillDisplayName(skill)
     : (node.attrs.skillLabel as string) || skillName;
+  const convertToText = () => {
+    const pos = getPos();
+    if (pos === undefined) return;
+    editor.view.focus();
+    editor.view.dispatch(
+      editor.state.tr.replaceWith(
+        pos,
+        pos + node.nodeSize,
+        editor.schema.text(skillName, node.marks),
+      ),
+    );
+  };
   return (
     <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
-      <SkillChipPopover
+      <ComposerSkillChip
         label={skillLabel}
         description={skill ? skillPopoverDescription(skill) : skillDescription}
         onViewInstructions={
-          skill?.path && providerSkillHasFile(skill) && actions.environmentId
-            ? () => actions.openMention(skill.path)
+          skill?.path && providerSkillHasFile(skill) && environmentId && openMention
+            ? () => openMention(skill.path)
             : undefined
         }
+        onConvertToText={disabled ? undefined : convertToText}
       />
     </NodeViewWrapper>
   );
@@ -2711,7 +2727,7 @@ function ComposerPromptEditorTiptapInner(
   };
 
   return (
-    <RichComposerSkillsContext value={skills}>
+    <RichComposerSkillsContext value={{ skills, disabled }}>
       <ComposerContextRecordsContext value={contextRecords}>
         <ComposerCitationCommentContext value={citationCommentActions}>
           <div

@@ -174,6 +174,7 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).
 - Provider commands must start the message. `/model` and `$` skills work on any line.
+- On web and desktop, click a skill in the composer to turn it into plain text. The agent then gets the name as ordinary words, not as a request to use the skill. Undo with `Cmd+Z` or `Ctrl+Z` brings the skill back. With the keyboard, press `Tab` to reach the skill, then `Enter`. In a list or a code block, `Tab` indents instead.
 - `/fork` opens a new thread with the conversation through the last completed agent reply.
 - `/compact` reduces context usage when supported by the provider.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
