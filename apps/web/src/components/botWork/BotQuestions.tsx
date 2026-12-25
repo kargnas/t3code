@@ -30,6 +30,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { splitTextLinks } from "@t3tools/shared/textLinks";
 
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
@@ -41,7 +42,7 @@ import {
   MessageSquareTextIcon,
   SendIcon,
 } from "lucide-react";
-import { useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useState, type ComponentProps, type ReactNode } from "react";
 
 import { jumpToBotMessage } from "../../botMessageJump";
 import { cn, newMessageId } from "../../lib/utils";
@@ -58,6 +59,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import ChatMarkdown from "../ChatMarkdown";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -315,6 +317,7 @@ export function BotQuestionCard({
           question.status === "pending" ? (
             <PendingQuestionRow
               key={botQuestionKey(question)}
+              botRef={botRef}
               question={question}
               compact={compact}
               answers={answers}
@@ -322,6 +325,7 @@ export function BotQuestionCard({
           ) : (
             <ClosedQuestionRow
               key={botQuestionKey(question)}
+              botRef={botRef}
               question={question}
               compact={compact}
             />
@@ -471,22 +475,54 @@ function QuestionAction({
   );
 }
 
+function LinkedText({ text, botRef }: { readonly text: string; readonly botRef: ScopedThreadRef }) {
+  return splitTextLinks(text).map((part, index) =>
+    part.link === null ? (
+      part.source
+    ) : (
+      <ChatMarkdown
+        // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
+        key={index}
+        inline
+        text={part.source}
+        parseRawHtml={false}
+        cwd={undefined}
+        threadRef={botRef}
+        className="[&>p]:contents"
+      />
+    ),
+  );
+}
+
 /** The bot's number for a question, which its messages cite (`#12`). */
-function QuestionText({ question }: { readonly question: BotQuestion }) {
+function QuestionText({
+  question,
+  botRef,
+}: {
+  readonly question: BotQuestion;
+  readonly botRef: ScopedThreadRef;
+}) {
   return (
     <>
       <span className="me-1.5 text-muted-foreground tabular-nums">#{botQuestionKey(question)}</span>
-      {question.text}
+      <LinkedText text={question.text} botRef={botRef} />
     </>
   );
 }
 
+// Base UI takes an arrow key on a link in an option as a move to another radio, which picks it.
+const ignoreKeysOffRadios: ComponentProps<typeof RadioGroup>["onKeyDown"] = (event) => {
+  if ((event.target as Element).closest("[role='radio']") === null) event.preventBaseUIHandler();
+};
+
 export function PendingQuestionRow({
+  botRef,
   question,
   answers,
   compact = false,
   messageLink,
 }: {
+  readonly botRef: ScopedThreadRef;
   readonly question: BotQuestion;
   readonly answers: BotQuestionAnswers;
   /** The floating bot's type size. */
@@ -524,17 +560,22 @@ export function PendingQuestionRow({
               state === "open" ? "text-foreground" : "text-muted-foreground",
             )}
           >
-            <QuestionText question={question} />
+            <QuestionText question={question} botRef={botRef} />
           </span>
           {messageLink === undefined ? null : <ShowMessageButton link={messageLink} />}
         </span>
         {question.reason === null ? null : (
-          <span className="text-2xs text-muted-foreground wrap-anywhere">{question.reason}</span>
+          <span className="text-2xs text-muted-foreground wrap-anywhere">
+            <LinkedText text={question.reason} botRef={botRef} />
+          </span>
         )}
         {state === "sent" ? (
           <span className="flex items-start gap-1.5 text-2xs text-muted-foreground">
             <span className="min-w-0 flex-1 wrap-anywhere">
-              {gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
+              <LinkedText
+                text={gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
+                botRef={botRef}
+              />
             </span>
             <Button
               size="xs"
@@ -564,6 +605,8 @@ export function PendingQuestionRow({
               disabled={disabled}
               value={picked}
               onValueChange={(value) => onChange({ choice: String(value), custom: "" })}
+              onKeyDownCapture={ignoreKeysOffRadios}
+              onKeyDown={ignoreKeysOffRadios}
             >
               {question.options.map((option) => (
                 <label
@@ -576,7 +619,9 @@ export function PendingQuestionRow({
                   <span className={cn("flex shrink-0 items-center", line)}>
                     <Radio value={option} />
                   </span>
-                  <span className="min-w-0 flex-1 wrap-anywhere">{option}</span>
+                  <span className="min-w-0 flex-1 wrap-anywhere">
+                    <LinkedText text={option} botRef={botRef} />
+                  </span>
                   {option === question.recommended ? (
                     <span
                       className={cn(
@@ -634,10 +679,12 @@ export function PendingQuestionRow({
 }
 
 export function ClosedQuestionRow({
+  botRef,
   question,
   compact = false,
   messageLink,
 }: {
+  readonly botRef: ScopedThreadRef;
   readonly question: BotQuestion;
   /** The floating bot's type size. */
   readonly compact?: boolean;
@@ -661,23 +708,28 @@ export function ClosedQuestionRow({
               cancelled && "line-through",
             )}
           >
-            <QuestionText question={question} />
+            <QuestionText question={question} botRef={botRef} />
           </span>
           {messageLink === undefined ? null : <ShowMessageButton link={messageLink} />}
         </span>
         <span className="flex min-w-0 items-start gap-1.5 text-2xs text-muted-foreground">
           <span className="min-w-0 flex-1 wrap-anywhere">
-            {dismissal === "declined"
-              ? gt({ context: "the user declined a bot question" })`Declined`
-              : dismissal === "ignored"
-                ? gt({ context: "the user ignored a bot question" })`Ignored`
-                : cancelled
-                  ? question.closeReason === null
-                    ? gt`Cancelled`
-                    : gt`Cancelled: ${{ reason: question.closeReason }}`
-                  : question.answer === null
-                    ? gt`Answered`
-                    : gt`Answer: ${{ answer: question.answer }}`}
+            <LinkedText
+              text={
+                dismissal === "declined"
+                  ? gt({ context: "the user declined a bot question" })`Declined`
+                  : dismissal === "ignored"
+                    ? gt({ context: "the user ignored a bot question" })`Ignored`
+                    : cancelled
+                      ? question.closeReason === null
+                        ? gt`Cancelled`
+                        : gt`Cancelled: ${{ reason: question.closeReason }}`
+                      : question.answer === null
+                        ? gt`Answered`
+                        : gt`Answer: ${{ answer: question.answer }}`
+              }
+              botRef={botRef}
+            />
           </span>
           <span className="shrink-0 tabular-nums">
             <RelativeTimeLabel timestamp={question.resolvedAt ?? question.askedAt} />

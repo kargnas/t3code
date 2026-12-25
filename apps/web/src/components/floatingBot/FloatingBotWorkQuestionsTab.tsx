@@ -93,6 +93,7 @@ export function FloatingBotWorkQuestionsTab({
                 return (
                   <div key={key} className="flex flex-col">
                     <PendingQuestionRow
+                      botRef={botRef}
                       question={question}
                       answers={answers}
                       compact
@@ -119,6 +120,7 @@ export function FloatingBotWorkQuestionsTab({
                 return (
                   <div key={key} className="flex flex-col">
                     <PendingQuestionRow
+                      botRef={botRef}
                       question={question}
                       answers={answers}
                       compact
@@ -152,6 +154,7 @@ export function FloatingBotWorkQuestionsTab({
                     return (
                       <div key={key} className="flex flex-col">
                         <ClosedQuestionRow
+                          botRef={botRef}
                           question={question}
                           compact
                           messageLink={messageLinkOf(question)}

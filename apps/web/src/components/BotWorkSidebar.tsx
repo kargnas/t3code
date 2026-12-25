@@ -2240,6 +2240,7 @@ function BotQuestionsTab({
   const renderPending = (question: (typeof pending)[number]) => (
     <PendingQuestionRow
       key={botQuestionKey(question)}
+      botRef={botRef}
       question={question}
       answers={answers}
       messageLink={messageLinkOf(question)}
@@ -2279,6 +2280,7 @@ function BotQuestionsTab({
           render={(question) => (
             <ClosedQuestionRow
               key={botQuestionKey(question)}
+              botRef={botRef}
               question={question}
               messageLink={messageLinkOf(question)}
             />
