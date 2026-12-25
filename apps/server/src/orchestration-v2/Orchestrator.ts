@@ -237,6 +237,7 @@ import {
   decideGuestShareCommand,
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
+import { BotLease } from "./BotLease.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -538,6 +539,8 @@ export interface OrchestratorV2DispatchResult {
 
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
+  /** Starts the thread's next queued run, unless a run is active or the queue is held. */
+  readonly startWaitingRun: (threadId: ThreadId) => Effect.Effect<void, Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
@@ -2136,6 +2139,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(Effect.map((policy) => policy.cwd));
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const botLease = yield* BotLease;
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
   // another steer under the thread lock can give this attempt something to deliver.
   const checkedSteers = new Map<
@@ -3218,6 +3222,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      if (yield* botLease.isOver(threadId)) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -4749,6 +4754,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     }
+  });
+
+  const startWaitingRun = Effect.fn("Orchestrator.startWaitingRun")(function* (threadId: ThreadId) {
+    yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId));
   });
 
   const resumeQueuedRuns = Effect.gen(function* () {
@@ -9961,12 +9970,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
+    const botWaits = activeRun === undefined && (yield* botLease.isOver(command.threadId));
+    if (botWaits && startsOrQueuesRun && latestRun === null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The bot runs on another machine now. Send the message there.",
+      });
+    }
+    const queueBehindRun =
+      activeRun ??
+      worktreeMissingRun ??
+      steerFollowUpSource ??
+      deferredRun ??
+      (botWaits ? (latestRun ?? undefined) : undefined);
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
@@ -21495,6 +21517,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   return OrchestratorV2.of({
     resumeQueuedRuns,
+    startWaitingRun,
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,

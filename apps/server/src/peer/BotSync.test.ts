@@ -24,6 +24,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as ServerConfig from "../config.ts";
+import * as BotLease from "../orchestration-v2/BotLease.ts";
 import * as BotMessageReactions from "../orchestration-v2/BotMessageReactions.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -491,13 +493,23 @@ const openPair = Effect.fn("test.openPair")(function* (
         }),
     };
 
-    const start = BotSync.make({
-      stateDir: bot.stateDir,
-      botFolder: Effect.succeedSome(bot.root),
-      negotiate,
-      ensureThread: Effect.void,
-      autoStartMonitor: false,
-    }).pipe(
+    const layerLease = Layer.fresh(BotLease.layer).pipe(
+      Layer.provide(
+        Layer.succeed(ServerConfig.ServerConfig, {
+          stateDir: bot.stateDir,
+        } as ServerConfig.ServerConfig["Service"]),
+      ),
+    );
+    let lease = Context.get(yield* Layer.build(layerLease), BotLease.BotLease);
+    const start = Effect.suspend(() =>
+      BotSync.make({
+        stateDir: bot.stateDir,
+        botFolder: Effect.succeedSome(bot.root),
+        negotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(Effect.provideService(BotLease.BotLease, lease)),
+    ).pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.succeedContext(bot.context),
@@ -552,7 +564,12 @@ const openPair = Effect.fn("test.openPair")(function* (
       sent: () => [...sent.values()],
       tasks: schedules.tasks,
       setPluggedIn: server.setPluggedIn,
-      restart: Effect.map(start, (restarted) => void (service = restarted)),
+      restart: Effect.gen(function* () {
+        lease = Context.get(yield* Layer.build(layerLease), BotLease.BotLease);
+        service = yield* start;
+      }),
+      /** Whether a run of the bot would start here now. */
+      mayStart: call(() => Effect.map(lease.isOver(threadId), (isOver) => !isOver)),
       check: call((current) => current.runMonitorTick()),
       status: call((current) => current.getStatus()),
       move: (input: Parameters<typeof service.failover>[0]) =>
@@ -1555,6 +1572,64 @@ it.live("a move ends with one main machine though its client left and a heartbea
     yield* Deferred.succeed(left, undefined);
     // Waits for the first move, and then has nothing to move.
     yield* Effect.flip(old.move(moveToBackup));
+    expect(yield* roles).toEqual(["standby", "primary"]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("only the machine that leads starts runs of the bot, also while the bot moves", () =>
+  Effect.gen(function* () {
+    const { a: old, b: next, roles } = yield* openPair();
+    expect([yield* old.mayStart, yield* next.mayStart]).toEqual([true, false]);
+    const turn = yield* old.addRun("Long work", { status: "running" });
+    let duringSync: ReadonlyArray<boolean> = [];
+    next.before.compare = Effect.all([old.mayStart, next.mayStart]).pipe(
+      Effect.map((may) => void (duringSync = may)),
+    );
+    yield* next.move(runHere);
+    expect(old.stopped).toEqual([turn.id]);
+    expect(duringSync).toEqual([false, false]);
+    expect(yield* roles).toEqual(["standby", "primary"]);
+    expect([yield* old.mayStart, yield* next.mayStart]).toEqual([false, true]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a machine that is paired as the backup stops its turn", () =>
+  Effect.gen(function* () {
+    const { a: primary, b: backup, roles } = yield* openPair({ paired: false });
+    const turn = yield* backup.addRun("Long work", { status: "running" });
+    yield* primary.pairWith(backup.id);
+    expect(yield* roles).toEqual(["primary", "standby"]);
+    expect(backup.stopped).toEqual([turn.id]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a main machine that starts or wakes up asks who leads before it runs the bot", () =>
+  Effect.gen(function* () {
+    const { a: primary, b: backup, roles, time } = yield* openPair();
+    yield* primary.restart;
+    expect(yield* primary.mayStart).toBe(false);
+    yield* primary.check;
+    expect(yield* primary.mayStart).toBe(true);
+
+    // Nobody answers: after a minute it goes on with what it knows.
+    yield* backup.setPluggedIn(false);
+    yield* time.advance(600_000);
+    expect(yield* primary.mayStart).toBe(false);
+    yield* primary.check;
+    yield* time.advance(30_000);
+    yield* primary.check;
+    expect(yield* primary.mayStart).toBe(false);
+    yield* time.advance(30_000);
+    yield* primary.check;
+    expect(yield* primary.mayStart).toBe(true);
+
+    // The backup took over while the main machine was off.
+    yield* primary.setPluggedIn(false);
+    yield* backup.move(takeOver);
+    yield* backup.setPluggedIn(true);
+    yield* primary.restart;
+    yield* primary.check;
+    expect(yield* primary.mayStart).toBe(false);
     expect(yield* roles).toEqual(["standby", "primary"]);
   }).pipe(Effect.provide(layerPair)),
 );

@@ -847,6 +847,7 @@ export const IDLE_COMPACTION_TEXT = "/compact";
  */
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
+export const RUN_STOPPED_ON_STANDBY_REASON = "Stopped so that only one machine runs the bot";
 
 interface CompactionMessageFields {
   readonly role: string;

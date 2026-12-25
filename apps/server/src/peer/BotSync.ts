@@ -22,8 +22,10 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as BotLease from "../orchestration-v2/BotLease.ts";
 import * as BotMessageReactions from "../orchestration-v2/BotMessageReactions.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -77,7 +79,10 @@ import { CommandId, EnvironmentId, botThreadId } from "@t3tools/contracts/baseSc
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { PeerLinkError } from "@t3tools/contracts/peerLink";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import {
+  RUN_STOPPED_ON_STANDBY_REASON,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -977,6 +982,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   botFolder: Effect.Effect<Option.Option<string>>;
   ensureThread?: Effect.Effect<void, Refused>;
   negotiate: Negotiation.Negotiate;
+  /** Starts the next message in the bot's queue. */
+  startWaitingRun?: Effect.Effect<void, Error>;
   autoStartMonitor?: boolean;
 }) {
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -988,6 +995,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const httpClient = yield* HttpClient.HttpClient;
   const descriptor = yield* environment.getDescriptor;
   const id = descriptor.environmentId;
+  const threadId = botThreadId(id);
   const localLabel = descriptor.label;
 
   const scope = yield* Effect.scope;
@@ -997,7 +1005,13 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const stateLock = yield* Semaphore.make(1);
   const moves = yield* Semaphore.make(1);
   const reviewing = yield* Semaphore.make(1);
-  const policyFile = path.join(input.stateDir, "bot-sync.jsonc");
+  const settling = yield* Semaphore.make(1);
+  const policyFile = path.join(input.stateDir, BotLease.BOT_SYNC_POLICY_FILE);
+
+  const lease = yield* BotLease.BotLease;
+  const movesUnderWay = yield* Ref.make(0);
+  /** Since when this machine has waited to hear who leads, or null while it knows. */
+  const unsureSinceMs = yield* Ref.make<number | null>(null);
 
   // Runtime monitor state (not persisted; reinitialized cleanly on boot).
   const startedAtMs = yield* Clock.currentTimeMillis;
@@ -1018,6 +1032,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     | FileSystem.FileSystem
     | Path.Path
   >();
+  const store = Context.get(services, ProjectionStore.ProjectionStoreV2);
+  const commands = Context.get(services, ThreadCommandExecutor.ThreadCommandExecutor);
   const optionalScheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const optionalFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
   const optionalRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
@@ -1030,7 +1046,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       ? ensureBotThread({
           id,
           botFolder: input.botFolder,
-          store: Context.get(services, ProjectionStore.ProjectionStoreV2),
+          store,
           folders: optionalFolders.value,
           threads: optionalThreads.value,
           settings,
@@ -1195,8 +1211,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     state: Failover.BotHaState,
     accepted?: boolean,
   ) {
-    const store = Context.get(services, ProjectionStore.ProjectionStoreV2);
-    const shell = yield* store.getThreadShell(botThreadId(id)).pipe(Effect.mapError(refused));
+    const shell = yield* store.getThreadShell(threadId).pipe(Effect.mapError(refused));
     return Failover.toHaSummary(state, shell !== null && shell.activeRunId !== null, accepted);
   });
 
@@ -1282,7 +1297,80 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     });
   });
 
-  /** Changes the state, and turns the routines on or off with the role that it leaves. */
+  /** The turn that runs here, once the commands that were under way on the bot's thread are done. */
+  const readActiveRun = commands.withLock(threadId, store.getThreadShell(threadId)).pipe(
+    Effect.map((shell) =>
+      shell === null || shell.activeRunId === null
+        ? null
+        : { runId: shell.activeRunId, projectId: shell.projectId },
+    ),
+    Effect.mapError(refused),
+  );
+
+  const stopTurn = Effect.fn("BotSync.stopTurn")(function* () {
+    const active = yield* readActiveRun;
+    if (active === null || Option.isNone(optionalThreads)) return;
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* optionalThreads.value
+      .interruptThread({
+        projectId: active.projectId,
+        threadId,
+        commandId: CommandId.make(`bot-sync:stop:${active.runId}:${nowMs}`),
+        reason: RUN_STOPPED_ON_STANDBY_REASON,
+      })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Bot sync could not stop the bot's turn", { reason: error._tag }),
+        ),
+      );
+  });
+
+  /** Makes what runs on this machine fit its role. */
+  const settle = Effect.fn("BotSync.settle")(
+    function* () {
+      const pairing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
+      const state = pairing && (yield* readState(pairing));
+      if (state?.role === "standby") {
+        yield* lease.setUntil(0);
+        yield* stopTurn();
+        yield* pauseLocalBotSchedules(true);
+        return;
+      }
+      if ((yield* Ref.get(movesUnderWay)) > 0) {
+        yield* lease.setUntil(0);
+        return;
+      }
+      const leads = state?.role === "primary";
+      const nowMs = yield* Clock.currentTimeMillis;
+      const unsure = yield* Ref.get(unsureSinceMs);
+      if (leads && unsure !== null && nowMs - unsure < Failover.PEER_SILENT_AFTER_MS) return;
+      yield* Ref.set(unsureSinceMs, null);
+      const waited = yield* lease.isOver(threadId);
+      yield* lease.setUntil(leads ? nowMs + Failover.PEER_SILENT_AFTER_MS : Infinity);
+      if (pairing && state && leads) {
+        if (waited) yield* pauseLocalBotSchedules(false);
+        yield* takePendingRuns(pairing, state);
+      }
+      if (waited && input.startWaitingRun) yield* input.startWaitingRun;
+    },
+    settling.withPermit,
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Bot sync could not apply this machine's role", {
+        reason: failureKind(cause),
+      }),
+    ),
+  );
+
+  /** Starts nothing new here until the move has ended. */
+  const whileMoving = <A, E, R>(move: Effect.Effect<A, E, R>) =>
+    Ref.update(movesUnderWay, (count) => count + 1).pipe(
+      Effect.andThen(settle()),
+      Effect.andThen(move),
+      Effect.ensuring(
+        Ref.update(movesUnderWay, (count) => count - 1).pipe(Effect.andThen(settle())),
+      ),
+    );
+
   const changeRole = Effect.fn("BotSync.changeRole")(function* (
     pairing: Pairing,
     change: (state: Failover.BotHaState) => Failover.BotHaState,
@@ -1292,18 +1380,15 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       before = current.role;
       return change(current);
     });
-    if (state.role === "standby") yield* pauseLocalBotSchedules(true);
-    if (state.role === before) return state;
-    if (state.role === "primary") {
-      yield* pauseLocalBotSchedules(false);
-      yield* takePendingRuns(pairing, state);
+    if (state.role !== before) {
+      yield* Effect.logInfo("Bot role changed", {
+        role: state.role,
+        epoch: state.epoch,
+        peer: pairing.peer,
+        diverged: state.diverged,
+      });
     }
-    yield* Effect.logInfo("Bot role changed", {
-      role: state.role,
-      epoch: state.epoch,
-      peer: pairing.peer,
-      diverged: state.diverged,
-    });
+    yield* settle();
     return state;
   });
 
@@ -1314,6 +1399,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     pendingRuns?: BotSyncResult["pendingRuns"],
   ) {
     const nowIso = DateTime.formatIso(yield* DateTime.now);
+    yield* Ref.set(unsureSinceMs, null);
     return yield* changeRole(pairing, (current) => {
       const next = heard === undefined ? current : Failover.afterHearing(current, id, heard);
       return {
@@ -1374,13 +1460,27 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
   /**
    * Gives the bot to the peer after a last sync, which brings over what this machine wrote since the
-   * one before. A failed sync keeps the bot here when this machine's user asked. When the peer's user
-   * did, the two machines merge later. The caller holds `lock`.
+   * one before. A running turn or a failed sync keeps the bot here when this machine's user asked.
+   * When the peer's user did, the turn is stopped, and the two machines merge later. The caller holds
+   * `lock`.
    */
   const stepDown = Effect.fn("BotSync.stepDown")(function* (
     pairing: Pairing,
     asked: { readonly by: "local" | "peer"; readonly epoch: number },
   ) {
+    if (asked.by === "peer") {
+      yield* stopTurn();
+      // A stopped turn still writes its last words.
+      yield* readActiveRun.pipe(
+        Effect.repeat({
+          until: (active) => active === null,
+          schedule: Schedule.spaced("200 millis"),
+        }),
+        Effect.timeoutOption("10 seconds"),
+      );
+    } else if ((yield* readActiveRun) !== null) {
+      return yield* new Refused({ cause: 409 });
+    }
     const failure = pairing.outbound.includes(pairing.peer)
       ? yield* syncWithPeer(pairing)
       : "no link to the other machine";
@@ -1394,7 +1494,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         diverged: failure !== null,
       }),
     );
-  });
+  }, whileMoving);
 
   /** Saves a new pair and takes the role that it gives this machine. */
   const beginPair = Effect.fn("BotSync.beginPair")(function* (
@@ -1410,7 +1510,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       nowIso: DateTime.formatIso(yield* DateTime.now),
     });
     yield* stateLock.withPermit(saveState(state));
-    yield* pauseLocalBotSchedules(state.role !== "primary");
+    yield* Ref.set(unsureSinceMs, null);
+    yield* settle();
     return state;
   });
 
@@ -1420,6 +1521,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     }
     yield* Failover.removeHaState(input.stateDir).pipe(Effect.provide(services));
     yield* WorkSync.removePeerWorkSnapshots(input.stateDir).pipe(Effect.provide(services));
+    yield* settle();
   });
 
   /** Runs to its end even when the client or the peer that asked for it has gone. */
@@ -1624,29 +1726,35 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
   /** Tells the peer who runs the bot as far as this machine knows, and hears the same from it. */
   const checkPeer = Effect.fn("BotSync.checkPeer")(function* () {
-    const pairing = yield* readPolicy;
-    if (pairing === null) return;
-    const state = yield* updateState(pairing, (current) => current);
-    const ha = yield* summarize(state);
-    if (ha === undefined || !pairing.outbound.includes(pairing.peer)) return;
-    const answer = yield* postToPeer(
-      pairing.peer,
-      {
-        type: "heartbeat",
-        from: id,
-        to: pairing.peer,
-        folderId: Documents.digest(pairing.folder),
-        ha,
-        sentAt: DateTime.formatIso(yield* DateTime.now),
-        ...(state.role === "primary"
-          ? { pendingRuns: yield* provideServices(ScheduledSync.readBotPendingRuns(id)) }
-          : {}),
-      },
-      10,
-    ).pipe(Effect.option);
-    if (Option.isSome(answer)) {
-      yield* hear(pairing, answer.value.ha, answer.value.pendingRuns);
+    const nowMs = yield* Clock.currentTimeMillis;
+    if ((yield* Ref.get(movesUnderWay)) === 0 && (yield* lease.isOver(threadId))) {
+      yield* Ref.update(unsureSinceMs, (since) => since ?? nowMs);
     }
+    const pairing = yield* readPolicy;
+    const state = pairing && (yield* updateState(pairing, (current) => current));
+    const ha = state && (yield* summarize(state));
+    if (pairing && ha && pairing.outbound.includes(pairing.peer)) {
+      const answer = yield* postToPeer(
+        pairing.peer,
+        {
+          type: "heartbeat",
+          from: id,
+          to: pairing.peer,
+          folderId: Documents.digest(pairing.folder),
+          ha,
+          sentAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+          ...(ha.role === "primary"
+            ? { pendingRuns: yield* provideServices(ScheduledSync.readBotPendingRuns(id)) }
+            : {}),
+        },
+        10,
+      ).pipe(Effect.option);
+      if (Option.isSome(answer)) {
+        yield* hear(pairing, answer.value.ha, answer.value.pendingRuns);
+        return;
+      }
+    }
+    yield* settle();
   });
 
   const keepInSync = Effect.fn("BotSync.keepInSync")(function* () {
@@ -1925,10 +2033,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           return yield* new Refused({ cause: "outbound peer link required for handover" });
         }
         const given = yield* lock.withPermit(
-          Effect.gen(function* () {
-            if ((yield* summarize(state))?.botBusy) return yield* new Refused({ cause: 409 });
-            return yield* stepDown(pairing, { by: "local", epoch: state.epoch + 1 });
-          }),
+          stepDown(pairing, { by: "local", epoch: state.epoch + 1 }),
         );
         // The next heartbeat tells the peer the same, so the bot has a machine even without an answer.
         yield* askPeer(given.epoch, pairing.peer, 15).pipe(Effect.ignore);
@@ -1937,32 +2042,35 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
       if (state.role === "primary") return yield* getStatus();
       const forced = actionInput.force === true;
-      // Asked without `lock`, because the old primary syncs to this machine before it answers.
-      const answer = pairing.outbound.includes(pairing.peer)
-        ? yield* askPeer(state.epoch + 1, id, forced ? 10 : 60).pipe(Effect.option)
-        : Option.none<BotSyncResult>();
-      const told = Option.getOrUndefined(answer)?.ha;
-      const given = told?.primaryEnvironmentId === id;
-      if (!given && !forced) {
-        return yield* new Refused({
-          cause: "peer is unreachable; confirm forced takeover to promote locally",
-        });
-      }
-      yield* lock.withPermit(
-        Effect.gen(function* () {
-          const epoch = Math.max(state.epoch, told?.epoch ?? 0) + 1;
-          const taken = yield* changeRole(pairing, (current) =>
-            given
-              ? Failover.afterHearing(current, id, told)
-              : Failover.withClaim(current, id, {
-                  epoch,
-                  primaryEnvironmentId: id,
-                  diverged: true,
-                }),
-          );
-          if (given && taken.diverged) yield* syncWithPeer(pairing, "prefer-remote");
-        }),
-      );
+      yield* Effect.gen(function* () {
+        // Asked without `lock`, because the old primary syncs to this machine before it answers.
+        const answer = pairing.outbound.includes(pairing.peer)
+          ? yield* askPeer(state.epoch + 1, id, forced ? 10 : 60).pipe(Effect.option)
+          : Option.none<BotSyncResult>();
+        const told = Option.getOrUndefined(answer)?.ha;
+        const given = told?.primaryEnvironmentId === id;
+        if (!given && !forced) {
+          return yield* new Refused({
+            cause: "peer is unreachable; confirm forced takeover to promote locally",
+          });
+        }
+        const epoch = Math.max(state.epoch, told?.epoch ?? 0) + 1;
+        yield* Ref.set(unsureSinceMs, null);
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            const taken = yield* changeRole(pairing, (current) =>
+              given
+                ? Failover.afterHearing(current, id, told)
+                : Failover.withClaim(current, id, {
+                    epoch,
+                    primaryEnvironmentId: id,
+                    diverged: true,
+                  }),
+            );
+            if (given && taken.diverged) yield* syncWithPeer(pairing, "prefer-remote");
+          }),
+        );
+      }).pipe(whileMoving);
       return yield* getStatus();
     },
     (effect) => toTheEnd(moves.withPermit(effect)),
@@ -2038,6 +2146,7 @@ export const layer = Layer.effect(
     const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const threads = yield* ThreadManagement.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
     const settings = yield* ServerSettings.ServerSettingsService;
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const descriptor = yield* environment.getDescriptor;
@@ -2046,6 +2155,7 @@ export const layer = Layer.effect(
       stateDir: config.stateDir,
       botFolder: folders.botFolder,
       negotiate: generators.negotiateBotHandoff,
+      startWaitingRun: orchestrator.startWaitingRun(botThreadId(id)),
       ensureThread: ensureBotThread({
         id,
         botFolder: folders.botFolder,

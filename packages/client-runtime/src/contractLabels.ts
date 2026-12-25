@@ -11,6 +11,7 @@ import {
 import {
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
+  RUN_STOPPED_ON_STANDBY_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectCloneSnapshot, ProjectCloneStage } from "@t3tools/contracts/projectClone";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -43,6 +44,7 @@ export function worktreeSetupStageLabel(id: WorktreeSetupStageId, resolve: M = m
 const RUN_STOP_REASON_LABELS: Readonly<Record<string, string>> = {
   [RUN_STOPPED_BY_USER_REASON]: msg("Stopped by user"),
   [RUN_STOPPED_BY_PROVIDER_REASON]: msg("Stopped by the provider"),
+  [RUN_STOPPED_ON_STANDBY_REASON]: msg("Stopped so that only one machine runs the bot"),
 };
 
 export function runStopReasonLabel(reason: string, resolve: M = mSource): string {

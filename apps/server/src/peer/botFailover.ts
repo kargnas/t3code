@@ -15,7 +15,7 @@ import { EnvironmentId, IsoDateTime, NonNegativeInt } from "@t3tools/contracts/b
 
 export const HEARTBEAT_INTERVAL_SECONDS = 15;
 export const DEFAULT_GIT_PUSH_INTERVAL_SECONDS = 300;
-const PEER_SILENT_AFTER_MS = 60_000;
+export const PEER_SILENT_AFTER_MS = 60_000;
 const SYNC_STALE_AFTER_MS = 120_000;
 const MAX_DISPATCHED_KEYS = 200;
 

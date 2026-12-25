@@ -48,6 +48,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  botThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -94,6 +95,7 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as BotLease from "./BotLease.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
@@ -408,6 +410,7 @@ const layerTest = Layer.mergeAll(
   ProjectionStore.layer,
   EffectOutbox.layer,
   ThreadCommandExecutor.layer,
+  BotLease.layer,
 ).pipe(
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -4597,6 +4600,48 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const retried = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(retried.runs[0]?.status, "preparing");
       assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("the bot starts no run while its lease is over, also after a restart", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const lease = yield* BotLease.BotLease;
+      const threadId = botThreadId(EnvironmentId.make("lease"));
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("before", "user", true);
+      yield* thread.end("before", "completed");
+
+      yield* lease.setUntil(0);
+      yield* thread.send("message", "user", true);
+      yield* orchestrator.startWaitingRun(threadId);
+      assert.equal((yield* thread.runFor("message")).status, "queued");
+      yield* lease.setUntil(Infinity);
+      yield* orchestrator.startWaitingRun(threadId);
+      assert.equal((yield* thread.runFor("message")).status, "starting");
+      yield* thread.end("message", "completed");
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "server",
+        commandId: CommandId.make(`${threadId}:message:routine`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:message:routine`),
+        text: "routine",
+        attachments: [],
+        modelSelection,
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:lease"),
+        dispatchMode: { type: "start_immediately" },
+      });
+      assert.equal((yield* thread.runFor("routine")).status, "starting");
+      yield* lease.setUntil(0);
+      yield* recovery.recover;
+      assert.include(yield* thread.runFor("routine"), { status: "queued", queueHeld: false });
+      yield* lease.setUntil(Infinity);
+      yield* orchestrator.startWaitingRun(threadId);
+      assert.equal((yield* thread.runFor("routine")).status, "starting");
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
