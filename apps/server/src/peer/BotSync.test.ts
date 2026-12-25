@@ -2585,7 +2585,7 @@ it.live(
         backupsA.some((name) => name.startsWith("diverged-") && name.endsWith(".sqlite")),
       ).toBe(true);
 
-      // 4. Graceful failback handover from B back to A (epoch 3, zero schedule overlap).
+      // 4. B gives the bot back to A (epoch 3, zero schedule overlap).
       const statusB3 = yield* serviceB.failover({ action: "handover-to-peer" });
       expect(statusB3.role).toBe("standby");
       expect(statusB3.epoch).toBe(3);

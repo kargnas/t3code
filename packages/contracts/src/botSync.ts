@@ -53,7 +53,6 @@ export const BotHaSummary = Schema.Struct({
   primaryEnvironmentId: EnvironmentId,
   preferredPrimaryId: EnvironmentId,
   botBusy: Schema.Boolean,
-  accepted: Schema.optionalKey(Schema.Boolean),
   /** Whether the two machines may still hold changes that the other one never got. */
   diverged: Schema.optionalKey(Schema.Boolean),
 });

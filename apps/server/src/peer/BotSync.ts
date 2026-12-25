@@ -1246,20 +1246,14 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     );
   }, Effect.mapError(refused));
 
-  const summarize = Effect.fn("BotSync.summarize")(function* (
-    state: Failover.BotHaState,
-    accepted?: boolean,
-  ) {
+  const summarize = Effect.fn("BotSync.summarize")(function* (state: Failover.BotHaState) {
     const shell = yield* store.getThreadShell(threadId).pipe(Effect.mapError(refused));
-    return Failover.toHaSummary(state, shell !== null && shell.activeRunId !== null, accepted);
+    return Failover.toHaSummary(state, shell !== null && shell.activeRunId !== null);
   });
 
   /** What the two machines tell each other: who leads, and what waits or was taken over here. */
-  const report = Effect.fn("BotSync.report")(function* (
-    state: Failover.BotHaState,
-    accepted?: boolean,
-  ) {
-    const ha = yield* summarize(state, accepted);
+  const report = Effect.fn("BotSync.report")(function* (state: Failover.BotHaState) {
+    const ha = yield* summarize(state);
     if (ha === undefined) return undefined;
     const pendingRuns = yield* provideServices(ScheduledSync.readBotPendingRuns(id)).pipe(
       Effect.mapError(refused),
@@ -1695,7 +1689,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           gitPushIntervalSeconds: request.gitPushIntervalSeconds,
         };
         const state = yield* beginPair(nextPolicy, request.from, request.preferredPrimaryId);
-        const ha = Failover.toHaSummary(state, false, true);
+        const ha = Failover.toHaSummary(state, false);
         return { ...emptyReply(request.from, folder), ...(ha ? { ha } : {}), bidirectional };
       }
 
@@ -1715,7 +1709,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
       if (request.type === "heartbeat") {
         const state = yield* hear(pairing, request);
-        return { ...reply, ...(yield* report(state, true)) };
+        return { ...reply, ...(yield* report(state)) };
       }
 
       if (request.type === "handover") {
@@ -1724,7 +1718,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           current.role === "primary"
             ? yield* stepDown(pairing, { by: "peer", epoch: request.nextEpoch })
             : current;
-        return { ...reply, ...(yield* report(state, true)) };
+        return { ...reply, ...(yield* report(state)) };
       }
 
       // compare / apply / review

@@ -168,11 +168,7 @@ export function reconcileModeForHa(role: BotFailoverRole | null, diverged: boole
   return role === "primary" ? "prefer-local" : "prefer-remote";
 }
 
-export function toHaSummary(
-  state: BotHaState,
-  botBusy: boolean,
-  accepted?: boolean,
-): BotHaSummary | undefined {
+export function toHaSummary(state: BotHaState, botBusy: boolean): BotHaSummary | undefined {
   if (
     state.role === null ||
     state.primaryEnvironmentId === null ||
@@ -187,7 +183,6 @@ export function toHaSummary(
     preferredPrimaryId: state.preferredPrimaryId,
     botBusy,
     diverged: state.diverged,
-    ...(accepted === undefined ? {} : { accepted }),
   };
 }
 
