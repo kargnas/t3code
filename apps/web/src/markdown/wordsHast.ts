@@ -965,21 +965,22 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   // Words leaves [https://…] as plain text when it isn't a Markdown link or reference.
   if (/\[https?:\/\//i.test(value)) {
     for (const match of value.matchAll(/\[(https?:\/\/[^\s<>[\]"\\]+)\](?![[(])/gi)) {
-      matches.push({ index: match.index + 1, path: bareUrlText(match[1]!) });
+      const path = bareUrlText(match[1]!);
+      matches.push({ index: match.index + 1, path, href: normalizeUri(path), isDrivePath: false });
     }
     matches.sort((a, b) => a.index - b.index);
   }
-  for (const { index, path } of matches) {
+  for (const { index, path, href, isDrivePath } of matches) {
     if (index < offset) continue;
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
-    // A path in prose holds no escapes: `%20` in it is part of the file's name.
-    const href = /^https?:/i.test(path) ? normalizeUri(path) : path.replaceAll("%", "%25");
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
     parts.push(
-      isWindowsDrivePath(path)
-        ? link(driveFileUrl(href), path, { dataBareDrivePath: "" })
-        : link(href, path),
+      link(
+        isWindowsDrivePath(path) ? driveFileUrl(href) : href,
+        path,
+        isDrivePath ? { dataBareDrivePath: "" } : {},
+      ),
     );
     offset = index + path.length;
   }

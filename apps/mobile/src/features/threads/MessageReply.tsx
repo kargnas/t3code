@@ -19,7 +19,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { assistantCitationPlainText } from "../../lib/assistantCitationSelection";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
-import { requestThreadMessageJump } from "./threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import {
   isBotThreadId,

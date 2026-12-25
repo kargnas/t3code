@@ -11,7 +11,6 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import {
   type ComposerContextReference,
-  collectInlineContextIds,
   stripInlineContextReferences,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
@@ -44,7 +43,6 @@ import {
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
-import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {
@@ -58,7 +56,6 @@ import {
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   prepareImageForAttachment,
 } from "../../lib/imageCompression";
-import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
@@ -141,7 +138,6 @@ export function useComposerAttachmentIntake(input: {
   }>;
 }) {
   const m = useMessages();
-  const ownerWindow = useOwnerWindow();
   const {
     activeThreadId,
     activePendingProgress,
@@ -637,38 +633,7 @@ export function useComposerAttachmentIntake(input: {
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
       return;
     }
-    const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
-    const referenced = collectInlineContextIds(promptRef.current).includes(
-      image ? imageContextReference(image).contextId : "",
-    );
-    if (!referenced) {
-      removeComposerImageFromDraft(imageId);
-      return;
-    }
-    const confirmation = requestConfirmDialog(
-      image?.name != null
-        ? m(
-            msg`Remove ${{ name: image.name }} from the message?
-It is referenced in your text; removing it also removes every reference.`,
-          )
-        : m(
-            msg(
-              "Remove this image from the message?\nIt is referenced in your text; removing it also removes every reference.",
-            ),
-          ),
-      { variant: "destructive" },
-      // The window this composer is in: the floating bot's panel is no thread pop-out.
-      ownerWindow,
-    );
-    if (!confirmation) {
-      removeComposerImageFromDraft(imageId);
-      return;
-    }
-    void confirmation.then((confirmed) => {
-      if (!confirmed) return;
-      removeComposerImageFromDraft(imageId);
-      composerEditorRef.current?.focus();
-    });
+    removeComposerImageFromDraft(imageId);
   };
 
   const foldPastedText = (

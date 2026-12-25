@@ -166,7 +166,7 @@ import {
 import { ThreadDeliveryStatusBar } from "../threads/ThreadDeliveryStatusBar";
 import { useThreadQueuedCount } from "../threads/ThreadQueueControl";
 import type { ExistingThreadSettingsRouteParams } from "../threads/ThreadSettingsSheet";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 import {
