@@ -54,30 +54,6 @@ function formatAgeLabel(
   return gt`${{ hours }}h ago`;
 }
 
-function formatAutoFailoverDescription(
-  gt: ReturnType<typeof useGT>,
-  failoverTimeoutSeconds: number,
-): string {
-  if (failoverTimeoutSeconds >= 60 && failoverTimeoutSeconds % 60 === 0) {
-    const minutes = Math.floor(failoverTimeoutSeconds / 60);
-    return gt`If the running machine stops replying for ${plural({ minutes }, { one: part`${{ minutes }} minute`, other: part`${{ minutes }} minutes` })}, the other machine takes over.`;
-  }
-  return gt`If the running machine stops replying for ${{ seconds: failoverTimeoutSeconds }} seconds, the other machine takes over.`;
-}
-
-function formatAutoSwitchSummary(
-  gt: ReturnType<typeof useGT>,
-  enabled: boolean,
-  failoverTimeoutSeconds: number,
-): string {
-  if (!enabled) return gt`Off (manual only)`;
-  if (failoverTimeoutSeconds >= 60 && failoverTimeoutSeconds % 60 === 0) {
-    const minutes = Math.floor(failoverTimeoutSeconds / 60);
-    return gt`On (after ${{ minutes }}m offline)`;
-  }
-  return gt`On (after ${{ seconds: failoverTimeoutSeconds }}s offline)`;
-}
-
 function formatIneligibleReason(gt: ReturnType<typeof useGT>, reason: string | null): string {
   switch (reason) {
     case "Requires full-access peer link":
@@ -233,11 +209,11 @@ export function BotSyncSheet(props: {
     reportFailure: false,
   });
   const runPair = useAtomCommand(botSync.pair, {
-    label: "pair bot failover",
+    label: "pair bot sync",
     reportFailure: false,
   });
   const runUnpair = useAtomCommand(botSync.unpair, {
-    label: "unpair bot failover",
+    label: "unpair bot sync",
     reportFailure: false,
   });
   const runFailover = useAtomCommand(botSync.failover, {
@@ -253,8 +229,6 @@ export function BotSyncSheet(props: {
   const [candidatesLoaded, setCandidatesLoaded] = useState(false);
   const [selectedPeerId, setSelectedPeerId] = useState<EnvironmentId | null>(null);
   const [preferredPrimaryChoice, setPreferredPrimaryChoice] = useState<"local" | "peer">("local");
-  const [autoFailover, setAutoFailover] = useState(true);
-  const [autoFailback, setAutoFailback] = useState(false);
   const [gitAutoPush, setGitAutoPush] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -321,8 +295,6 @@ export function BotSyncSheet(props: {
         peerEnvironmentId: effectivePeerId,
         preferredPrimaryId:
           preferredPrimaryChoice === "local" ? props.environmentId : effectivePeerId,
-        autoFailover,
-        autoFailback,
         gitAutoPush,
       },
     }).then((result) => {
@@ -397,8 +369,10 @@ export function BotSyncSheet(props: {
     gt`Second machine`;
 
   const peerName = status ? labelOf(status.peerEnvironmentId, status.peerLabel) : gt`Unknown`;
-  const primaryName = status ? labelOf(status.primaryEnvironmentId) : gt`Unknown`;
-  const preferredPrimaryName = status ? labelOf(status.preferredPrimaryId) : gt`Unknown`;
+  const primaryName = status ? labelOf(status.primaryEnvironmentId, status.peerLabel) : gt`Unknown`;
+  const preferredPrimaryName = status
+    ? labelOf(status.preferredPrimaryId, status.peerLabel)
+    : gt`Unknown`;
   const primaryIsLocal = status?.role === "primary";
   const standbyIsLocal = !primaryIsLocal;
   const standbyName = primaryIsLocal ? peerName : localLabel;
@@ -420,51 +394,37 @@ export function BotSyncSheet(props: {
             tone: "default",
             message: gt`Moving the bot to the other machine. Wait a moment while chats and schedules sync.`,
           }
-        : status.fencing
+        : peerOffline
           ? {
-              tone: "warning",
-              message: gt`Checking with ${{ peer: peerName }} to confirm which machine should run the bot.`,
+              tone: "danger",
+              message: primaryIsLocal
+                ? gt`Cannot reach ${{ peer: peerName }}. This machine keeps running the bot, and changes will sync once it reconnects.`
+                : gt`Cannot reach ${{ peer: peerName }}. Use the button below if you want this machine to take over.`,
             }
-          : peerOffline
+          : status.lastSyncError !== null
             ? {
                 tone: "danger",
-                message: primaryIsLocal
-                  ? gt`Cannot reach ${{ peer: peerName }}. This machine keeps running the bot, and changes will sync once it reconnects.`
-                  : status.autoFailover
-                    ? gt`Cannot reach ${{ peer: peerName }}. This machine will take over automatically if it stays offline.`
-                    : gt`Cannot reach ${{ peer: peerName }}. Auto-switch is off, so use the button below if you want this machine to take over.`,
+                message: gt`Sync failed: ${{ error: status.lastSyncError }}`,
               }
-            : status.lastSyncError !== null
+            : isFailoverActive
               ? {
-                  tone: "danger",
-                  message: gt`Sync failed: ${{ error: status.lastSyncError }}`,
+                  tone: "warning",
+                  message: gt`This machine is running the bot in place of ${{ preferred: preferredPrimaryName }}. Move the bot back below when ${{ preferred: preferredPrimaryName }} is ready.`,
                 }
-              : isFailoverActive
+              : status.diverged
                 ? {
                     tone: "warning",
-                    message: status.autoFailback
-                      ? gt`This machine is running the bot in place of ${{ preferred: preferredPrimaryName }}. It will switch back automatically once ${{ preferred: preferredPrimaryName }} reconnects and catches up.`
-                      : gt`This machine is running the bot in place of ${{ preferred: preferredPrimaryName }}. Move the bot back below when ${{ preferred: preferredPrimaryName }} is ready.`,
+                    message: gt`Both machines changed while disconnected. The next sync merges them and keeps a backup copy.`,
                   }
-                : status.diverged
+                : presentation?.kind === "stale"
                   ? {
                       tone: "warning",
-                      message: gt`Both machines changed while disconnected. The next sync merges them and keeps a backup copy.`,
+                      message:
+                        status.lastSyncAt === null
+                          ? gt`Waiting for the first sync with ${{ peer: peerName }} to finish.`
+                          : gt`Sync is taking longer than usual. Try syncing now.`,
                     }
-                  : presentation?.kind === "stale"
-                    ? {
-                        tone: "warning",
-                        message:
-                          status.lastSyncAt === null
-                            ? gt`Waiting for the first sync with ${{ peer: peerName }} to finish.`
-                            : gt`Sync is taking longer than usual. Try syncing now.`,
-                      }
-                    : !status.autoFailover
-                      ? {
-                          tone: "warning",
-                          message: gt`Sync is on, but auto-switch is off. You can still move the bot manually below.`,
-                        }
-                      : null;
+                  : null;
 
   const primaryRoleDetail =
     status === null
@@ -472,14 +432,12 @@ export function BotSyncSheet(props: {
       : switching
         ? gt`Handing off to the other machine…`
         : primaryIsLocal && isFailoverActive
-          ? gt`Took over while the main machine was away.`
-          : primaryIsLocal && status.fencing
-            ? gt`Checking connection before resuming scheduled tasks.`
-            : primaryIsLocal
-              ? gt`This machine is running your bot right now.`
-              : peerOffline
-                ? gt`Cannot reach this machine right now.`
-                : gt`Running your bot right now · Connected.`;
+          ? gt`Running your bot in place of the main machine.`
+          : primaryIsLocal
+            ? gt`This machine is running your bot right now.`
+            : peerOffline
+              ? gt`Cannot reach this machine right now.`
+              : gt`Running your bot right now · Connected.`;
 
   const standbyRoleDetail =
     status === null
@@ -487,21 +445,17 @@ export function BotSyncSheet(props: {
       : switching
         ? gt`Getting ready to run the bot…`
         : standbyIsLocal
-          ? status.autoFailover
-            ? gt`Ready to take over if the other machine stops.`
-            : gt`Synced and waiting (manual switch only).`
+          ? gt`Synced and waiting.`
           : peerOffline
             ? gt`Offline right now. Cannot take over until it reconnects.`
             : isFailoverActive
               ? gt`Reconnected · Ready to take the bot back.`
-              : status.autoFailover
-                ? gt`Ready to take over if this machine stops · Connected.`
-                : gt`Synced and waiting · Connected.`;
+              : gt`Synced and waiting · Connected.`;
 
   const primaryDotClass =
     !primaryIsLocal && peerOffline
       ? "bg-danger-foreground"
-      : isFailoverActive || status?.fencing
+      : isFailoverActive
         ? "bg-warning-foreground"
         : "bg-adaptive-emerald-600-400";
 
@@ -509,7 +463,7 @@ export function BotSyncSheet(props: {
     !standbyIsLocal && peerOffline ? "bg-danger-foreground" : "bg-foreground-muted";
 
   return (
-    <Sheet title={gt`Bot sync & auto-switch`} onClose={props.onClose}>
+    <Sheet title={gt`Bot sync`} onClose={props.onClose}>
       <SheetScrollView className="flex-1" contentContainerClassName="gap-4 px-4 pt-3 pb-6">
         {status?.skippedFiles?.length ? (
           <StatusCard
@@ -534,11 +488,11 @@ export function BotSyncSheet(props: {
                 status.enabled
                   ? [
                       status.peerEnvironmentId !== null
-                        ? gt`Chats and files already sync with ${{ peer: peerName }}, but auto-switch is still off.`
-                        : gt`File sync is on, but auto-switch is still off.`,
+                        ? gt`Chats and files already sync with ${{ peer: peerName }}, but no main machine is set.`
+                        : gt`File sync is on, but no main machine is set.`,
                     ]
                   : [
-                      gt`Only this machine runs the bot. Connect a second machine so it keeps working if this one goes offline.`,
+                      gt`Only this machine runs the bot. Connect a second machine to keep a synced copy you can switch to.`,
                     ]
               }
             />
@@ -587,7 +541,7 @@ export function BotSyncSheet(props: {
               <>
                 <View className="gap-0.5 px-2 pt-1">
                   <Text textRole="headline" className="font-t3-semibold text-foreground">
-                    {status.enabled ? gt`Set up auto-switch` : gt`Set up sync & auto-switch`}
+                    {status.enabled ? gt`Choose the main machine` : gt`Set up bot sync`}
                   </Text>
                   <Text textRole="footnote" className="text-foreground-muted">
                     {gt`Nothing changes until you press the button below.`}
@@ -658,14 +612,14 @@ export function BotSyncSheet(props: {
 
                 <ListSection
                   title={gt`Which machine runs the bot normally?`}
-                  footer={gt`The other machine stays ready and takes over if the main one stops.`}
+                  footer={gt`The other machine keeps a synced copy. You can move the bot there at any time.`}
                 >
                   <ListChoiceRow
                     label={gt`${{ machine: localLabel }} (This machine)`}
                     description={
                       preferredPrimaryChoice === "local"
                         ? gt`Runs the bot normally`
-                        : gt`Takes over if the other stops`
+                        : gt`Backup you can move the bot to`
                     }
                     selected={preferredPrimaryChoice === "local"}
                     onPress={() => setPreferredPrimaryChoice("local")}
@@ -675,7 +629,7 @@ export function BotSyncSheet(props: {
                     description={
                       preferredPrimaryChoice === "peer"
                         ? gt`Runs the bot normally`
-                        : gt`Takes over if the other stops`
+                        : gt`Backup you can move the bot to`
                     }
                     separated
                     selected={preferredPrimaryChoice === "peer"}
@@ -685,23 +639,9 @@ export function BotSyncSheet(props: {
 
                 <ListSection title={gt`Behavior when turned on`}>
                   <SetupCheckboxRow
-                    label={gt`Take over automatically when offline`}
-                    description={formatAutoFailoverDescription(gt, status.failoverTimeoutSeconds)}
-                    checked={autoFailover}
-                    onToggle={setAutoFailover}
-                  />
-                  <SetupCheckboxRow
-                    label={gt`Return to the main machine automatically`}
-                    description={gt`Moves the bot back once the main machine reconnects and finishes syncing.`}
-                    checked={autoFailback}
-                    separated
-                    onToggle={setAutoFailback}
-                  />
-                  <SetupCheckboxRow
                     label={gt`Back up bot folder to Git regularly`}
                     description={gt`Uploads new commits in the bot folder to its remote repository automatically.`}
                     checked={gitAutoPush}
-                    separated
                     onToggle={setGitAutoPush}
                   />
                 </ListSection>
@@ -711,8 +651,8 @@ export function BotSyncSheet(props: {
                     busyAction === "pair"
                       ? gt`Turning on…`
                       : status.enabled
-                        ? gt`Turn on auto-switch`
-                        : gt`Turn on sync & auto-switch`
+                        ? gt`Set the main machine`
+                        : gt`Turn on bot sync`
                   }
                   tone="primary"
                   fullWidth
@@ -729,15 +669,7 @@ export function BotSyncSheet(props: {
               activeBanner.tone === "warning" ? (
                 <StatusCard
                   tone="warning"
-                  title={
-                    isFailoverActive
-                      ? gt`Running as backup`
-                      : status.fencing
-                        ? gt`Checking status…`
-                        : !status.autoFailover
-                          ? gt`Manual switch`
-                          : gt`Sync notice`
-                  }
+                  title={isFailoverActive ? gt`Running as backup` : gt`Sync notice`}
                   lines={[activeBanner.message]}
                 />
               ) : (
@@ -780,21 +712,6 @@ export function BotSyncSheet(props: {
                   detail={formatAgeLabel(gt, status.lastHeartbeatAt, serverNowMs)}
                 />
               </View>
-              <View className="border-t border-border-subtle">
-                <ListRowLayout
-                  label={gt`Auto-switch`}
-                  detail={formatAutoSwitchSummary(
-                    gt,
-                    status.autoFailover,
-                    status.failoverTimeoutSeconds,
-                  )}
-                />
-              </View>
-              {status.autoFailback ? (
-                <View className="border-t border-border-subtle">
-                  <ListRowLayout label={gt`Auto-return`} detail={gt`On`} />
-                </View>
-              ) : null}
               <View className="border-t border-border-subtle">
                 <ListRowLayout
                   label={gt`Scheduled tasks`}

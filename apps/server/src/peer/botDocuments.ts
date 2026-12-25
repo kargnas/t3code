@@ -61,6 +61,8 @@ const PROSE_EXT = /\.(?:txt|md|markdown|csv|tsv|rst)$/i;
 const ALLOWED_EXT = /\.(?:txt|md|markdown|csv|tsv|rst|json|jsonc|yml|yaml|mjs|js|cjs|ts|mts|sh)$/i;
 const ROOT_DOTFILES = new Set([".gitignore", ".env.example"]);
 const WORKSPACE_STATE_DOTFILES = new Set([".rules.json", ".send-guard.json"]);
+/** The bot keeps its notes on a repository in `memory/projects/<owner>/<repository>/`. */
+const REPOSITORY_OWNER_MEMORY = /^memory\/projects\/[^/]+$/;
 
 /** Directories whose contents stay strictly local (git metadata, deps, rolling backups, task scratch). */
 const SKIPPED_DIRS = new Set([".git", "node_modules", ".DS_Store", "tmp"]);
@@ -81,16 +83,23 @@ const PRIVATE_SEGMENT =
 
 const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i;
 
-function validSegment(part: string, depth: number, parentRel: string): boolean {
+function validSegment(
+  part: string,
+  depth: number,
+  parentRel: string,
+  isDirectory: boolean,
+): boolean {
   if (!part || part === "." || part === ".." || /[ .]$/.test(part)) return false;
   if (WINDOWS_RESERVED.test(part) || SKIPPED_DIRS.has(part)) return false;
+  let name = part;
   if (part.startsWith(".")) {
     if (depth === 0 && (part === ".claude" || ROOT_DOTFILES.has(part))) return true;
     if (parentRel === "workspace/state" && WORKSPACE_STATE_DOTFILES.has(part)) return true;
-    return false;
+    if (!isDirectory || !REPOSITORY_OWNER_MEMORY.test(parentRel)) return false;
+    name = part.slice(1);
   }
-  if (!/^[\p{L}\p{M}\p{N}_-][\p{L}\p{M}\p{N}_ .()-]*$/u.test(part)) return false;
-  if (PRIVATE_SEGMENT.test(part)) return false;
+  if (!/^[\p{L}\p{M}\p{N}_-][\p{L}\p{M}\p{N}_ .()-]*$/u.test(name)) return false;
+  if (PRIVATE_SEGMENT.test(name)) return false;
   return true;
 }
 
@@ -100,7 +109,7 @@ function allowed(name: string): boolean {
   if (parts.length > 12) return false;
   for (let i = 0; i < parts.length; i += 1) {
     const parentRel = parts.slice(0, i).join("/");
-    if (!validSegment(parts[i]!, i, parentRel)) return false;
+    if (!validSegment(parts[i]!, i, parentRel, i < parts.length - 1)) return false;
   }
   if (SKIPPED_REL_PREFIXES.some((prefix) => name === prefix || name.startsWith(prefix + "/"))) {
     return false;
@@ -201,7 +210,7 @@ export async function scan(root: string) {
       ) {
         continue;
       }
-      if (!validSegment(entry.name, parts.length, parentRel)) {
+      if (!validSegment(entry.name, parts.length, parentRel, entry.isDirectory())) {
         if (entry.isSymbolicLink()) blocked.push(digest(relPath));
         continue;
       }
@@ -357,9 +366,27 @@ export async function loadBase(file: string) {
 }
 
 export async function saveBase(file: string, base: Map<string, string>) {
+  const saved = await loadBase(file);
+  if (saved.size === base.size && [...base].every(([path, hash]) => saved.get(path) === hash)) {
+    return;
+  }
   const tmp = `${file}.${NodeCrypto.randomUUID()}`;
   await NodeFSP.writeFile(tmp, JSON.stringify([...base]), { mode: 0o600, flag: "wx" });
   await NodeFSP.rename(tmp, file);
+}
+
+/** The hash that both machines have for each path, or the last common one where they differ now. */
+export function commonBase(
+  base: ReadonlyMap<string, string>,
+  local: ReadonlyMap<string, string>,
+  remote: ReadonlyMap<string, string>,
+) {
+  const next = new Map<string, string>();
+  for (const path of new Set([...base.keys(), ...local.keys()])) {
+    const hash = local.get(path) === remote.get(path) ? local.get(path) : base.get(path);
+    if (hash !== undefined) next.set(path, hash);
+  }
+  return next;
 }
 
 export type ReconcileMode = "three-way" | "prefer-local" | "prefer-remote";
@@ -370,11 +397,14 @@ export function reconcile(
   base: Map<string, string>,
   blocked: Set<string>,
   mode: ReconcileMode = "three-way",
+  /** Whose version of a file that both changed stays in place. */
+  keep: "local" | "remote" = "remote",
 ) {
   const here = new Map(local.map((doc) => [doc.path, doc]));
   const there = new Map(remote.map((doc) => [doc.path, doc]));
   const pull: BotChange[] = [];
   const push: BotChange[] = [];
+  let isComplete = true;
   const next = new Map<string, string>();
   const paths = new Set([...here.keys(), ...there.keys(), ...base.keys()]);
   if (new Set([...paths].map((path) => path.normalize().toLowerCase())).size !== paths.size) {
@@ -385,19 +415,13 @@ export function reconcile(
     const r = there.get(path);
     const previous = base.get(path);
     const parts = path.split("/");
-    if (
-      parts.some((_, i) => blocked.has(digest(parts.slice(0, i + 1).join("/")))) ||
-      (r && r.hash !== l?.hash && r.text === undefined)
-    ) {
+    if (parts.some((_, i) => blocked.has(digest(parts.slice(0, i + 1).join("/"))))) {
       if (previous) next.set(path, previous);
       continue;
     }
     if (l?.hash === r?.hash && Boolean(l?.executable) === Boolean(r?.executable)) {
       if (l) next.set(path, l.hash);
       continue;
-    }
-    if (r && (r.text === undefined || digest(r.text) !== r.hash)) {
-      throw new Error("Incomplete document transfer");
     }
     if (mode === "prefer-local") {
       push.push({
@@ -409,26 +433,42 @@ export function reconcile(
       if (l) next.set(path, l.hash);
       continue;
     }
+    // The peer leaves out the texts that this machine has, and those that are too much for one answer.
+    const remoteText = r && r.hash === l?.hash ? l.text : r?.text;
+    if (r && remoteText === undefined) {
+      isComplete = false;
+      if (previous) next.set(path, previous);
+      continue;
+    }
+    if (r && digest(remoteText!) !== r.hash) throw new Error("Incomplete document transfer");
     if (mode === "prefer-remote") {
       pull.push({
         path,
         expected: l?.hash ?? null,
-        text: r?.text ?? null,
+        text: remoteText ?? null,
         ...(r?.executable ? { executable: true } : {}),
       });
       if (r) next.set(path, r.hash);
       continue;
     }
-    if (l && r && l.hash !== previous && r.hash !== previous && isProseDocument(path)) {
+    const isSameText = l?.hash === r?.hash;
+    const bothChanged = l && r && !isSameText && l.hash !== previous && r.hash !== previous;
+    if (bothChanged && isProseDocument(path)) {
+      const lost = keep === "local" ? r : l;
       const copy: BotChange = {
-        path: `${path}.conflict-${l.hash}.txt`,
+        path: `${path}.conflict-${lost.hash}.txt`,
         expected: null,
-        text: l.text!,
+        text: lost.text!,
       };
       push.push(copy);
       pull.push(copy);
     }
-    if (r?.hash === previous || (!r && l?.hash !== previous)) {
+    // Nothing tells which machine changed the permission of a file, so it follows `keep` as well.
+    const localStays =
+      isSameText || bothChanged
+        ? keep === "local"
+        : r?.hash === previous || (!r && l?.hash !== previous);
+    if (localStays) {
       push.push({
         path,
         expected: r?.hash ?? null,
@@ -440,11 +480,11 @@ export function reconcile(
       pull.push({
         path,
         expected: l?.hash ?? null,
-        text: r?.text ?? null,
+        text: remoteText ?? null,
         ...(r?.executable ? { executable: true } : {}),
       });
       if (r) next.set(path, r.hash);
     }
   }
-  return { pull, push, next };
+  return { pull, push, next, isComplete };
 }

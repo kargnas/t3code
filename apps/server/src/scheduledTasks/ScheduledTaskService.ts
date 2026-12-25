@@ -64,6 +64,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { BotLease } from "../orchestration-v2/BotLease.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -593,6 +594,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const botLease = yield* BotLease;
     // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
     // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -2031,6 +2033,13 @@ export const layer = Layer.effect(
         }
         const tasks = yield* listDueTasks(now).pipe(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
+          Effect.flatMap(
+            Effect.filter(({ threadId }) =>
+              threadId === null
+                ? Effect.succeed(true)
+                : Effect.map(botLease.isOver(threadId), (isOver) => !isOver),
+            ),
+          ),
         );
         const due = tasks.flatMap((task) =>
           task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],

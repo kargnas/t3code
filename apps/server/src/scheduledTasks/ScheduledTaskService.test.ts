@@ -3,6 +3,7 @@ import * as NodeUtil from "node:util";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -11,6 +12,7 @@ import {
   SecretRef,
   ThreadId,
   TurnItemId,
+  botThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -24,6 +26,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -40,6 +43,7 @@ import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
+import { BotLease } from "../orchestration-v2/BotLease.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -1707,6 +1711,52 @@ it.effect("checks a task's destination thread only when the destination changes"
         ],
       });
       assert.equal((yield* save(destination)).task.threadId, destination);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a routine of the bot stays due while the bot's lease is over", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = botThreadId(EnvironmentId.make("env-routine"));
+    const isOver = yield* Ref.make(true);
+    const sentWhileOver = yield* Queue.unbounded<boolean>();
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateThreadManagement: (real) => ({
+        ...real,
+        sendToThread: () =>
+          Ref.get(isOver).pipe(
+            Effect.flatMap((over) => Queue.offer(sentWhileOver, over)),
+            Effect.andThen(Effect.die(new Error("test send failure"))),
+          ),
+      }),
+    }).pipe(
+      Layer.provide(
+        Layer.succeed(BotLease, { isOver: () => Ref.get(isOver), setUntil: () => Effect.void }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      yield* seedThread(threadId, projectId);
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert({
+        id: ScheduledTaskId.make("task:bot-routine"),
+        title: "Check progress",
+        prompt: "Check progress",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* TestClock.adjust("66 seconds");
+      yield* Ref.set(isOver, false);
+      yield* TestClock.adjust("6 seconds");
+      assert.isFalse(yield* Queue.take(sentWhileOver));
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

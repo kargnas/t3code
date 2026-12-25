@@ -83,7 +83,7 @@ export function pickedBotMachine(environmentId: EnvironmentId) {
 export interface BotTarget {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  /** Set when automatic failover redirected the chosen machine to its paired active primary. */
+  /** The chosen machine, when its paired machine runs the bot in its place. */
   readonly failoverFrom?: EnvironmentId;
 }
 
@@ -244,7 +244,7 @@ function pairedBotMachineState(status: BotSyncStatus | null): BotMachineState | 
 
 export interface BotMachine {
   readonly environmentId: EnvironmentId;
-  /** Its part in a failover pair, or why this device cannot reach it. Null when neither applies. */
+  /** Its part in a synced pair, or why this device cannot reach it. Null when neither applies. */
   readonly state: BotMachineState | null;
   readonly paired: boolean;
   readonly selectable: boolean;
@@ -288,7 +288,7 @@ export function createBotMachineAtoms(input: {
     const environmentIds = [...enabledEnvironmentIds(catalog)];
     const botOf = (environmentId: EnvironmentId) =>
       get(input.serverConfigValueAtom(environmentId))?.bot;
-    // Keep bot sync status subscribed for every bot-capable (or chosen) environment so failover flips promptly.
+    // Keep bot sync status subscribed for every bot-capable (or chosen) environment so a move shows promptly.
     const statusMap = new Map<EnvironmentId, BotSyncStatus | null>();
     for (const environmentId of environmentIds) {
       if (botOf(environmentId) !== undefined || environmentId === chosenEnvironmentId) {

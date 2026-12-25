@@ -42,7 +42,9 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const BOT_SYNC_POLL_INTERVAL = "15 seconds";
 const BOT_SYNC_PEER_WORK_POLL_INTERVAL = "30 seconds";
-const BOT_SYNC_REQUEST_TIMEOUT = "15 seconds";
+const BOT_SYNC_READ_TIMEOUT = "15 seconds";
+/** The server waits up to a minute for the other machine before it answers. */
+const BOT_SYNC_ACTION_TIMEOUT = "90 seconds";
 
 const decodeStatus = Schema.decodeUnknownEffect(BotSyncStatus);
 const decodePeerWork = Schema.decodeUnknownEffect(BotSyncPeerWorkResponse);
@@ -60,8 +62,7 @@ class BotSyncClientError extends Schema.TaggedError<BotSyncClientError>()("BotSy
 
 export type BotSyncBadgeKind =
   | "off"
-  | "failover-off"
-  | "fencing"
+  | "no-main-machine"
   | "peer-offline"
   | "error"
   | "stale"
@@ -100,11 +101,8 @@ export function deriveBotSyncPresentation(
   if (!status.enabled) {
     return { kind: "off", tone: "warning", prominent: true };
   }
-  if (status.role === null || !status.autoFailover) {
-    return { kind: "failover-off", tone: "warning", prominent: true };
-  }
-  if (status.fencing) {
-    return { kind: "fencing", tone: "warning", prominent: true };
+  if (status.role === null) {
+    return { kind: "no-main-machine", tone: "warning", prominent: true };
   }
   if (status.peerConnection === "unreachable") {
     return { kind: "peer-offline", tone: "error", prominent: true };
@@ -137,7 +135,7 @@ export function botSyncAgeSeconds(iso: string | null, nowMs: number): number | n
 }
 
 export const BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION =
-  "Peer needs a newer T3 Code version for automatic failover";
+  "Peer needs a newer T3 Code version for bot sync";
 export const BOT_SYNC_INELIGIBLE_NO_BOT = "Bot is not set up on this machine";
 export const BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE = "Already paired with another machine";
 
@@ -297,7 +295,7 @@ const executeBotSyncJson = Effect.fn("botSync.executeJson")(function* <A, E>(inp
           )
         : execute
     ).pipe(
-      Effect.timeout(BOT_SYNC_REQUEST_TIMEOUT),
+      Effect.timeout(input.method === "GET" ? BOT_SYNC_READ_TIMEOUT : BOT_SYNC_ACTION_TIMEOUT),
       Effect.mapError(
         (cause) => new BotSyncClientError({ message: "Could not reach the environment.", cause }),
       ),

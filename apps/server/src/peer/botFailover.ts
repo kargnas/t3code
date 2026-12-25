@@ -5,19 +5,19 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type { ReconcileMode } from "./botDocuments.ts";
 import {
-  BotActiveRunNotice,
-  BotDigest,
   BotFailoverRole,
   BotPendingRun,
+  BotTakenRun,
   type BotHaSummary,
   type BotSyncStatus,
 } from "@t3tools/contracts/botSync";
 import { EnvironmentId, IsoDateTime, NonNegativeInt } from "@t3tools/contracts/baseSchemas";
 
-export const DEFAULT_FAILOVER_TIMEOUT_SECONDS = 120;
-export const DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 15;
+export const HEARTBEAT_INTERVAL_SECONDS = 15;
 export const DEFAULT_GIT_PUSH_INTERVAL_SECONDS = 300;
-const MAX_DISPATCHED_KEYS = 200;
+export const PEER_SILENT_AFTER_MS = 60_000;
+const SYNC_STALE_AFTER_MS = 120_000;
+const MAX_TAKEN_RUNS = 200;
 
 export const BotHaState = Schema.Struct({
   version: Schema.Literal(1),
@@ -32,11 +32,10 @@ export const BotHaState = Schema.Struct({
   lastGitPushAt: Schema.NullOr(IsoDateTime),
   lastGitPushError: Schema.NullOr(Schema.String),
   gitAheadCount: Schema.NullOr(NonNegativeInt),
-  takeoverAt: Schema.NullOr(IsoDateTime),
   diverged: Schema.Boolean,
+  /** What waits in the peer's queue: this machine sends it on when it leads. */
   pendingRuns: Schema.Array(BotPendingRun),
-  dispatchedFailoverRunKeys: Schema.Array(BotDigest),
-  activeRunNotice: Schema.NullOr(BotActiveRunNotice),
+  takenRuns: Schema.Array(BotTakenRun).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type BotHaState = typeof BotHaState.Type;
 
@@ -63,11 +62,9 @@ export function initialHaState(input: {
       lastGitPushAt: null,
       lastGitPushError: null,
       gitAheadCount: null,
-      takeoverAt: null,
       diverged: false,
       pendingRuns: [],
-      dispatchedFailoverRunKeys: [],
-      activeRunNotice: null,
+      takenRuns: [],
     };
   }
   const isPrimary = input.preferredPrimaryId === input.localId;
@@ -84,11 +81,10 @@ export function initialHaState(input: {
     lastGitPushAt: null,
     lastGitPushError: null,
     gitAheadCount: null,
-    takeoverAt: null,
-    diverged: false,
+    // Neither machine knows yet what the other one has.
+    diverged: true,
     pendingRuns: [],
-    dispatchedFailoverRunKeys: [],
-    activeRunNotice: null,
+    takenRuns: [],
   };
 }
 
@@ -107,14 +103,10 @@ export const saveHaState = Effect.fn("BotFailover.saveState")(function* (
 ) {
   const path = yield* Path.Path;
   const filePath = path.join(stateDir, "bot-ha-state.json");
-  const bounded: BotHaState =
-    state.dispatchedFailoverRunKeys.length > MAX_DISPATCHED_KEYS
-      ? {
-          ...state,
-          dispatchedFailoverRunKeys: state.dispatchedFailoverRunKeys.slice(-MAX_DISPATCHED_KEYS),
-        }
-      : state;
-  const contents = yield* encodeHaState(bounded);
+  const contents = yield* encodeHaState({
+    ...state,
+    takenRuns: state.takenRuns.slice(-MAX_TAKEN_RUNS),
+  });
   yield* writeFileStringAtomically({ filePath, contents });
 });
 
@@ -127,123 +119,47 @@ export const removeHaState = Effect.fn("BotFailover.removeState")(function* (sta
   }
 });
 
-export interface LeadershipDecision {
-  readonly winner: "local" | "remote";
-  readonly epoch: number;
-  readonly primaryEnvironmentId: EnvironmentId;
-  readonly diverged: boolean;
+/** Who runs the bot, as one of the two machines knows it. */
+type Claim = Pick<BotHaState, "epoch" | "primaryEnvironmentId">;
+
+export function sameClaim(left: Claim, right: Claim): boolean {
+  return left.epoch === right.epoch && left.primaryEnvironmentId === right.primaryEnvironmentId;
 }
 
-/**
- * Total-order leadership resolution between two paired nodes:
- * 1. Higher monotonic epoch always wins.
- * 2. On equal epoch, the preferred primary wins (or lexicographically smaller environmentId).
- * Sets `diverged: true` whenever both sides believed they were primary (split-brain recovery).
- */
-export function decideLeadership(
-  local: {
-    readonly id: EnvironmentId;
-    readonly epoch: number;
-    readonly role: BotFailoverRole;
-    readonly preferredPrimaryId: EnvironmentId;
-  },
-  remote: {
-    readonly id: EnvironmentId;
-    readonly epoch: number;
-    readonly role: BotFailoverRole;
-    readonly preferredPrimaryId: EnvironmentId;
-  },
-): LeadershipDecision {
-  const diverged = local.role === "primary" && remote.role === "primary";
-  if (remote.epoch > local.epoch) {
-    const primaryEnvironmentId = remote.role === "primary" ? remote.id : local.id;
-    return {
-      winner: primaryEnvironmentId === local.id ? "local" : "remote",
-      epoch: remote.epoch,
-      primaryEnvironmentId,
-      diverged,
-    };
-  }
-  if (local.epoch > remote.epoch) {
-    const primaryEnvironmentId = local.role === "primary" ? local.id : remote.id;
-    return {
-      winner: primaryEnvironmentId === local.id ? "local" : "remote",
-      epoch: local.epoch,
-      primaryEnvironmentId,
-      diverged,
-    };
-  }
-  // Equal epoch: if exactly one side already holds primary role, keep it; otherwise tie-break.
-  if (local.role === "primary" && remote.role === "standby") {
-    return { winner: "local", epoch: local.epoch, primaryEnvironmentId: local.id, diverged: false };
-  }
-  if (remote.role === "primary" && local.role === "standby") {
-    return {
-      winner: "remote",
-      epoch: remote.epoch,
-      primaryEnvironmentId: remote.id,
-      diverged: false,
-    };
-  }
-  const preferred = local.preferredPrimaryId;
-  const localWins =
-    preferred === local.id
-      ? true
-      : preferred === remote.id
-        ? false
-        : local.id.localeCompare(remote.id) <= 0;
+export function withClaim(
+  state: BotHaState,
+  localId: EnvironmentId,
+  claim: Claim & Pick<BotHaState, "diverged">,
+): BotHaState {
   return {
-    winner: localWins ? "local" : "remote",
-    epoch: local.epoch,
-    primaryEnvironmentId: localWins ? local.id : remote.id,
-    diverged,
+    ...state,
+    epoch: claim.epoch,
+    primaryEnvironmentId: claim.primaryEnvironmentId,
+    role: claim.primaryEnvironmentId === localId ? "primary" : "standby",
+    diverged: claim.diverged,
   };
 }
 
-/** Detects host sleep or process stall so standby never mistakes its own sleep for primary death. */
-export function detectWakeJump(
-  previousTickMs: number,
-  nowMs: number,
-  heartbeatIntervalMs: number,
-): boolean {
-  if (previousTickMs <= 0) return false;
-  return nowMs - previousTickMs > Math.max(heartbeatIntervalMs * 3, 45_000);
-}
-
-/** Determines whether a standby node should promote itself to primary now. */
-export function shouldAutoPromote(input: {
-  readonly autoFailover: boolean;
-  readonly role: BotFailoverRole | null;
-  readonly nowMs: number;
-  readonly lastPeerContactMs: number | null;
-  readonly silenceFloorMs: number;
-  readonly failoverTimeoutMs: number;
-  readonly hasOutboundLink: boolean;
-  readonly consecutiveProbeFailures: number;
-  readonly wakeJump: boolean;
-}): boolean {
-  if (!input.autoFailover || input.role !== "standby" || input.wakeJump) return false;
-  const baselineMs = Math.max(input.lastPeerContactMs ?? 0, input.silenceFloorMs);
-  if (baselineMs <= 0) return false;
-  if (input.nowMs - baselineMs < input.failoverTimeoutMs) return false;
-  if (input.hasOutboundLink && input.consecutiveProbeFailures < 2) return false;
-  return true;
-}
-
-/** Determines whether a promoted non-preferred primary should gracefully hand back to preferredPrimary. */
-export function shouldAutoFailback(input: {
-  readonly autoFailback: boolean;
-  readonly localId: EnvironmentId;
-  readonly preferredPrimaryId: EnvironmentId | null;
-  readonly role: BotFailoverRole | null;
-  readonly peerConnected: boolean;
-  readonly cleanSyncStreak: number;
-  readonly localBotIdleMs: number;
-}): boolean {
-  if (!input.autoFailback || input.preferredPrimaryId === null) return false;
-  if (input.role !== "primary" || input.localId === input.preferredPrimaryId) return false;
-  if (!input.peerConnected || input.cleanSyncStreak < 2) return false;
-  return input.localBotIdleMs >= 60_000;
+/**
+ * The state once the peer told its claim. The newer claim holds; of two different ones at the same
+ * epoch, the one for the preferred machine does.
+ */
+export function afterHearing(
+  state: BotHaState,
+  localId: EnvironmentId,
+  heard: Pick<BotHaSummary, "epoch" | "primaryEnvironmentId" | "diverged">,
+): BotHaState {
+  if (state.role === null) return state;
+  if (sameClaim(state, heard)) {
+    return { ...state, diverged: state.diverged && heard.diverged === true };
+  }
+  const holds =
+    heard.epoch === state.epoch
+      ? heard.primaryEnvironmentId === state.preferredPrimaryId
+      : heard.epoch > state.epoch;
+  if (!holds) return state;
+  const lostLead = state.role === "primary" && heard.primaryEnvironmentId !== localId;
+  return withClaim(state, localId, { ...heard, diverged: lostLead || heard.diverged !== false });
 }
 
 /** Primary overwrites passive standby cleanly; legacy or split-brain recovery uses three-way merge. */
@@ -252,11 +168,7 @@ export function reconcileModeForHa(role: BotFailoverRole | null, diverged: boole
   return role === "primary" ? "prefer-local" : "prefer-remote";
 }
 
-export function toHaSummary(
-  state: BotHaState,
-  botBusy: boolean,
-  accepted?: boolean,
-): BotHaSummary | undefined {
+export function toHaSummary(state: BotHaState, botBusy: boolean): BotHaSummary | undefined {
   if (
     state.role === null ||
     state.primaryEnvironmentId === null ||
@@ -270,7 +182,7 @@ export function toHaSummary(
     primaryEnvironmentId: state.primaryEnvironmentId,
     preferredPrimaryId: state.preferredPrimaryId,
     botBusy,
-    ...(accepted === undefined ? {} : { accepted }),
+    diverged: state.diverged,
   };
 }
 
@@ -279,12 +191,7 @@ export function buildBotSyncStatus(input: {
   readonly enabled: boolean;
   readonly peerLabel: string | null;
   readonly state: BotHaState | null;
-  readonly autoFailover: boolean;
-  readonly autoFailback: boolean;
-  readonly failoverTimeoutSeconds: number;
-  readonly heartbeatIntervalSeconds: number;
   readonly gitAutoPush: boolean;
-  readonly fencing: boolean;
   readonly scheduledTaskCount: number;
   readonly skippedFiles?: BotSyncStatus["skippedFiles"];
   readonly nowMs: number;
@@ -301,10 +208,6 @@ export function buildBotSyncStatus(input: {
       primaryEnvironmentId: null,
       preferredPrimaryId: null,
       epoch: 0,
-      autoFailover: input.autoFailover,
-      autoFailback: input.autoFailback,
-      failoverTimeoutSeconds: input.failoverTimeoutSeconds,
-      heartbeatIntervalSeconds: input.heartbeatIntervalSeconds,
       gitAutoPush: input.gitAutoPush,
       peerConnection: "unknown",
       lastHeartbeatAt: null,
@@ -313,8 +216,6 @@ export function buildBotSyncStatus(input: {
       lastGitPushAt: null,
       lastGitPushError: null,
       gitAheadCount: null,
-      takeoverAt: null,
-      fencing: false,
       diverged: false,
       pendingRunCount: 0,
       scheduledTaskCount: input.scheduledTaskCount,
@@ -323,18 +224,16 @@ export function buildBotSyncStatus(input: {
     };
   }
 
-  const heartbeatFreshMs = Math.max(input.heartbeatIntervalSeconds * 3_000, 60_000);
   const lastContactMs = state.lastPeerContactAt ? Date.parse(state.lastPeerContactAt) : NaN;
   const peerConnection =
-    Number.isFinite(lastContactMs) && input.nowMs - lastContactMs <= heartbeatFreshMs
+    Number.isFinite(lastContactMs) && input.nowMs - lastContactMs <= PEER_SILENT_AFTER_MS
       ? "connected"
       : state.lastPeerContactAt === null
         ? "unknown"
         : "unreachable";
 
-  const staleThresholdMs = Math.max(input.failoverTimeoutSeconds * 1_000, 120_000);
   const lastSyncMs = state.lastSyncAt ? Date.parse(state.lastSyncAt) : NaN;
-  const stale = !Number.isFinite(lastSyncMs) || input.nowMs - lastSyncMs > staleThresholdMs;
+  const stale = !Number.isFinite(lastSyncMs) || input.nowMs - lastSyncMs > SYNC_STALE_AFTER_MS;
 
   return {
     enabled: true,
@@ -345,10 +244,6 @@ export function buildBotSyncStatus(input: {
     primaryEnvironmentId: state.primaryEnvironmentId,
     preferredPrimaryId: state.preferredPrimaryId,
     epoch: state.epoch,
-    autoFailover: input.autoFailover,
-    autoFailback: input.autoFailback,
-    failoverTimeoutSeconds: input.failoverTimeoutSeconds,
-    heartbeatIntervalSeconds: input.heartbeatIntervalSeconds,
     gitAutoPush: input.gitAutoPush,
     peerConnection,
     lastHeartbeatAt: state.lastPeerContactAt,
@@ -358,9 +253,8 @@ export function buildBotSyncStatus(input: {
     lastGitPushAt: state.lastGitPushAt,
     lastGitPushError: state.lastGitPushError,
     gitAheadCount: state.gitAheadCount,
-    takeoverAt: state.takeoverAt,
-    fencing: input.fencing,
-    diverged: state.diverged,
+    // A new pair has not worked apart. It only waits for its first sync.
+    diverged: state.diverged && state.lastSyncAt !== null,
     pendingRunCount: state.pendingRuns.length,
     scheduledTaskCount: input.scheduledTaskCount,
     stale,

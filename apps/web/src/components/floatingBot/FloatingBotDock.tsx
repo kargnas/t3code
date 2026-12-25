@@ -174,25 +174,21 @@ export function FloatingBotMenu({
             <span className="truncate text-xs">
               {syncPresentation.kind === "off"
                 ? gt`Sync off · Open in main window`
-                : syncPresentation.kind === "failover-off"
-                  ? syncStatus?.role === null
-                    ? gt`Auto-switch off · Open in main window`
-                    : gt`Bot sync: Manual switch only`
-                  : syncPresentation.kind === "fencing"
-                    ? gt`Bot sync: Checking status…`
-                    : syncPresentation.kind === "peer-offline"
-                      ? syncStatus?.role === "standby"
-                        ? gt`Bot sync: Running machine offline`
-                        : gt`Bot sync: Backup offline`
-                      : syncPresentation.kind === "error"
-                        ? gt`Bot sync: Sync error`
-                        : syncPresentation.kind === "stale"
-                          ? gt`Bot sync: Sync delayed`
-                          : syncPresentation.kind === "failover-active"
-                            ? gt`Bot sync: Running as backup`
-                            : syncPresentation.kind === "healthy-primary"
-                              ? gt`Bot sync: Running here`
-                              : gt`Bot sync: Backup ready`}
+                : syncPresentation.kind === "no-main-machine"
+                  ? gt`No main machine · Open in main window`
+                  : syncPresentation.kind === "peer-offline"
+                    ? syncStatus?.role === "standby"
+                      ? gt`Bot sync: Running machine offline`
+                      : gt`Bot sync: Backup offline`
+                    : syncPresentation.kind === "error"
+                      ? gt`Bot sync: Sync error`
+                      : syncPresentation.kind === "stale"
+                        ? gt`Bot sync: Sync delayed`
+                        : syncPresentation.kind === "failover-active"
+                          ? gt`Bot sync: Running as backup`
+                          : syncPresentation.kind === "healthy-primary"
+                            ? gt`Bot sync: Running here`
+                            : gt`Bot sync: Backup ready`}
             </span>
           </MenuItem>
         ) : null}

@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { BotLease } from "./BotLease.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -189,6 +190,7 @@ export const make = Effect.gen(function* () {
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
   const sql = yield* SqlClient.SqlClient;
+  const botLease = yield* BotLease;
   type RecoverySession = ProjectionStore.ProjectionRuntimeRecoveryState["providerSessions"][number];
   /** Shared sessions stop on their first recovered thread; later threads still decide wakes from pre-recovery liveness. */
   const sessionsLiveAtStart = (
@@ -486,7 +488,9 @@ export const make = Effect.gen(function* () {
             );
           })
         : [];
+      const botWaits = yield* botLease.isOver(projection.thread.id);
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
+      const waitingRuns: typeof resentRuns = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of resendCandidates) {
         if (
@@ -554,6 +558,10 @@ export const make = Effect.gen(function* () {
           ))
         )
           continue;
+        if (botWaits) {
+          waitingRuns.push(run);
+          continue;
+        }
         resentRuns.push(run);
         resends.push({
           id: `effect:restart-resend:${run.id}:${commandId}`,
@@ -574,7 +582,9 @@ export const make = Effect.gen(function* () {
         });
       }
       const retryableRuns = unstartedRuns.filter(
-        (run) => retryableMessageIds.has(run.userMessageId) && !resentRuns.includes(run),
+        (run) =>
+          waitingRuns.includes(run) ||
+          (retryableMessageIds.has(run.userMessageId) && !resentRuns.includes(run)),
       );
       const keptRuns = [...retryableRuns, ...resentRuns];
       for (const run of keptRuns) {
@@ -626,7 +636,11 @@ export const make = Effect.gen(function* () {
                 ),
               )).turnItems;
       for (const item of retryableItems) {
-        if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
+        if (
+          item.type !== "user_message" ||
+          !retryableRuns.some((run) => run.userMessageId === item.messageId)
+        )
+          continue;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -664,7 +678,7 @@ export const make = Effect.gen(function* () {
           payload: {
             ...run,
             status: "queued",
-            queueHeld: true,
+            queueHeld: !waitingRuns.includes(run),
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
