@@ -38,7 +38,7 @@ The **Tokens** tab splits usage across the conversation, routines and delegated 
 
 ## Switch machines and track pull requests
 
-[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules. Open the sync status on either machine to see which local files it skipped and why. With **auto-switch** on, the backup takes over if the primary stays offline.
+[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules. Open the sync status on either machine to see which local files it skipped and why. With **auto-switch** on, the backup takes over if the primary stays offline. Choose a machine in the bot header to keep its conversation on screen, or turn on **Follow the running bot** to move with the bot.
 
 **Thread badges** use the latest reply and linked pull request states to flag work in review, awaiting merge, merged or deployed. You can customize the rules and icons.
 
@@ -51,7 +51,7 @@ _The screenshots use fictional projects, conversations, machine names and usage 
 
 ## More in this fork
 
-- **Thread list** — Switch between **Projects** and **No project** without losing your place. Show or hide threads started by agents in **No project**.
+- **Thread list** — Switch between **Projects** and **No project** without losing your place. Show or hide threads started by agents in **No project**. On web and desktop, archive a settled thread from its row, or several at once from the right-click menu.
 - **Web and desktop** — Open the repository from the chat header, jump to queued messages and preview how many older threads a bulk archive will move.
 - **Bot chat** — React to a message with an emoji, and get a 👌 back from the bot in place of a written reply. Reply to any message with a quote that leads back to it, switch between messages and the full timeline, steer an active turn and tuck the desktop panel against a screen edge. In the floating panel and on mobile, [send follow-ups](./docs/user/thread-sidebar.md#talk-to-the-bot) while earlier messages upload and retry a failed message from its bubble. In the floating panel, type `$` to pick one of the bot’s skills from a list.
 - **Mobile** — Search and pin projects, start another thread in the same project from a row’s menu, rewind a prompt into the composer and check the context meter and reasoning level as you type. In the bot’s work drawer, **To-dos** splits into **Review** and **Open**, and each section folds when you tap its title.

@@ -230,6 +230,8 @@ export interface Preferences {
   readonly showAgentStartedThreads?: boolean;
   /** The client `botEnvironmentId` setting: whose bot this device shows. Unset follows the primary. */
   readonly botEnvironmentId?: EnvironmentId;
+  /** The client `botFollowsRunningMachine` setting. Unset means on. */
+  readonly botFollowsRunningMachine?: boolean;
   /** Unset means on: the bot's conversation shows its messages without the steps of its runs. */
   readonly botCleanView?: boolean;
   /** Unset means the Coding tab of the bot sheet's work drawer. */
@@ -360,6 +362,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListTab?: ThreadListTab;
     showAgentStartedThreads?: boolean;
     botEnvironmentId?: EnvironmentId;
+    botFollowsRunningMachine?: boolean;
     botCleanView?: boolean;
     botWorkLastTab?: BotWorkTab;
     botCollapsedTodos?: readonly string[];
@@ -626,6 +629,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isEnvironmentId(parsed.botEnvironmentId)) {
     preferences.botEnvironmentId = parsed.botEnvironmentId;
+  }
+  if (typeof parsed.botFollowsRunningMachine === "boolean") {
+    preferences.botFollowsRunningMachine = parsed.botFollowsRunningMachine;
   }
   if (typeof parsed.botCleanView === "boolean") {
     preferences.botCleanView = parsed.botCleanView;
