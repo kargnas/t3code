@@ -749,12 +749,18 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   await expect.element(screen.getByText("Add floating work sidebar")).toBeVisible();
   await expect.element(screen.getByText("t3code")).toBeVisible();
 
-  // Questions tab shows count badge and renders pending question with Recommended option + Send footer
+  // Questions tab shows count badge and a pending question, whose Recommended option enables Send once picked
   await userEvent.click(screen.getByRole("tab", { name: /Questions · 1/ }));
   await expect
     .element(screen.getByText(/Which breakpoint should switch the sidebar to overlay\?/))
     .toBeVisible();
-  await expect.element(screen.getByRole("button", { name: /Send 1 answer/ })).toBeVisible();
+  await expect.element(screen.getByText("Recommended")).toBeVisible();
+  const recommended = screen.getByRole("radio", { name: /640px/ });
+  await expect.element(recommended).not.toBeChecked();
+  await expect.element(screen.getByRole("button", { name: "Send answers" })).toBeDisabled();
+  await userEvent.click(recommended);
+  await expect.element(recommended).toBeChecked();
+  await expect.element(screen.getByRole("button", { name: "Send 1 answer" })).toBeEnabled();
 
   // To-dos tab shows Open, Waiting for review (3-level nested review group + Close all), and auto-closed badge in Closed
   await userEvent.click(screen.getByRole("tab", { name: /To-dos · 2/ }));
