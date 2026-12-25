@@ -478,7 +478,7 @@ const SAMPLE_TOKEN_USAGE: BotTokenUsage = {
   pricing: "fresh",
 };
 
-function createSeededRegistry() {
+function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
   const group = {
     id: GROUP_ID,
     name: "Bot",
@@ -589,7 +589,7 @@ function createSeededRegistry() {
   const questionsAtom = Atom.make(
     AsyncResult.success({
       exists: true,
-      contents: JSON.stringify({ version: 1, questions: SAMPLE_QUESTIONS }),
+      contents: JSON.stringify({ version: 1, questions }),
       truncated: false,
     }),
   );
@@ -872,6 +872,107 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
     screen.getByRole("button", { name: "Close agents, questions, and to-dos" }),
   );
   expect(onCloseSidebar).toHaveBeenCalledTimes(1);
+});
+
+it("opens the links of a question without answering it", async () => {
+  const text =
+    "통과했습니다(https://github.com/example/repo/pull/12). [비교 페이지](https://example.com/compare)를 보고 골라 주세요. [설정](file:///etc/hosts)";
+  const published = "https://example.com/a/index.html (Tailscale에 연결된 기기에서 열립니다)";
+  const draft = "[초안](https://example.com/draft) 사용";
+  using fixture = createSeededRegistry([
+    {
+      ...SAMPLE_QUESTIONS[0]!,
+      text,
+      reason:
+        'https://example.com/a를 봐 주세요. [실행](javascript:alert(1)) [<a href="file:///etc/hosts">설정</a>](https://example.com/c)',
+      options: [published, draft],
+      recommended: null,
+    },
+  ]);
+  fixture.startTurnSpy.mockReturnValue(Effect.succeed({ sequence: 1 }));
+
+  // The click keeps its default action, which would pick the answer whose label holds the link.
+  const opened: string[] = [];
+  const recordOpenedLink = (event: MouseEvent) => {
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[target=_blank]");
+    if (link === null || event.defaultPrevented) return;
+    opened.push(link.href);
+    link.removeAttribute("target");
+    link.setAttribute("href", "#");
+  };
+  window.addEventListener("click", recordOpenedLink);
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => window.removeEventListener("click", recordOpenedLink));
+
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <div className="flex h-[560px] w-[340px] p-2">
+        <FloatingBotWorkSidebar
+          open
+          target={fixture.botRef}
+          layoutMode="wide"
+          onCloseSidebar={vi.fn()}
+          onOpenMain={vi.fn()}
+          onCloseBot={vi.fn()}
+          onJumpToMessage={vi.fn()}
+          onFocusComposer={vi.fn()}
+          onError={vi.fn()}
+        />
+      </div>
+    </RegistryContext>,
+  );
+  await userEvent.click(screen.getByRole("tab", { name: /Questions · 1/ }));
+  const publishedRadio = screen.getByRole("radio", { name: /index\.html/ });
+  const draftRadio = screen.getByRole("radio", { name: /초안/ });
+  await expect.element(draftRadio).toBeVisible();
+
+  const hrefs = () =>
+    [...screen.container.querySelectorAll("a[href]")].map((link) => link.getAttribute("href"));
+  expect(hrefs()).toEqual([
+    "https://github.com/example/repo/pull/12",
+    "https://example.com/compare",
+    "https://example.com/a",
+    "https://example.com/c",
+    "https://example.com/a/index.html",
+    "https://example.com/draft",
+  ]);
+
+  const expectNothingPicked = async () => {
+    await expect.element(publishedRadio).not.toBeChecked();
+    await expect.element(draftRadio).not.toBeChecked();
+  };
+  const publishedLink = screen.getByRole("link", { name: /index\.html/ });
+  await userEvent.click(publishedLink);
+  expect(opened).toEqual(["https://example.com/a/index.html"]);
+  await expectNothingPicked();
+
+  screen.getByRole("link", { name: "초안" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  expect(opened).toEqual(["https://example.com/a/index.html", "https://example.com/draft"]);
+  await expectNothingPicked();
+  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(publishedLink).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(publishedLink).toHaveFocus();
+  await expectNothingPicked();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(publishedRadio).toHaveFocus();
+  await expectNothingPicked();
+
+  await userEvent.click(screen.getByText(/사용$/));
+  await expect.element(draftRadio).toBeChecked();
+  await userEvent.click(publishedLink);
+  await expect.element(draftRadio).toBeChecked();
+
+  await userEvent.click(screen.getByRole("button", { name: "Send 1 answer" }));
+  await expect.element(screen.getByText(/^Sent “/)).toBeVisible();
+  expect(fixture.startTurnSpy).toHaveBeenCalledTimes(1);
+  expect(fixture.startTurnSpy.mock.calls[0]![1].input.message.text).toContain(
+    `- ${text} → ${draft}\n`,
+  );
+  expect(hrefs()).toContain("https://example.com/draft");
 });
 
 it("closes the whole review section with a way back, and sends it when the page goes away, in main BotWorkSidebar", async () => {

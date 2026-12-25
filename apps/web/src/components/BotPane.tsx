@@ -4,7 +4,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { useNavigate } from "@tanstack/react-router";
+import { RouterContextProvider, useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   closeBotPane,
+  createBotRouter,
   createBotThread,
   type BotThreadCreationFailure,
   useBotPaneStore,
@@ -135,7 +136,15 @@ function clearSelectionWithin(container: HTMLElement) {
  */
 export function BotPane() {
   const target = useAtomValue(botTargetAtom);
-  return target === null ? null : <BotPaneView target={target} />;
+  const router = useRouter();
+  const [paneRouter] = useState(() => createBotRouter(router));
+  return target === null ? null : (
+    <RouterContextProvider router={paneRouter}>
+      <SideThreadPanelContext value={false}>
+        <BotPaneView target={target} />
+      </SideThreadPanelContext>
+    </RouterContextProvider>
+  );
 }
 
 export function BotPaneView({ target }: { readonly target: BotTarget }) {
@@ -443,21 +452,19 @@ function BotPaneThread({
       // The kept chat does not mount again, so the ref attaches each time the pane opens.
       ref={open ? focusComposer : undefined}
     >
-      <SideThreadPanelContext value={false}>
-        <BackgroundThreadContext value>
-          <ComposerHandleContext value={null}>
-            <ComposerFooterActionsContext value={BOT_PANE_COMPOSER_ACTIONS}>
-              <ChatView
-                environmentId={threadRef.environmentId}
-                threadId={threadRef.threadId}
-                routeKind="server"
-                embedded={panel}
-                botCleanView={cleanView}
-              />
-            </ComposerFooterActionsContext>
-          </ComposerHandleContext>
-        </BackgroundThreadContext>
-      </SideThreadPanelContext>
+      <BackgroundThreadContext value>
+        <ComposerHandleContext value={null}>
+          <ComposerFooterActionsContext value={BOT_PANE_COMPOSER_ACTIONS}>
+            <ChatView
+              environmentId={threadRef.environmentId}
+              threadId={threadRef.threadId}
+              routeKind="server"
+              embedded={panel}
+              botCleanView={cleanView}
+            />
+          </ComposerFooterActionsContext>
+        </ComposerHandleContext>
+      </BackgroundThreadContext>
     </div>
   );
 }

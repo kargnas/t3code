@@ -16,7 +16,7 @@ import { readLocalApi } from "../localApi";
  */
 export const SideThreadsOpenContext = createContext(true);
 
-/** False where no right panel can show a side thread tab, such as the bot pane. */
+/** False where no right panel shows, such as the bot pane, so what opens in one opens elsewhere. */
 export const SideThreadPanelContext = createContext(true);
 
 /**

@@ -108,6 +108,7 @@
     "./composerInlineTokens": "./src/composerInlineTokens.ts",
     "./assistantCitations": "./src/assistantCitations.ts",
     "./promptLinks": "./src/promptLinks.ts",
+    "./textLinks": "./src/textLinks.ts",
     "./threadLinks": "./src/threadLinks.ts",
     "./workflowRunLinks": "./src/workflowRunLinks.ts",
     "./composerContextReferences": "./src/composerContextReferences.ts",

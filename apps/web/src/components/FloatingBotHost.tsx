@@ -7,7 +7,7 @@ import {
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 
-import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
+import { RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { AlertCircleIcon, BotIcon, XIcon } from "lucide-react";
 import {
@@ -23,7 +23,13 @@ import {
 import { createPortal } from "react-dom";
 
 import { botBubbleId } from "../botMessageJump";
-import { createBotThread, openBotPane, toggleBotPane, useBotPaneStore } from "../botPane";
+import {
+  createBotRouter,
+  createBotThread,
+  openBotPane,
+  toggleBotPane,
+  useBotPaneStore,
+} from "../botPane";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
 import {
@@ -84,7 +90,6 @@ import { isElementOfAnyWindow, OwnerWindowContext } from "../lib/ownerWindow";
 import { cn } from "../lib/utils";
 import { WIDE_BREAKPOINTS_ATTRIBUTE } from "../lib/widthBreakpoints";
 import { startWorkspaceFocusIn } from "../lib/workspaceFocus";
-import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { botTargetAtom, floatingBotOutbox } from "../state/bot";
@@ -218,14 +223,6 @@ function hasOpenPopup(doc: Document): boolean {
   return Array.from(doc.querySelectorAll(FLOATING_OPEN_POPUP_SELECTOR)).some(
     (node) => node.closest("[inert], [hidden]") === null,
   );
-}
-
-function createFloatingBotRouter(router: AppRouter): AppRouter {
-  const navigate = (options: NavigateOptions) => {
-    void window.desktopBridge?.revealWindow();
-    return router.navigate(options);
-  };
-  return Object.create(router, { navigate: { value: navigate } });
 }
 
 function pressTargetAt(
@@ -433,7 +430,7 @@ function FloatingBotPortalWindow({
   const router = useRouter();
   const open = useFloatingBotStore((state) => state.open);
   const mounted = useFloatingBotStore((state) => state.mounted);
-  const [floatingRouter] = useState(() => createFloatingBotRouter(router));
+  const [floatingRouter] = useState(() => createBotRouter(router));
   const shouldRenderShell = open || mounted;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- enables area focus management inside the floating bot's separate document
@@ -474,7 +471,7 @@ function FloatingBotPortalWindow({
 
 function FloatingBotInPageOverlay({ target }: { readonly target: BotTarget }) {
   const router = useRouter();
-  const [floatingRouter] = useState(() => createFloatingBotRouter(router));
+  const [floatingRouter] = useState(() => createBotRouter(router));
   const expanded = useFloatingBotStore((state) => state.expanded);
   const workAutoWidened = useFloatingBotStore((state) => state.workAutoWidened);
   const workAutoHeightened = useFloatingBotStore((state) => state.workAutoHeightened);
