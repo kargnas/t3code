@@ -316,7 +316,6 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           detail: text,
         },
         attachments: [],
-        modelSelection: source.modelSelection,
         dispatchMode: { type: "start_immediately" },
         createdBy: "agent",
         creationSource: "server",

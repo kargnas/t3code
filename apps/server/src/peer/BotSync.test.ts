@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- node:sqlite and node:fs/promises are used to exercise real WAL SQLite snapshots and file permissions in isolated temp directories.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
-import { makeRun, runEvent, TEST_MODEL_SELECTION } from "../../testkit/PersistenceFixtures.ts";
+import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
 import {
   BOT_SQLITE_PATH,
   BOT_SYNC_CANDIDATES_ROUTE,
@@ -999,7 +999,10 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
     );
     expect(pendingRuns).toHaveLength(1);
     expect(pendingRuns[0]!.text).toBe("Continue deployment checklist");
-    expect(pendingRuns[0]!.modelSelection).toEqual(TEST_MODEL_SELECTION);
+    const shell = yield* Context.get(bot.context, ProjectionStore.ProjectionStoreV2).getThreadShell(
+      threadId,
+    );
+    expect(pendingRuns[0]!.modelSelection).toEqual(shell!.modelSelection);
     expect(Option.isSome(Option.some(pendingRuns[0]!.key))).toBe(true);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

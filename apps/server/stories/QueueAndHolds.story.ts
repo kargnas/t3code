@@ -273,27 +273,42 @@ describe("Spec: Queue and Holds", () => {
   it.effect("drains a wake on the provider the thread left without moving the thread back", () => {
     const story = Story.make({
       name: "queue-wake-after-switch",
-      defaultModel: codexModel,
-      providers: { codex: { driver: "codex" }, codex_alt: { driver: "codex" } },
+      defaultModel: claudeModel,
+      providers: { claude: { driver: "claudeAgent" }, codex: { driver: "codex" } },
     });
     const t1 = Thread.ref("wake-after-switch");
     return story(
       Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "wake", providerWake)),
-      Story.when(Thread.restart(t1, "on alt", { modelSelection: altModel })),
-      Story.call(story.providers.codex.interruptTurn, { threadId: t1 }),
-      Story.succeed(story.providers.codex.interruptTurn),
-      Story.emit(Provider.turnInterrupted(t1)),
-      Story.call(story.providers.codex.unloadThread, { threadId: t1 }),
-      Story.succeed(story.providers.codex.unloadThread),
-      Story.call(story.providers.codex_alt.startTurn, { threadId: t1, text: /on alt/ }),
-      Story.succeed(story.providers.codex_alt.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.when(
+        Thread.queue(t1, "on codex", { modelSelection: codexModel }),
+        Thread.queue(t1, "wake", providerWake),
+      ),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.call(story.providers.codex.startTurn, { threadId: t1, text: /wake/ }),
+      Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
+      Story.succeed(story.providers.claude.unloadThread),
+      Story.call(story.providers.codex.startTurn, { threadId: t1, text: /on codex/ }),
       Story.succeed(story.providers.codex.startTurn),
       Story.emit(Provider.turnRunning(t1)),
-      Story.projection(t1, (p) => assert.deepEqual(p.thread.modelSelection, altModel)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(story.providers.claude.startTurn, { threadId: t1, text: /wake/ }),
+      Story.succeed(story.providers.claude.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.projection(t1, (p) => assert.deepEqual(p.thread.modelSelection, codexModel)),
+
+      // Claude cannot take a message meant for the thread's provider, so it waits for the wake.
+      Story.when(
+        Thread.send(t1, "agent msg", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          deliveryIntent: "auto",
+        }),
+      ),
+      Story.runs(t1, ["completed", "completed", "running", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
+      Story.succeed(story.providers.claude.unloadThread),
+      Story.call(story.providers.codex.startTurn, { threadId: t1, text: /agent msg/ }),
+      Story.succeed(story.providers.codex.startTurn),
     );
   });
 
