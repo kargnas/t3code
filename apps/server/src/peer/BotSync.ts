@@ -1125,6 +1125,12 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     return peer === null ? null : ({ ...approved, peer } satisfies Pairing);
   });
 
+  const noPair = () => Effect.succeed(null);
+  /** The pair whose role this machine takes. A policy that makes no sense names none. */
+  const readPairing = readPolicy.pipe(
+    Effect.catchTags({ BotSyncRefused: noPair, SchemaError: noPair }),
+  );
+
   const writePolicy = Effect.fn("BotSync.writePolicy")(function* (next: Policy) {
     const raw = yield* encodePolicy(next);
     yield* writeFileStringAtomically({
@@ -1351,7 +1357,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   /** Makes what runs on this machine fit its role. */
   const settle = Effect.fn("BotSync.settle")(
     function* () {
-      const pairing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
+      const pairing = yield* readPairing;
       const state = pairing && (yield* readState(pairing));
       if (state?.role === "standby") {
         yield* lease.setUntil(0);
@@ -1749,7 +1755,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     if ((yield* Ref.get(movesUnderWay)) === 0 && (yield* lease.isOver(threadId))) {
       yield* Ref.update(unsureSinceMs, (since) => since ?? nowMs);
     }
-    const pairing = yield* readPolicy;
+    const pairing = yield* readPairing;
     const state = pairing && (yield* updateState(pairing, (current) => current));
     const news = state && (yield* report(state));
     if (pairing && news && pairing.outbound.includes(pairing.peer)) {

@@ -1630,6 +1630,20 @@ it.live("only the machine that leads starts runs of the bot, also while the bot 
     expect(duringSync).toEqual([false, false]);
     expect(yield* roles).toEqual(["standby", "primary"]);
     expect([yield* old.mayStart, yield* next.mayStart]).toEqual([false, true]);
+
+    // A policy that cannot be read may still name a pair. One that makes no sense names none.
+    const fs = yield* FileSystem.FileSystem;
+    const policy = `${old.bot.stateDir}/bot-sync.jsonc`;
+    yield* fs.remove(policy);
+    yield* fs.makeDirectory(policy);
+    yield* old.restart;
+    yield* old.check;
+    expect(yield* old.mayStart).toBe(false);
+    yield* fs.remove(policy, { recursive: true });
+    yield* fs.writeFileString(policy, "{ outbound: [");
+    yield* old.check;
+    expect((yield* old.status).enabled).toBe(false);
+    expect(yield* old.mayStart).toBe(true);
   }).pipe(Effect.provide(layerPair)),
 );
 
