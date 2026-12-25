@@ -601,6 +601,7 @@ const openPair = Effect.fn("test.openPair")(function* (
       failing,
       stopped,
       addRun,
+      endRun,
       turns,
       sent: () => [...sent.values()],
       tasks: schedules.tasks,
@@ -1744,7 +1745,7 @@ it.live("a move whose last sync fails loses no file and no routine", () =>
   }).pipe(Effect.provide(layerPair)),
 );
 
-it.live("a move ends with one main machine though its client left and a heartbeat came first", () =>
+it.live("a move ends with one main machine though its client left", () =>
   Effect.gen(function* () {
     const { a: old, b: next, roles } = yield* openPair();
     const syncing = yield* Deferred.make<void>();
@@ -1753,7 +1754,6 @@ it.live("a move ends with one main machine though its client left and a heartbea
       Deferred.succeed(syncing, undefined),
       Deferred.await(left),
     );
-    next.before.handover = old.check;
     const client = yield* Effect.forkChild(old.move(moveToBackup));
     yield* Deferred.await(syncing);
     yield* Fiber.interrupt(client);
@@ -1863,6 +1863,25 @@ it.live("a waiting message runs once, however often the bot moves", () =>
       "two: cancelled",
       "three: cancelled",
       "three: running",
+    ]);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a move to the backup takes along what waits by then, not what waited before", () =>
+  Effect.gen(function* () {
+    const { a: main, b: backup } = yield* openPair();
+    const busy = yield* main.addRun("busy", { status: "running" });
+    const removed = yield* main.addRun("removed", { status: "queued" });
+    yield* main.check;
+    yield* main.endRun(busy, "interrupted");
+    yield* main.endRun(removed, "cancelled");
+    yield* main.addRun("waiting", { status: "queued" });
+    yield* main.move(moveToBackup);
+    expect(yield* backup.turns).toEqual(["waiting: running"]);
+    expect(yield* main.turns).toEqual([
+      "busy: interrupted",
+      "removed: cancelled",
+      "waiting: cancelled",
     ]);
   }).pipe(Effect.provide(layerPair)),
 );

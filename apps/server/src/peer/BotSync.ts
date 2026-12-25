@@ -1712,22 +1712,11 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       }
 
       if (request.type === "handover") {
-        const { nextEpoch: epoch, nextPrimaryEnvironmentId: primaryEnvironmentId } = request;
-        const { role } = yield* readState(pairing);
-        if (role === null) {
-          return yield* new Refused({
-            status: 403,
-            cause: "no main machine is set on this policy",
-          });
-        }
+        const current = yield* readState(pairing);
         const state =
-          role === "primary" && primaryEnvironmentId !== id
-            ? yield* stepDown(pairing, { by: "peer", epoch })
-            : yield* changeRole(pairing, (current) =>
-                epoch > current.epoch
-                  ? Failover.withClaim(current, id, { ...current, epoch, primaryEnvironmentId })
-                  : current,
-              );
+          current.role === "primary"
+            ? yield* stepDown(pairing, { by: "peer", epoch: request.nextEpoch })
+            : current;
         return { ...reply, ...(yield* report(state, true)) };
       }
 
@@ -2085,24 +2074,6 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       if (pairing === null) return yield* new Refused({ cause: "bot sync is not enabled" });
       const state = yield* readState(pairing);
       if (state.role === null) return yield* new Refused({ cause: NO_MAIN_MACHINE });
-      const askPeer = (
-        nextEpoch: number,
-        nextPrimaryEnvironmentId: EnvironmentId,
-        seconds: number,
-      ) =>
-        postToPeer(
-          pairing.peer,
-          {
-            type: "handover",
-            from: id,
-            to: pairing.peer,
-            folderId: Documents.digest(pairing.folder),
-            nextEpoch,
-            nextPrimaryEnvironmentId,
-          },
-          seconds,
-        );
-
       if (actionInput.action === "handover-to-peer") {
         if (state.role !== "primary") {
           return yield* new Refused({ cause: "this machine is already standby" });
@@ -2110,14 +2081,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         if (!pairing.outbound.includes(pairing.peer)) {
           return yield* new Refused({ cause: "outbound peer link required for handover" });
         }
-        const given = yield* lock.withPermit(
-          stepDown(pairing, { by: "local", epoch: state.epoch + 1 }),
-        );
-        // The next heartbeat tells the peer the same, so the bot has a machine even without an answer.
-        yield* askPeer(given.epoch, pairing.peer, 15).pipe(
-          Effect.flatMap((answer) => hear(pairing, answer)),
-          Effect.ignore,
-        );
+        yield* lock.withPermit(stepDown(pairing, { by: "local", epoch: state.epoch + 1 }));
+        yield* checkPeer().pipe(Effect.ignore);
         return yield* getStatus();
       }
 
@@ -2126,7 +2091,17 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       yield* Effect.gen(function* () {
         // Asked without `lock`, because the old primary syncs to this machine before it answers.
         const answer = pairing.outbound.includes(pairing.peer)
-          ? yield* askPeer(state.epoch + 1, id, forced ? 10 : 60).pipe(Effect.option)
+          ? yield* postToPeer(
+              pairing.peer,
+              {
+                type: "handover",
+                from: id,
+                to: pairing.peer,
+                folderId: Documents.digest(pairing.folder),
+                nextEpoch: state.epoch + 1,
+              },
+              forced ? 10 : 60,
+            ).pipe(Effect.option)
           : Option.none<BotSyncResult>();
         const told = Option.getOrUndefined(answer);
         const given = told?.ha?.primaryEnvironmentId === id;

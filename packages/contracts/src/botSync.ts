@@ -265,7 +265,6 @@ export const BotSyncRequest = Schema.Union([
     type: Schema.Literal("handover"),
     folderId: BotDigest,
     nextEpoch: NonNegativeInt,
-    nextPrimaryEnvironmentId: EnvironmentId,
   }),
   Schema.Struct({
     ...botAddresses,
