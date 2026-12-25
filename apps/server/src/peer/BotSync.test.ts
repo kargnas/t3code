@@ -1,5 +1,6 @@
-// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite and node:fs/promises are used to exercise real WAL SQLite snapshots and file permissions in isolated temp directories.
+// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite and node:fs/promises are used to exercise real WAL SQLite snapshots and file permissions in isolated temp directories. node:http gives a server that a test closes and opens again at one port.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
 import * as NodeSqlite from "node:sqlite";
 import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
 
@@ -10,7 +11,9 @@ import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -69,7 +72,7 @@ import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contract
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
 const encodePolicy = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -279,6 +282,319 @@ function makeScratchFoldersLayer(projectId: ProjectId, root: string) {
     folderExists: () => Effect.succeed(true),
   } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]);
 }
+
+/** An HTTP server that a test unplugs, as when its machine is off, and plugs in again. */
+const pluggableServer = Effect.gen(function* () {
+  const server = NodeHttp.createServer();
+  const context = yield* Layer.build(
+    NodeHttpServer.layer(() => server, { port: 0, host: "127.0.0.1" }),
+  );
+  const address = server.address();
+  const port = typeof address === "object" ? address?.port : undefined;
+  const setPluggedIn = (pluggedIn: boolean) =>
+    Effect.callback<void>((resume) => {
+      const done = () => resume(Effect.void);
+      if (server.listening === pluggedIn) return done();
+      if (pluggedIn) return void server.listen(port, "127.0.0.1", done);
+      server.close(done);
+      server.closeAllConnections();
+    });
+  yield* Effect.addFinalizer(() => setPluggedIn(true));
+  return { context, setPluggedIn };
+});
+
+/** A clock that a test moves ahead. */
+const makeSkewedClock = Effect.gen(function* () {
+  const real = yield* Clock.Clock;
+  let offsetMs = 0;
+  const nanos = (value: bigint) => value + BigInt(offsetMs) * 1_000_000n;
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => real.currentTimeMillisUnsafe() + offsetMs,
+    currentTimeMillis: Effect.sync(() => real.currentTimeMillisUnsafe() + offsetMs),
+    currentTimeNanosUnsafe: () => nanos(real.currentTimeNanosUnsafe()),
+    currentTimeNanos: Effect.sync(() => nanos(real.currentTimeNanosUnsafe())),
+    monotonicTimeNanosUnsafe: () => nanos(real.monotonicTimeNanosUnsafe()),
+    monotonicTimeNanos: Effect.sync(() => nanos(real.monotonicTimeNanosUnsafe())),
+    sleep: (duration) => real.sleep(duration),
+  };
+  return {
+    clock,
+    now: () => DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()),
+    nowIso: () => DateTime.formatIso(DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())),
+    advance: (ms: number) => Effect.sync(() => void (offsetMs += ms)),
+  };
+});
+
+const botRoutine = (
+  id: EnvironmentId,
+  projectId: ProjectId,
+  over: Partial<ScheduledTask> = {},
+): ScheduledTask => ({
+  id: ScheduledTaskId.make("scheduled-task:routine"),
+  title: "Bot routine",
+  prompt: "Check bot tasks",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 300_000 },
+  projectId,
+  threadId: botThreadId(id),
+  threadMode: "continue",
+  sendMode: "queue",
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: "2026-12-20T01:00:00.000Z",
+  updatedAt: "2026-12-20T01:00:00.000Z",
+  nextRunAt: "2026-12-21T01:00:00.000Z",
+  lastRunAt: null,
+  lastRunStatus: "never",
+  lastRunError: null,
+  runCount: 0,
+  ...over,
+});
+
+/**
+ * Two machines with real links, databases, state files, and bot folders. Env-a leads and has a
+ * routine. A message sent to an idle bot is a finished run at once, and one sent to a busy bot waits.
+ */
+const openPair = Effect.fn("test.openPair")(function* (
+  options: { readonly links?: "both" | "a-to-b" | "b-to-a"; readonly paired?: boolean } = {},
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const time = yield* makeSkewedClock;
+  const negotiate: Negotiate = () =>
+    Effect.succeed({ accept: true, summary: "merged", question: "" });
+
+  const boot = Effect.fnUntraced(function* (descriptor: typeof a, isPrimary: boolean) {
+    const id = descriptor.environmentId;
+    const threadId = botThreadId(id);
+    const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const bot = yield* open(dir, id, negotiate, isPrimary);
+    const store = Context.get(bot.context, ProjectionStore.ProjectionStoreV2);
+    const sink = Context.get(bot.context, EventSink.EventSinkV2);
+    const linkContext = yield* Layer.build(layerLinkingEnvironment(descriptor));
+    const projectId = ProjectId.make(`scratch-${id}`);
+
+    const readRuns = Effect.map(store.getThreadRecords(threadId, ["runs"]), ({ runs }) => runs);
+    const isActive = (run: { readonly status: string }) =>
+      run.status === "running" || run.status === "waiting";
+    let written = 0;
+    const addRun = Effect.fnUntraced(function* (
+      text: string,
+      over: Partial<Parameters<typeof makeRun>[3]> & { readonly messageId?: string } = {},
+    ) {
+      const { messageId = `message:${id}:${text}`, ...rest } = over;
+      const at = time.now();
+      written += 1;
+      const run = makeRun(threadId, RunId.make(`local:${id}:${written}`), at, {
+        ordinal: 100 + written,
+        userMessageId: MessageId.make(messageId),
+        ...rest,
+      });
+      yield* sink.write({
+        events: [
+          runEvent(`run:${id}:${written}`, "run.created", run),
+          {
+            id: EventId.make(`message:${id}:${written}`),
+            type: "message.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: at,
+            payload: {
+              id: run.userMessageId,
+              threadId,
+              runId: run.id,
+              nodeId: null,
+              role: "user",
+              text,
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: at,
+              updatedAt: at,
+            },
+          },
+        ],
+      });
+      return run;
+    });
+
+    const schedules = makeInMemoryScheduledTasks(isPrimary ? [botRoutine(id, projectId)] : []);
+    /** How often the next calls of the scheduler fail. */
+    const failing = { setEnabled: 0, upsert: 0 };
+    const refuse = (message: string) => Effect.fail(new ScheduledTaskError({ message }));
+    const layerSchedules = Layer.effect(
+      ScheduledTaskService.ScheduledTaskService,
+      Effect.map(ScheduledTaskService.ScheduledTaskService, (service) => ({
+        ...service,
+        setEnabled: (input: { readonly id: ScheduledTaskId; readonly enabled: boolean }) =>
+          Effect.suspend(() => {
+            if (failing.setEnabled > 0) {
+              failing.setEnabled -= 1;
+              return refuse("database is locked");
+            }
+            const task = schedules.tasks.get(input.id)!;
+            const { schedule } = task;
+            if (input.enabled && schedule.type === "once" && schedule.runAt <= time.nowIso()) {
+              return refuse("The run time has passed.");
+            }
+            const next = { ...task, enabled: input.enabled, updatedAt: time.nowIso() };
+            schedules.tasks.set(input.id, next);
+            return Effect.succeed({ task: next });
+          }),
+        upsert: (input: Parameters<typeof service.upsert>[0]) =>
+          Effect.suspend(() => {
+            if (failing.upsert > 0) {
+              failing.upsert -= 1;
+              return refuse("database is locked");
+            }
+            return service.upsert(input);
+          }),
+      })),
+    ).pipe(Layer.provide(schedules.layer));
+
+    const sent = new Map<string, string>();
+    const stopped: string[] = [];
+    const threads = {
+      sendToThread: (input: ThreadManagement.ThreadManagementSendInput) =>
+        Effect.gen(function* () {
+          if (sent.has(input.commandId)) return;
+          sent.set(input.commandId, input.text);
+          const busy = (yield* readRuns).some(isActive);
+          yield* addRun(input.text, {
+            ...(input.messageId ? { messageId: input.messageId } : {}),
+            ...(busy ? { status: "queued", completedAt: null } : {}),
+          });
+        }),
+      interruptThread: (input: { readonly runId?: RunId }) =>
+        Effect.gen(function* () {
+          const run = (yield* readRuns).find((candidate) =>
+            input.runId === undefined ? isActive(candidate) : candidate.id === input.runId,
+          );
+          if (run === undefined) return { type: "no_active_run" as const };
+          stopped.push(run.id);
+          const status =
+            run.status === "queued" ? ("cancelled" as const) : ("interrupted" as const);
+          yield* sink.write({
+            events: [
+              runEvent(`stop:${run.id}`, "run.updated", {
+                ...run,
+                status,
+                completedAt: time.now(),
+              }),
+            ],
+          });
+          return { type: "interrupt_requested" as const, run };
+        }),
+    };
+
+    const start = BotSync.make({
+      stateDir: bot.stateDir,
+      botFolder: Effect.succeedSome(bot.root),
+      negotiate,
+      ensureThread: Effect.void,
+      autoStartMonitor: false,
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeedContext(bot.context),
+          Layer.succeedContext(linkContext),
+          layerSchedules,
+          makeScratchFoldersLayer(projectId, bot.root),
+          Layer.succeed(
+            ThreadManagement.ThreadManagementService,
+            threads as unknown as ThreadManagement.ThreadManagementService["Service"],
+          ),
+          FetchHttpClient.layer,
+        ),
+      ),
+      Effect.provideService(Clock.Clock, time.clock),
+    );
+    let service = yield* start;
+    const call = <A, E>(run: (current: typeof service) => Effect.Effect<A, E>) =>
+      Effect.suspend(() => run(service)).pipe(Effect.provideService(Clock.Clock, time.clock));
+
+    /** Runs before a request of the type reaches the machine. A failure is the answer then. */
+    const before: Record<string, Effect.Effect<void, BotSync.Refused>> = {};
+    const server = yield* pluggableServer;
+    const peer = yield* servePeer(
+      descriptor,
+      Layer.empty,
+      BotSync.route.pipe(
+        Layer.provide(
+          Layer.succeed(
+            BotSync.BotSync,
+            BotSync.BotSync.of({
+              ...service,
+              accept: (caller, request) =>
+                Effect.suspend(() => before[request.type] ?? Effect.void).pipe(
+                  Effect.andThen(call((current) => current.accept(caller, request))),
+                ),
+            }),
+          ),
+        ),
+      ),
+    ).pipe(Effect.provide(server.context));
+
+    return {
+      id,
+      projectId,
+      bot,
+      links: Context.get(linkContext, PeerLinks.PeerLinks),
+      peer,
+      before,
+      failing,
+      stopped,
+      addRun,
+      sent: () => [...sent.values()],
+      tasks: schedules.tasks,
+      setPluggedIn: server.setPluggedIn,
+      restart: Effect.map(start, (restarted) => void (service = restarted)),
+      check: call((current) => current.runMonitorTick()),
+      status: call((current) => current.getStatus()),
+      move: (input: Parameters<typeof service.failover>[0]) =>
+        call((current) => current.failover(input)),
+      syncNow: call((current) => current.syncNow()),
+      unpair: call((current) => current.unpair()),
+      pairWith: (peerEnvironmentId: EnvironmentId, preferredPrimaryId: EnvironmentId = id) =>
+        call((current) => current.pair({ peerEnvironmentId, preferredPrimaryId })),
+      read: (name: string) => fs.readFileString(bot.file(name)),
+      write: (name: string, text: string) => fs.writeFileString(bot.file(name), text),
+    };
+  });
+
+  const hostA = yield* boot(a, true);
+  const hostB = yield* boot(b, false);
+  const roles = Effect.all([hostA.status, hostB.status]).pipe(
+    Effect.map((statuses) => statuses.map(({ role }) => role)),
+  );
+  const links = options.links ?? "both";
+  if (links !== "b-to-a") yield* linkTo(hostA.links, hostB.peer, "full-access");
+  if (links !== "a-to-b") yield* linkTo(hostB.links, hostA.peer, "full-access");
+  if (options.paired !== false) {
+    if (links === "b-to-a") yield* hostB.pairWith(hostA.id, hostA.id);
+    else yield* hostA.pairWith(hostB.id);
+    yield* hostA.check;
+    yield* hostB.check;
+    expect(yield* roles).toEqual(["primary", "standby"]);
+  }
+  /** The checks of both machines, half a minute later, as often as asked. */
+  const settle = Effect.fnUntraced(function* (rounds = 2) {
+    for (let round = 0; round < rounds; round += 1) {
+      yield* time.advance(30_000);
+      yield* hostA.check;
+      yield* hostB.check;
+    }
+  });
+  return { a: hostA, b: hostB, roles, time, settle };
+});
+const layerPair = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+const runHere = { action: "promote-local" } as const;
+const takeOver = { action: "promote-local", force: true } as const;
+const moveToBackup = { action: "handover-to-peer" } as const;
 
 it.live(
   "joins offline bot branches, full operational files, WAL SQLite snapshots and scheduled tasks over one approved link",
@@ -1114,29 +1430,134 @@ it.live("carries reactions on synced messages to the other device, removals incl
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it("resolves leadership by monotonic epoch, then by the preferred primary", () => {
-  const higherEpoch = Failover.decideLeadership(
-    { id: a.environmentId, epoch: 1, role: "primary", preferredPrimaryId: a.environmentId },
-    { id: b.environmentId, epoch: 2, role: "primary", preferredPrimaryId: a.environmentId },
-  );
-  expect(higherEpoch).toEqual({
-    winner: "remote",
-    epoch: 2,
-    primaryEnvironmentId: b.environmentId,
-    diverged: true,
+it("follows the newer claim, then the preferred machine, until both hold the same files", () => {
+  const primary = Failover.initialHaState({
+    localId: a.environmentId,
+    peerId: b.environmentId,
+    preferredPrimaryId: a.environmentId,
+    nowIso: "2026-12-20T00:00:00.000Z",
   });
+  const claim = (
+    epoch: number,
+    { environmentId: primaryEnvironmentId }: typeof a,
+    diverged: boolean,
+  ) => ({
+    epoch,
+    primaryEnvironmentId,
+    diverged,
+  });
+  const hear = (state: Failover.BotHaState, heard: ReturnType<typeof claim>) =>
+    Failover.afterHearing(state, a.environmentId, heard);
 
-  const equalTieBreak = Failover.decideLeadership(
-    { id: a.environmentId, epoch: 3, role: "primary", preferredPrimaryId: a.environmentId },
-    { id: b.environmentId, epoch: 3, role: "primary", preferredPrimaryId: a.environmentId },
-  );
-  expect(equalTieBreak).toEqual({
-    winner: "local",
-    epoch: 3,
-    primaryEnvironmentId: a.environmentId,
-    diverged: true,
+  const lost = hear(primary, claim(2, b, false));
+  expect(lost).toMatchObject({ role: "standby", epoch: 2, diverged: true });
+  expect(hear(lost, claim(2, b, true)).diverged).toBe(true);
+  expect(hear(lost, claim(2, b, false)).diverged).toBe(false);
+  expect(hear(lost, claim(1, a, false))).toBe(lost);
+  expect(hear(primary, claim(1, b, false))).toBe(primary);
+  expect(hear({ ...lost, preferredPrimaryId: a.environmentId }, claim(2, a, false))).toMatchObject({
+    role: "primary",
+    diverged: false,
   });
 });
+
+it.live.each(["both", "b-to-a"] as const)(
+  "run bot here takes along what the old main machine wrote since the last sync, links %s",
+  (links) =>
+    Effect.gen(function* () {
+      const { a: old, b: next, roles, settle } = yield* openPair({ links });
+      yield* old.write("TODO.json", "synced");
+      yield* settle(1);
+      yield* old.write("TODO.json", "newest");
+      yield* next.move(runHere);
+      yield* settle();
+      expect(yield* roles).toEqual(["standby", "primary"]);
+      expect([yield* old.read("TODO.json"), yield* next.read("TODO.json")]).toEqual([
+        "newest",
+        "newest",
+      ]);
+    }).pipe(Effect.provide(layerPair)),
+);
+
+it.live.each(["both", "a-to-b", "b-to-a"] as const)(
+  "a forced takeover merges what both machines changed once the old one is back, links %s",
+  (links) =>
+    Effect.gen(function* () {
+      const { a: old, b: next, roles, time, settle } = yield* openPair({ links });
+      const files = ["both.json", "both.md", "old.json", "new.json"];
+      yield* Effect.forEach(files, (name) => old.write(name, "before"));
+      yield* settle(1);
+      yield* Effect.forEach([old, next], (host) => host.setPluggedIn(false));
+      yield* next.move(takeOver);
+      yield* Effect.forEach(["both.json", "both.md", "old.json"], (name) => old.write(name, "old"));
+      yield* Effect.forEach(["both.json", "both.md", "new.json"], (name) =>
+        next.write(name, "new"),
+      );
+      yield* settle(1);
+      yield* Effect.forEach([old, next], (host) => host.setPluggedIn(true));
+      // The machine that leads now must not push before the other one has merged.
+      yield* time.advance(30_000);
+      yield* next.check;
+      yield* settle();
+
+      expect(yield* roles).toEqual(["standby", "primary"]);
+      const copy = `both.md.conflict-${Documents.digest("old")}.txt`;
+      for (const host of [old, next]) {
+        expect(yield* Effect.forEach([...files, copy], host.read)).toEqual([
+          "new",
+          "new",
+          "old",
+          "new",
+          "old",
+        ]);
+        expect((yield* host.status).diverged).toBe(false);
+      }
+    }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a move whose last sync fails loses no file and no routine", () =>
+  Effect.gen(function* () {
+    const { a: old, b: next, roles, settle } = yield* openPair();
+    yield* old.write("TODO.json", "synced");
+    yield* settle(1);
+    yield* old.write("TODO.json", "newest");
+    const added = ScheduledTaskId.make("scheduled-task:added");
+    old.tasks.set(added, botRoutine(old.id, old.projectId, { id: added }));
+    const broken = Effect.fail(new BotSync.Refused({ status: 500 }));
+    old.before.compare = broken;
+    next.before.compare = broken;
+    yield* next.move(runHere);
+    delete old.before.compare;
+    delete next.before.compare;
+    yield* settle(3);
+
+    expect(yield* roles).toEqual(["standby", "primary"]);
+    for (const host of [old, next]) {
+      expect(yield* host.read("TODO.json")).toBe("newest");
+      expect(host.tasks.has(added)).toBe(true);
+    }
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a move ends with one main machine though its client left and a heartbeat came first", () =>
+  Effect.gen(function* () {
+    const { a: old, b: next, roles } = yield* openPair();
+    const syncing = yield* Deferred.make<void>();
+    const left = yield* Deferred.make<void>();
+    next.before.compare = Effect.andThen(
+      Deferred.succeed(syncing, undefined),
+      Deferred.await(left),
+    );
+    next.before.handover = old.check;
+    const client = yield* Effect.forkChild(old.move(moveToBackup));
+    yield* Deferred.await(syncing);
+    yield* Fiber.interrupt(client);
+    yield* Deferred.succeed(left, undefined);
+    // Waits for the first move, and then has nothing to move.
+    yield* Effect.flip(old.move(moveToBackup));
+    expect(yield* roles).toEqual(["standby", "primary"]);
+  }).pipe(Effect.provide(layerPair)),
+);
 
 it.live(
   "pairs bidirectionally, moves only by hand while the primary is out, steps the old primary down on return, and hands back cleanly",

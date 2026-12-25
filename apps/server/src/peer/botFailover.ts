@@ -121,77 +121,47 @@ export const removeHaState = Effect.fn("BotFailover.removeState")(function* (sta
   }
 });
 
-export interface LeadershipDecision {
-  readonly winner: "local" | "remote";
-  readonly epoch: number;
-  readonly primaryEnvironmentId: EnvironmentId;
-  readonly diverged: boolean;
+/** Who runs the bot, as one of the two machines knows it. */
+type Claim = Pick<BotHaState, "epoch" | "primaryEnvironmentId">;
+
+export function sameClaim(left: Claim, right: Claim): boolean {
+  return left.epoch === right.epoch && left.primaryEnvironmentId === right.primaryEnvironmentId;
+}
+
+export function withClaim(
+  state: BotHaState,
+  localId: EnvironmentId,
+  claim: Claim & Pick<BotHaState, "diverged">,
+): BotHaState {
+  return {
+    ...state,
+    epoch: claim.epoch,
+    primaryEnvironmentId: claim.primaryEnvironmentId,
+    role: claim.primaryEnvironmentId === localId ? "primary" : "standby",
+    diverged: claim.diverged,
+  };
 }
 
 /**
- * Total-order leadership resolution between two paired nodes:
- * 1. Higher monotonic epoch always wins.
- * 2. On equal epoch, the preferred primary wins (or lexicographically smaller environmentId).
- * Sets `diverged: true` whenever both sides believed they were primary (split-brain recovery).
+ * The state once the peer told its claim. The newer claim holds; of two different ones at the same
+ * epoch, the one for the preferred machine does.
  */
-export function decideLeadership(
-  local: {
-    readonly id: EnvironmentId;
-    readonly epoch: number;
-    readonly role: BotFailoverRole;
-    readonly preferredPrimaryId: EnvironmentId;
-  },
-  remote: {
-    readonly id: EnvironmentId;
-    readonly epoch: number;
-    readonly role: BotFailoverRole;
-    readonly preferredPrimaryId: EnvironmentId;
-  },
-): LeadershipDecision {
-  const diverged = local.role === "primary" && remote.role === "primary";
-  if (remote.epoch > local.epoch) {
-    const primaryEnvironmentId = remote.role === "primary" ? remote.id : local.id;
-    return {
-      winner: primaryEnvironmentId === local.id ? "local" : "remote",
-      epoch: remote.epoch,
-      primaryEnvironmentId,
-      diverged,
-    };
+export function afterHearing(
+  state: BotHaState,
+  localId: EnvironmentId,
+  heard: Pick<BotHaSummary, "epoch" | "primaryEnvironmentId" | "diverged">,
+): BotHaState {
+  if (state.role === null) return state;
+  if (sameClaim(state, heard)) {
+    return { ...state, diverged: state.diverged && heard.diverged === true };
   }
-  if (local.epoch > remote.epoch) {
-    const primaryEnvironmentId = local.role === "primary" ? local.id : remote.id;
-    return {
-      winner: primaryEnvironmentId === local.id ? "local" : "remote",
-      epoch: local.epoch,
-      primaryEnvironmentId,
-      diverged,
-    };
-  }
-  // Equal epoch: if exactly one side already holds primary role, keep it; otherwise tie-break.
-  if (local.role === "primary" && remote.role === "standby") {
-    return { winner: "local", epoch: local.epoch, primaryEnvironmentId: local.id, diverged: false };
-  }
-  if (remote.role === "primary" && local.role === "standby") {
-    return {
-      winner: "remote",
-      epoch: remote.epoch,
-      primaryEnvironmentId: remote.id,
-      diverged: false,
-    };
-  }
-  const preferred = local.preferredPrimaryId;
-  const localWins =
-    preferred === local.id
-      ? true
-      : preferred === remote.id
-        ? false
-        : local.id.localeCompare(remote.id) <= 0;
-  return {
-    winner: localWins ? "local" : "remote",
-    epoch: local.epoch,
-    primaryEnvironmentId: localWins ? local.id : remote.id,
-    diverged,
-  };
+  const holds =
+    heard.epoch === state.epoch
+      ? heard.primaryEnvironmentId === state.preferredPrimaryId
+      : heard.epoch > state.epoch;
+  if (!holds) return state;
+  const lostLead = state.role === "primary" && heard.primaryEnvironmentId !== localId;
+  return withClaim(state, localId, { ...heard, diverged: lostLead || heard.diverged !== false });
 }
 
 /** Primary overwrites passive standby cleanly; legacy or split-brain recovery uses three-way merge. */
@@ -218,6 +188,7 @@ export function toHaSummary(
     primaryEnvironmentId: state.primaryEnvironmentId,
     preferredPrimaryId: state.preferredPrimaryId,
     botBusy,
+    diverged: state.diverged,
     ...(accepted === undefined ? {} : { accepted }),
   };
 }

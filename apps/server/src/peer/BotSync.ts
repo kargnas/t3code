@@ -6,6 +6,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -103,6 +104,7 @@ const Policy = Schema.Struct({
   ),
 });
 type Policy = typeof Policy.Type;
+type Pairing = Policy & { readonly peer: EnvironmentId };
 
 export class Refused extends Schema.TaggedError<Refused>()("BotSyncRefused", {
   status: Schema.optional(Schema.Number),
@@ -269,14 +271,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   negotiate: Negotiation.Negotiate;
   isPrimary?: boolean;
   reconcileMode?: Documents.ReconcileMode;
-  schedulesPaused?: boolean;
   skippedFiles?: Ref.Ref<readonly BotSyncSkippedFile[]>;
 }) {
   const { id, dir, root } = input;
   const localLabel = input.label ?? null;
   const isPrimary = input.isPrimary ?? true;
   const reconcileMode = input.reconcileMode ?? "three-way";
-  const schedulesPaused = input.schedulesPaused ?? false;
   const threadId = botThreadId(id);
   const negotiation = yield* Negotiation.make(dir, id, input.negotiate);
   const folderId = Documents.digest(root);
@@ -325,11 +325,6 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     }
     return out;
   };
-
-  const isBusy = Effect.fn("BotSync.isBusy")(function* () {
-    const shell = yield* store.getThreadShell(threadId);
-    return shell !== null && shell.activeRunId !== null;
-  });
 
   const checkFolder = Effect.fn("BotSync.checkFolder")(function* () {
     const shell = yield* store.getThreadShell(threadId);
@@ -621,7 +616,6 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         id,
         stateDir: dir,
         isPrimary,
-        preserveDesiredEnabled: schedulesPaused,
       }),
     );
     const pendingRuns = yield* provideReplicaCore(ScheduledSync.readBotPendingRuns(id));
@@ -669,20 +663,10 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
 
   const sync = Effect.fn("BotSync.sync")(function* (
     to: EnvironmentId,
-    options?: {
-      readonly ha?: BotHaSummary;
-      readonly mode?: Documents.ReconcileMode;
-      readonly onRemoteHa?: (
-        remoteHa: BotHaSummary,
-        pendingRuns: BotSyncResult["pendingRuns"],
-      ) => Effect.Effect<
-        {
-          readonly isPrimary: boolean;
-          readonly mode: Documents.ReconcileMode;
-          readonly ha: BotHaSummary | undefined;
-        },
-        Refused
-      >;
+    claim?: {
+      readonly ha: BotHaSummary;
+      /** Fails once `ha` no longer holds here: what was planned for one role must not follow another. */
+      readonly check: Effect.Effect<void, Refused>;
     },
   ) {
     const links = yield* PeerLinks.PeerLinks;
@@ -693,6 +677,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
 
     const post = Effect.fn("BotSync.post")(
       function* (request: BotSyncRequest) {
+        if (claim && request.type === "apply") yield* claim.check;
         const body = yield* encodeRequest(request);
         if (Buffer.byteLength(body) > budget) return yield* new Refused();
         const response = yield* HttpClient.withScope(client).execute(
@@ -719,10 +704,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(budget)),
     );
 
-    let effectivePrimary = isPrimary;
-    let effectiveMode = options?.mode ?? reconcileMode;
-    let effectiveHa = options?.ha;
-    const rows = yield* readMessages(!effectivePrimary);
+    const ha = claim && { ha: claim.ha };
+    const rows = yield* readMessages(!isPrimary);
     const local = yield* scan;
     const localSqliteMeta = yield* fileOperation(() =>
       SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
@@ -731,8 +714,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       ScheduledSync.exportBotScheduledTasks({
         id,
         stateDir: dir,
-        isPrimary: effectivePrimary,
-        preserveDesiredEnabled: schedulesPaused,
+        isPrimary,
       }),
     );
     const pendingRuns = yield* provideReplicaCore(ScheduledSync.readBotPendingRuns(id));
@@ -758,20 +740,16 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       scheduledTasks: localTasks,
       pendingRuns,
       workSnapshotHash: storedPeerWorkHash,
-      ...(effectiveHa ? { ha: effectiveHa } : {}),
+      ...ha,
     });
+    if (claim && remote.ha && !Failover.sameClaim(claim.ha, remote.ha)) {
+      return yield* new Refused({ cause: 409 });
+    }
 
     if (remote.workSnapshot !== undefined && remote.workSnapshot !== null) {
       yield* provideReplicaCore(WorkSync.savePeerWorkSnapshot(dir, to, remote.workSnapshot)).pipe(
         Effect.ignoreCause,
       );
-    }
-
-    if (remote.ha && options?.onRemoteHa) {
-      const updated = yield* options.onRemoteHa(remote.ha, remote.pendingRuns);
-      effectivePrimary = updated.isPrimary;
-      effectiveMode = updated.mode;
-      effectiveHa = updated.ha;
     }
 
     yield* append(to, remote.messages);
@@ -789,7 +767,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           remote.files,
           base,
           new Set([...local.blocked, ...remote.blocked]),
-          effectiveMode,
+          reconcileMode,
+          isPrimary ? "local" : "remote",
         ),
       catch: refused,
     });
@@ -802,12 +781,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     let sqliteDiverged = false;
     if (localSqliteHash === remoteSqliteHash) {
       if (localSqliteHash !== null) plan.next.set(BOT_SQLITE_PATH, localSqliteHash);
-    } else if (effectiveMode === "prefer-local") {
+    } else if (reconcileMode === "prefer-local") {
       if (localSqliteHash !== null) {
         sqliteAction = "push";
         plan.next.set(BOT_SQLITE_PATH, localSqliteHash);
       }
-    } else if (effectiveMode === "prefer-remote") {
+    } else if (reconcileMode === "prefer-remote") {
       if (remoteSqlite !== null && remoteSqlite.gzipBase64 !== undefined) {
         sqliteAction = "pull";
         plan.next.set(BOT_SQLITE_PATH, remoteSqlite.hash);
@@ -816,7 +795,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       localSqliteHash !== null &&
       (remoteSqliteHash === (baseSqliteHash ?? null) ||
         remoteSqliteHash === null ||
-        (effectivePrimary && localSqliteHash !== (baseSqliteHash ?? null)))
+        (isPrimary && localSqliteHash !== (baseSqliteHash ?? null)))
     ) {
       sqliteAction = "push";
       plan.next.set(BOT_SQLITE_PATH, localSqliteHash);
@@ -834,7 +813,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     const taskPlan = ScheduledSync.reconcileBotScheduledTasks(
       localTasks,
       remote.scheduledTasks ?? [],
-      effectiveMode,
+      reconcileMode,
     );
 
     if (outgoing.length) {
@@ -845,7 +824,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         folderId: remote.folderId,
         messages: outgoing,
         changes: [],
-        ...(effectiveHa ? { ha: effectiveHa } : {}),
+        ...ha,
       });
     }
     for (const change of plan.push) {
@@ -856,7 +835,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         folderId: remote.folderId,
         messages: [],
         changes: [change],
-        ...(effectiveHa ? { ha: effectiveHa } : {}),
+        ...ha,
       });
     }
     if (sqliteAction === "push") {
@@ -873,7 +852,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           changes: [],
           sqlite: fullSnapshot,
           sqliteExpectedHash: remoteSqliteHash,
-          ...(effectiveHa ? { ha: effectiveHa } : {}),
+          ...ha,
         });
       }
     }
@@ -886,7 +865,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         messages: [],
         changes: [],
         scheduledTasks: taskPlan.push,
-        ...(effectiveHa ? { ha: effectiveHa } : {}),
+        ...ha,
       });
     }
     if (localWork !== null && localWork.contentHash !== (remote.workSnapshotHash ?? null)) {
@@ -898,7 +877,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         messages: [],
         changes: [],
         workSnapshot: localWork,
-        ...(effectiveHa ? { ha: effectiveHa } : {}),
+        ...ha,
       });
     }
 
@@ -909,6 +888,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       [...plan.next].some(([name, hash]) => base.get(name) !== hash)
     ) {
       const needsWrite = plan.pull.length > 0 || sqliteAction === "pull";
+      if (claim) yield* claim.check;
       yield* commands.withLock(
         threadId,
         (needsWrite ? idle() : checkFolder()).pipe(
@@ -941,7 +921,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           id,
           stateDir: dir,
           entries: taskPlan.pull,
-          activateEnabled: effectivePrimary,
+          activateEnabled: isPrimary,
           ensureThread: input.ensureThread,
         }),
       );
@@ -989,7 +969,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     return yield* new Refused();
   });
 
-  return { receive, sync, isBusy, readMessages, append, folderId };
+  return { receive, sync, readMessages, append, folderId };
 });
 
 export const make = Effect.fn("BotSync.make")(function* (input: {
@@ -1010,7 +990,12 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const id = descriptor.environmentId;
   const localLabel = descriptor.label;
 
+  const scope = yield* Effect.scope;
+  /** Held for a whole sync or a move of the bot. */
   const lock = yield* Semaphore.make(1);
+  /** Held while the saved state is read and written back. */
+  const stateLock = yield* Semaphore.make(1);
+  const moves = yield* Semaphore.make(1);
   const reviewing = yield* Semaphore.make(1);
   const policyFile = path.join(input.stateDir, "bot-sync.jsonc");
 
@@ -1114,7 +1099,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     if (approved.outbound.length > 1 || approved.inbound.length > 1 || distinctPeers.size > 1) {
       return yield* new Refused({ cause: "policy allows at most one peer" });
     }
-    return approved;
+    const peer = peerOfPolicy(approved);
+    return peer === null ? null : ({ ...approved, peer } satisfies Pairing);
   });
 
   const writePolicy = Effect.fn("BotSync.writePolicy")(function* (next: Policy) {
@@ -1146,56 +1132,24 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     return folder;
   });
 
-  const loadOrInitHaState = Effect.fn("BotSync.loadOrInitHaState")(function* (
-    approved: Policy,
-  ): Effect.fn.Return<Failover.BotHaState | null, Refused> {
-    const peerId = peerOfPolicy(approved);
-    if (peerId === null) return null;
-    const preferredPrimaryId = explicitPreferredPrimary(id, peerId, approved);
-    const existing = yield* Failover.loadHaState(input.stateDir).pipe(
-      Effect.provide(services),
-      Effect.mapError(refused),
-    );
-    if (existing !== null && existing.peerEnvironmentId === peerId) {
-      if (existing.preferredPrimaryId !== preferredPrimaryId) {
-        const nowIso = DateTime.formatIso(yield* DateTime.now);
-        const updated: Failover.BotHaState =
-          preferredPrimaryId === null
-            ? {
-                ...existing,
-                preferredPrimaryId: null,
-                role: null,
-                primaryEnvironmentId: null,
-                epoch: 0,
-              }
-            : existing.role === null
-              ? {
-                  ...Failover.initialHaState({ localId: id, peerId, preferredPrimaryId, nowIso }),
-                  lastPeerContactAt: existing.lastPeerContactAt,
-                  lastSyncAt: existing.lastSyncAt,
-                  lastSyncError: existing.lastSyncError,
-                }
-              : { ...existing, preferredPrimaryId };
-        yield* Failover.saveHaState(input.stateDir, updated).pipe(
-          Effect.provide(services),
-          Effect.mapError(refused),
-        );
-        return updated;
-      }
-      return existing;
-    }
-    const nowIso = DateTime.formatIso(yield* DateTime.now);
-    const created = Failover.initialHaState({
+  /** The saved state of the pair in line with its policy, or the one that a new pair begins with. */
+  const readState = Effect.fn("BotSync.readState")(function* ({ peer, ...policy }: Pairing) {
+    const preferredPrimaryId = explicitPreferredPrimary(id, peer, policy);
+    const initial = Failover.initialHaState({
       localId: id,
-      peerId,
+      peerId: peer,
       preferredPrimaryId,
-      nowIso,
+      nowIso: DateTime.formatIso(yield* DateTime.now),
     });
-    yield* Failover.saveHaState(input.stateDir, created).pipe(
+    const saved = yield* Failover.loadHaState(input.stateDir).pipe(
       Effect.provide(services),
       Effect.mapError(refused),
     );
-    return created;
+    if (saved === null || saved.peerEnvironmentId !== peer) return initial;
+    if (saved.preferredPrimaryId === preferredPrimaryId) return saved;
+    if (saved.role !== null && preferredPrimaryId !== null) return { ...saved, preferredPrimaryId };
+    const { role, primaryEnvironmentId, epoch } = initial;
+    return { ...saved, preferredPrimaryId, role, primaryEnvironmentId, epoch };
   });
 
   const saveState = (next: Failover.BotHaState) =>
@@ -1204,11 +1158,22 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       Effect.mapError(refused),
     );
 
+  /** Changes the newest saved state, so that a slow step cannot bring back what it read before. */
+  const updateState = (
+    pairing: Pairing,
+    change: (state: Failover.BotHaState) => Failover.BotHaState,
+  ) =>
+    readState(pairing).pipe(
+      Effect.map(change),
+      Effect.tap(saveState),
+      stateLock.withPermit,
+      Effect.uninterruptible,
+    );
+
   const openReplica = Effect.fn("BotSync.openReplica")(function* (
     folder: string,
-    isPrimary: boolean,
-    reconcileMode: Documents.ReconcileMode,
-    schedulesPaused = false,
+    { role, diverged }: Failover.BotHaState,
+    reconcileMode = Failover.reconcileModeForHa(role, diverged),
   ) {
     const validFolder = yield* resolveBotRoot(folder);
     return yield* provideServices(
@@ -1219,12 +1184,20 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         label: localLabel,
         ensureThread,
         negotiate: input.negotiate,
-        isPrimary,
+        isPrimary: role === "primary",
         reconcileMode,
-        schedulesPaused,
         skippedFiles,
       }),
     );
+  }, Effect.mapError(refused));
+
+  const summarize = Effect.fn("BotSync.summarize")(function* (
+    state: Failover.BotHaState,
+    accepted?: boolean,
+  ) {
+    const store = Context.get(services, ProjectionStore.ProjectionStoreV2);
+    const shell = yield* store.getThreadShell(botThreadId(id)).pipe(Effect.mapError(refused));
+    return Failover.toHaSummary(state, shell !== null && shell.activeRunId !== null, accepted);
   });
 
   const postToPeer = Effect.fn("BotSync.postToPeer")(
@@ -1280,268 +1253,211 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       }),
     ).pipe(Effect.ignoreCause);
 
-  const promoteLocally = Effect.fn("BotSync.promoteLocally")(function* (
-    approved: Policy,
-    current: Failover.BotHaState,
-    nextEpoch: number,
+  /** Sends on here what waited on the old primary. */
+  const takePendingRuns = Effect.fn("BotSync.takePendingRuns")(function* (
+    pairing: Pairing,
+    state: Failover.BotHaState,
   ) {
-    const replica = yield* openReplica(approved.folder, true, "prefer-local");
+    if (state.pendingRuns.length === 0) return;
+    const replica = yield* openReplica(pairing.folder, state);
     const completedMessages = yield* replica
       .readMessages(false)
       .pipe(Effect.orElseSucceed(() => [] as BotMessage[]));
-    const completedTexts = new Set(completedMessages.map((row) => row.text));
-    const alreadyDispatched = new Set(current.dispatchedFailoverRunKeys);
-
-    let nextState: Failover.BotHaState = {
-      ...current,
-      role: "primary",
-      primaryEnvironmentId: id,
-      epoch: nextEpoch,
-    };
-    yield* saveState(nextState);
-    yield* pauseLocalBotSchedules(false);
-
-    // Re-queue unstarted pending runs mirrored from the old primary.
-    if (current.pendingRuns.length > 0) {
-      const newlyDispatched = yield* provideServices(
-        ScheduledSync.dispatchFailoverPendingRuns({
-          id,
-          pendingRuns: current.pendingRuns,
-          alreadyDispatchedKeys: alreadyDispatched,
-          completedMessageTexts: completedTexts,
-          ensureThread,
-        }),
-      ).pipe(Effect.orElseSucceed(() => [] as string[]));
-      const dispatchedSet = new Set([...alreadyDispatched, ...newlyDispatched]);
-      nextState = {
-        ...nextState,
-        pendingRuns: current.pendingRuns.filter((run) => !dispatchedSet.has(run.key)),
-        dispatchedFailoverRunKeys: [...dispatchedSet],
-      };
-      yield* saveState(nextState);
-    }
-    yield* Effect.logInfo("Bot promoted to primary", {
-      epoch: nextEpoch,
-      peer: current.peerEnvironmentId,
-    });
-    return nextState;
-  });
-
-  const stepDownLocally = Effect.fn("BotSync.stepDownLocally")(function* (
-    current: Failover.BotHaState,
-    nextEpoch: number,
-    primaryEnvironmentId: EnvironmentId,
-    diverged: boolean,
-  ) {
-    // Pause scheduled tasks BEFORE persisting standby so no overlapping run can fire.
-    yield* pauseLocalBotSchedules(true);
-    const nextState: Failover.BotHaState = {
-      ...current,
-      role: "standby",
-      primaryEnvironmentId,
-      epoch: nextEpoch,
-      diverged: current.diverged || diverged,
-    };
-    yield* saveState(nextState);
-    yield* Effect.logInfo("Bot stepped down to standby", {
-      epoch: nextEpoch,
-      primaryEnvironmentId,
-      diverged: nextState.diverged,
-    });
-    return nextState;
-  });
-
-  const reconcileHaWithPeer = Effect.fn("BotSync.reconcileHaWithPeer")(function* (
-    current: Failover.BotHaState,
-    remoteHa: BotHaSummary,
-    nowIso: string,
-    remotePendingRuns?: Failover.BotHaState["pendingRuns"],
-  ) {
-    if (current.role === null || current.preferredPrimaryId === null) {
-      const updated: Failover.BotHaState = { ...current, lastPeerContactAt: nowIso };
-      yield* saveState(updated);
-      return updated;
-    }
-    const decision = Failover.decideLeadership(
-      {
+    const dispatched = yield* provideServices(
+      ScheduledSync.dispatchFailoverPendingRuns({
         id,
-        epoch: current.epoch,
-        role: current.role,
-        preferredPrimaryId: current.preferredPrimaryId,
-      },
-      {
-        id: current.peerEnvironmentId,
-        epoch: remoteHa.epoch,
-        role: remoteHa.role,
-        preferredPrimaryId: remoteHa.preferredPrimaryId,
-      },
-    );
-
-    let updated: Failover.BotHaState = {
-      ...current,
-      lastPeerContactAt: nowIso,
-      diverged: current.diverged || decision.diverged,
-    };
-
-    if (decision.winner === "remote") {
-      if (
-        current.role === "primary" ||
-        current.epoch !== decision.epoch ||
-        current.primaryEnvironmentId !== decision.primaryEnvironmentId
-      ) {
-        updated = yield* stepDownLocally(
-          updated,
-          decision.epoch,
-          decision.primaryEnvironmentId,
-          decision.diverged,
-        );
-      } else {
-        yield* pauseLocalBotSchedules(true);
-        yield* saveState(updated);
-      }
-      if (remotePendingRuns !== undefined) {
-        updated = { ...updated, pendingRuns: remotePendingRuns };
-        yield* saveState(updated);
-      }
-      return updated;
-    }
-
-    // Local wins leadership.
-    if (
-      updated.epoch !== decision.epoch ||
-      updated.primaryEnvironmentId !== id ||
-      updated.role !== "primary"
-    ) {
-      updated = {
-        ...updated,
-        role: "primary",
-        primaryEnvironmentId: id,
-        epoch: decision.epoch,
+        pendingRuns: state.pendingRuns,
+        alreadyDispatchedKeys: new Set(state.dispatchedFailoverRunKeys),
+        completedMessageTexts: new Set(completedMessages.map((row) => row.text)),
+        ensureThread,
+      }),
+    ).pipe(Effect.orElseSucceed(() => [] as string[]));
+    yield* updateState(pairing, (current) => {
+      const keys = new Set([...current.dispatchedFailoverRunKeys, ...dispatched]);
+      return {
+        ...current,
+        pendingRuns: current.pendingRuns.filter((run) => !keys.has(run.key)),
+        dispatchedFailoverRunKeys: [...keys],
       };
-      yield* saveState(updated);
-      yield* pauseLocalBotSchedules(false);
-    } else {
-      yield* saveState(updated);
-    }
-    return updated;
+    });
   });
 
-  const performFullSync = Effect.fn("BotSync.performFullSync")(function* (
-    approved: Policy,
-    peer: EnvironmentId,
-    state: Failover.BotHaState,
-    schedulesPaused = false,
+  /** Changes the state, and turns the routines on or off with the role that it leaves. */
+  const changeRole = Effect.fn("BotSync.changeRole")(function* (
+    pairing: Pairing,
+    change: (state: Failover.BotHaState) => Failover.BotHaState,
   ) {
-    const mode = Failover.reconcileModeForHa(state.role, state.diverged);
-    const replica = yield* openReplica(
-      approved.folder,
-      state.role === "primary",
-      mode,
-      schedulesPaused,
-    );
-    const botBusy = yield* replica.isBusy();
-    const localHa = Failover.toHaSummary(state, botBusy);
-    let latestState = state;
+    let before: Failover.BotHaState["role"] = null;
+    const state = yield* updateState(pairing, (current) => {
+      before = current.role;
+      return change(current);
+    });
+    if (state.role === "standby") yield* pauseLocalBotSchedules(true);
+    if (state.role === before) return state;
+    if (state.role === "primary") {
+      yield* pauseLocalBotSchedules(false);
+      yield* takePendingRuns(pairing, state);
+    }
+    yield* Effect.logInfo("Bot role changed", {
+      role: state.role,
+      epoch: state.epoch,
+      peer: pairing.peer,
+      diverged: state.diverged,
+    });
+    return state;
+  });
 
-    const syncOutcome = yield* replica
-      .sync(peer, {
-        ...(localHa === undefined ? {} : { ha: localHa }),
-        mode,
-        onRemoteHa: Effect.fn("BotSync.onRemoteHa")(function* (remoteHa, remotePendingRuns) {
-          const nowIso = DateTime.formatIso(yield* DateTime.now);
-          latestState = yield* reconcileHaWithPeer(
-            latestState,
-            remoteHa,
-            nowIso,
-            remotePendingRuns,
-          );
-          return {
-            isPrimary: latestState.role === "primary",
-            mode: Failover.reconcileModeForHa(latestState.role, latestState.diverged),
-            ha: Failover.toHaSummary(latestState, botBusy),
-          };
-        }),
-      })
+  /** Takes in what the peer said about who runs the bot. */
+  const hear = Effect.fn("BotSync.hear")(function* (
+    pairing: Pairing,
+    heard: BotHaSummary | undefined,
+    pendingRuns?: BotSyncResult["pendingRuns"],
+  ) {
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    return yield* changeRole(pairing, (current) => {
+      const next = heard === undefined ? current : Failover.afterHearing(current, id, heard);
+      return {
+        ...next,
+        lastPeerContactAt: nowIso,
+        ...(next.role === "standby" && pendingRuns !== undefined ? { pendingRuns } : {}),
+      };
+    });
+  });
+
+  /**
+   * Syncs with the peer in the way the role asks for, unless told another one, and returns why it
+   * failed. The caller holds `lock`.
+   */
+  const syncWithPeer = Effect.fn("BotSync.syncWithPeer")(function* (
+    pairing: Pairing,
+    mode?: Documents.ReconcileMode,
+  ): Effect.fn.Return<string | null, Refused> {
+    const state = yield* readState(pairing);
+    const replica = yield* openReplica(pairing.folder, state, mode);
+    const ha = yield* summarize(state);
+    const check = Effect.gen(function* () {
+      if (!Failover.sameClaim(yield* readState(pairing), state)) {
+        return yield* new Refused({ cause: 409 });
+      }
+    });
+    const outcome = yield* replica
+      .sync(pairing.peer, ha && { ha, check })
       .pipe(
         Effect.provideService(PeerLinks.PeerLinks, links),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.result,
       );
-
-    const nowIso = DateTime.formatIso(yield* DateTime.now);
-    if (syncOutcome._tag === "Success") {
-      latestState = {
-        ...latestState,
+    if (outcome._tag === "Success") {
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      yield* updateState(pairing, (current) => ({
+        ...current,
         lastPeerContactAt: nowIso,
         lastSyncAt: nowIso,
         lastSyncError: null,
-        diverged: false,
-      };
-      yield* saveState(latestState);
-      return latestState;
+        diverged: current.diverged && !Failover.sameClaim(current, state),
+      }));
+      return null;
     }
-
-    const reason = failureKind(syncOutcome.failure);
-    latestState = {
-      ...latestState,
-      lastSyncError: reason === "HTTP 409" ? null : reason,
-    };
-    yield* saveState(latestState);
-    if (reason === "unreachable" || reason === "HTTP 409") {
-      yield* Effect.logDebug("Bot sync deferred", { peer, reason });
+    const reason = failureKind(outcome.failure);
+    const deferred = reason === "HTTP 409";
+    yield* updateState(pairing, (current) => ({
+      ...current,
+      lastSyncError: deferred ? null : reason,
+    }));
+    if (deferred || reason === "unreachable") {
+      yield* Effect.logDebug("Bot sync deferred", { peer: pairing.peer, reason });
     } else {
-      yield* Effect.logWarning("Bot sync failed", { peer, reason });
+      yield* Effect.logWarning("Bot sync failed", { peer: pairing.peer, reason });
     }
-    return latestState;
+    return reason;
   });
 
-  const executeHandoverToPeer = Effect.fn("BotSync.executeHandoverToPeer")(function* (
-    approved: Policy,
-    current: Failover.BotHaState,
+  /**
+   * Gives the bot to the peer after a last sync, which brings over what this machine wrote since the
+   * one before. A failed sync keeps the bot here when this machine's user asked. When the peer's user
+   * did, the two machines merge later. The caller holds `lock`.
+   */
+  const stepDown = Effect.fn("BotSync.stepDown")(function* (
+    pairing: Pairing,
+    asked: { readonly by: "local" | "peer"; readonly epoch: number },
   ) {
-    const peer = current.peerEnvironmentId;
-    if (!approved.outbound.includes(peer)) {
-      return yield* new Refused({ cause: "outbound peer link required for handover" });
+    const failure = pairing.outbound.includes(pairing.peer)
+      ? yield* syncWithPeer(pairing)
+      : "no link to the other machine";
+    if (failure !== null && asked.by === "local") {
+      return yield* new Refused({ cause: failure === "HTTP 409" ? 409 : failure });
     }
-    const replica = yield* openReplica(approved.folder, true, "prefer-local");
-    if (yield* replica.isBusy()) {
-      return yield* new Refused({ cause: 409 });
+    return yield* changeRole(pairing, (current) =>
+      Failover.withClaim(current, id, {
+        epoch: Math.max(asked.epoch, current.epoch + 1),
+        primaryEnvironmentId: pairing.peer,
+        diverged: failure !== null,
+      }),
+    );
+  });
+
+  /** Saves a new pair and takes the role that it gives this machine. */
+  const beginPair = Effect.fn("BotSync.beginPair")(function* (
+    policy: Policy,
+    peer: EnvironmentId,
+    preferredPrimaryId: EnvironmentId,
+  ) {
+    yield* writePolicy(policy);
+    const state = Failover.initialHaState({
+      localId: id,
+      peerId: peer,
+      preferredPrimaryId,
+      nowIso: DateTime.formatIso(yield* DateTime.now),
+    });
+    yield* stateLock.withPermit(saveState(state));
+    yield* pauseLocalBotSchedules(state.role !== "primary");
+    return state;
+  });
+
+  const forgetPair = Effect.gen(function* () {
+    if (yield* fs.exists(policyFile)) {
+      yield* fs.remove(policyFile).pipe(Effect.ignore);
     }
+    yield* Failover.removeHaState(input.stateDir).pipe(Effect.provide(services));
+    yield* WorkSync.removePeerWorkSnapshots(input.stateDir).pipe(Effect.provide(services));
+  });
 
-    // 1. Pause local bot scheduled tasks BEFORE flushing and stepping down.
-    yield* pauseLocalBotSchedules(true);
+  /** Runs to its end even when the client or the peer that asked for it has gone. */
+  const toTheEnd = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join));
 
-    // 2. Flush latest state to peer before transferring primary role (preserve desired schedule flags).
-    const flushed = yield* performFullSync(approved, peer, current, true);
-    if (flushed.lastSyncError !== null) {
-      yield* pauseLocalBotSchedules(false);
-      return yield* new Refused({ cause: flushed.lastSyncError });
-    }
+  const orBusy =
+    (semaphore: Semaphore.Semaphore) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        semaphore.withPermitsIfAvailable(1),
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.fail(new Refused({ cause: 409 })),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
 
-    // 3. Step down locally at nextEpoch, then ask peer to activate primary.
-    const nextEpoch = flushed.epoch + 1;
-    const steppedDown = yield* stepDownLocally(flushed, nextEpoch, peer, false);
-    const ack = yield* postToPeer(
-      peer,
-      {
-        type: "handover",
-        from: id,
-        to: peer,
-        folderId: replica.folderId,
-        nextEpoch,
-        nextPrimaryEnvironmentId: peer,
-      },
-      15,
-    ).pipe(Effect.result);
+  /**
+   * Two machines that sync at once would wait for the end of each other's sync. So the one that leads
+   * waits, and the other one says that it is busy.
+   */
+  const inTurn = Effect.fn("BotSync.inTurn")(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+    const pairing = yield* readPolicy;
+    const role = pairing && (yield* readState(pairing)).role;
+    const waits = role === null ? pairing === null || id < pairing.peer : role === "primary";
+    return yield* waits ? lock.withPermit(effect) : orBusy(lock)(effect);
+  });
 
-    if (ack._tag === "Failure" || ack.success.ha?.accepted !== true) {
-      // Roll back to primary so the pair is never left with zero primaries.
-      yield* promoteLocally(approved, steppedDown, nextEpoch + 1);
-      return yield* new Refused({
-        cause: ack._tag === "Failure" ? failureKind(ack.failure) : "peer declined handover",
-      });
-    }
-    return steppedDown;
+  const emptyReply = (to: EnvironmentId, folder: string): BotSyncResult => ({
+    from: id,
+    to,
+    folderId: Documents.digest(folder),
+    blocked: [],
+    known: [],
+    messages: [],
+    files: [],
   });
 
   const accept = Effect.fn("BotSync.accept")(
@@ -1563,25 +1479,15 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           return yield* new Refused({ status: 403, cause: "invalid pairing handshake" });
         }
         pending.inboundSessionId = caller.sessionId;
-        const folder = yield* resolveBotRoot();
-        return {
-          from: id,
-          to: request.from,
-          folderId: Documents.digest(folder),
-          blocked: [],
-          known: [],
-          messages: [],
-          files: [],
-        } satisfies BotSyncResult;
+        return emptyReply(request.from, yield* resolveBotRoot());
       }
 
       if (request.type === "pair-setup") {
         if (!policyAllowedByManagedLimits()) {
           return yield* new Refused({ status: 403, cause: "managed policy disables bot sync" });
         }
-        const existingPolicy = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
-        const existingPeer = existingPolicy ? peerOfPolicy(existingPolicy) : null;
-        if (existingPeer !== null && existingPeer !== request.from) {
+        const existing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
+        if (existing !== null && existing.peer !== request.from) {
           return yield* new Refused({ cause: 409 });
         }
         const folder = yield* resolveBotRoot();
@@ -1609,315 +1515,214 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           gitAutoPush: request.gitAutoPush,
           gitPushIntervalSeconds: request.gitPushIntervalSeconds,
         };
-        yield* writePolicy(nextPolicy);
-        const nowIso = DateTime.formatIso(yield* DateTime.now);
-        const nextState = Failover.initialHaState({
-          localId: id,
-          peerId: request.from,
-          preferredPrimaryId: request.preferredPrimaryId,
-          nowIso,
-        });
-        yield* saveState(nextState);
-        yield* pauseLocalBotSchedules(nextState.role !== "primary");
-
-        const pairHa = Failover.toHaSummary(nextState, false, true);
-        return {
-          from: id,
-          to: request.from,
-          folderId: Documents.digest(folder),
-          blocked: [],
-          known: [],
-          messages: [],
-          files: [],
-          ...(pairHa === undefined ? {} : { ha: pairHa }),
-          bidirectional,
-        } satisfies BotSyncResult;
+        const state = yield* beginPair(nextPolicy, request.from, request.preferredPrimaryId);
+        const ha = Failover.toHaSummary(state, false, true);
+        return { ...emptyReply(request.from, folder), ...(ha ? { ha } : {}), bidirectional };
       }
 
-      const approved = yield* readPolicy;
+      const pairing = yield* readPolicy;
       if (
-        !approved?.inbound.some(
+        !pairing?.inbound.some(
           (entry) => entry.environmentId === request.from && entry.sessionId === caller.sessionId,
         )
       ) {
         return yield* new Refused({ status: 403, cause: "peer session not approved" });
       }
+      const reply = emptyReply(request.from, pairing.folder);
 
       if (request.type === "pair-remove") {
-        if (yield* fs.exists(policyFile)) {
-          yield* fs.remove(policyFile).pipe(Effect.ignore);
-        }
-        yield* Failover.removeHaState(input.stateDir).pipe(Effect.provide(services));
-        yield* WorkSync.removePeerWorkSnapshots(input.stateDir).pipe(Effect.provide(services));
-        return {
-          from: id,
-          to: request.from,
-          folderId: Documents.digest(approved.folder),
-          blocked: [],
-          known: [],
-          messages: [],
-          files: [],
-        } satisfies BotSyncResult;
-      }
-
-      const haState = yield* loadOrInitHaState(approved);
-      if (haState === null) {
-        return yield* new Refused({ status: 403, cause: "bot sync has no paired peer" });
+        yield* forgetPair;
+        return reply;
       }
 
       if (request.type === "heartbeat") {
-        const nowIso = DateTime.formatIso(yield* DateTime.now);
-        const updated = yield* reconcileHaWithPeer(
-          haState,
-          request.ha,
-          nowIso,
-          request.pendingRuns,
-        );
-        const replica = yield* openReplica(
-          approved.folder,
-          updated.role === "primary",
-          Failover.reconcileModeForHa(updated.role, updated.diverged),
-        );
-        const botBusy = yield* replica.isBusy();
-        const pendingRuns =
-          updated.role === "primary"
-            ? yield* provideServices(ScheduledSync.readBotPendingRuns(id))
-            : undefined;
-        const hbHa = Failover.toHaSummary(updated, botBusy, true);
+        const state = yield* hear(pairing, request.ha, request.pendingRuns);
+        const ha = yield* summarize(state, true);
         return {
-          from: id,
-          to: request.from,
-          folderId: replica.folderId,
-          blocked: [],
-          known: [],
-          messages: [],
-          files: [],
-          ...(hbHa === undefined ? {} : { ha: hbHa }),
-          ...(pendingRuns !== undefined ? { pendingRuns } : {}),
-        } satisfies BotSyncResult;
+          ...reply,
+          ...(ha ? { ha } : {}),
+          ...(state.role === "primary"
+            ? { pendingRuns: yield* provideServices(ScheduledSync.readBotPendingRuns(id)) }
+            : {}),
+        };
       }
 
       if (request.type === "handover") {
-        if (haState.role === null) {
+        const { nextEpoch: epoch, nextPrimaryEnvironmentId: primaryEnvironmentId } = request;
+        const { role } = yield* readState(pairing);
+        if (role === null) {
           return yield* new Refused({
             status: 403,
             cause: "no main machine is set on this policy",
           });
         }
-        if (request.nextEpoch <= haState.epoch) {
-          const declinedHa = Failover.toHaSummary(haState, false, false);
-          return {
-            from: id,
-            to: request.from,
-            folderId: Documents.digest(approved.folder),
-            blocked: [],
-            known: [],
-            messages: [],
-            files: [],
-            ...(declinedHa === undefined ? {} : { ha: declinedHa }),
-          } satisfies BotSyncResult;
-        }
-        const nextState =
-          request.nextPrimaryEnvironmentId === id
-            ? yield* promoteLocally(approved, haState, request.nextEpoch)
-            : yield* stepDownLocally(
-                haState,
-                request.nextEpoch,
-                request.nextPrimaryEnvironmentId,
-                false,
+        const state =
+          role === "primary" && primaryEnvironmentId !== id
+            ? yield* stepDown(pairing, { by: "peer", epoch })
+            : yield* changeRole(pairing, (current) =>
+                epoch > current.epoch
+                  ? Failover.withClaim(current, id, { ...current, epoch, primaryEnvironmentId })
+                  : current,
               );
-        const acceptedHa = Failover.toHaSummary(nextState, false, true);
-        return {
-          from: id,
-          to: request.from,
-          folderId: Documents.digest(approved.folder),
-          blocked: [],
-          known: [],
-          messages: [],
-          files: [],
-          ...(acceptedHa === undefined ? {} : { ha: acceptedHa }),
-        } satisfies BotSyncResult;
+        const ha = yield* summarize(state, true);
+        return { ...reply, ...(ha ? { ha } : {}) };
       }
 
       // compare / apply / review
-      let activeState = haState;
-      const nowIso = DateTime.formatIso(yield* DateTime.now);
-      if ("ha" in request && request.ha !== undefined) {
-        activeState = yield* reconcileHaWithPeer(
-          activeState,
-          request.ha,
-          nowIso,
-          "pendingRuns" in request ? request.pendingRuns : undefined,
-        );
-      } else {
-        activeState = { ...activeState, lastPeerContactAt: nowIso };
-        yield* saveState(activeState);
-      }
-
-      const replica = yield* openReplica(
-        approved.folder,
-        activeState.role === "primary",
-        Failover.reconcileModeForHa(activeState.role, activeState.diverged),
+      const claim = "ha" in request ? request.ha : undefined;
+      const state = yield* hear(
+        pairing,
+        claim,
+        "pendingRuns" in request ? request.pendingRuns : undefined,
       );
-      const botBusy = yield* replica.isBusy();
-      const result = yield* provideServices(
-        replica.receive(request, Failover.toHaSummary(activeState, botBusy)),
-      ).pipe(
+      // The peer planned the change for a role that one of the two no longer has.
+      if (
+        request.type === "apply" &&
+        claim !== undefined &&
+        state.role !== null &&
+        !Failover.sameClaim(state, claim)
+      ) {
+        return yield* new Refused({ cause: 409 });
+      }
+      const replica = yield* openReplica(pairing.folder, state);
+      const result = yield* provideServices(replica.receive(request, yield* summarize(state))).pipe(
         Effect.tapError((error) =>
           Effect.logWarning("Bot sync could not process peer changes", {
             reason: failureKind(error),
           }),
         ),
       );
-
       if (request.type === "apply") {
-        yield* saveState({
-          ...activeState,
-          lastPeerContactAt: nowIso,
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        yield* updateState(pairing, (current) => ({
+          ...current,
           lastSyncAt: nowIso,
           lastSyncError: null,
-        });
+        }));
       }
       return result;
     },
-    (effect, _caller, request) =>
-      request.type === "review"
-        ? effect.pipe(
-            reviewing.withPermitsIfAvailable(1),
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.fail(new Refused({ cause: 409 })),
-                onSome: Effect.succeed,
-              }),
-            ),
-          )
-        : request.type === "heartbeat" || request.type === "pair-back"
-          ? effect
-          : lock.withPermit(effect),
+    (effect, _caller, request) => {
+      switch (request.type) {
+        case "review":
+          return orBusy(reviewing)(effect);
+        case "heartbeat":
+        case "pair-back":
+          return effect;
+        case "compare":
+        case "apply":
+          return inTurn(effect);
+        case "handover":
+          return toTheEnd(lock.withPermit(effect));
+        case "pair-setup":
+        case "pair-remove":
+          return lock.withPermit(effect);
+      }
+    },
     Effect.mapError(refused),
   );
 
-  const runMonitorTick = Effect.fn("BotSync.monitorTick")(
-    function* () {
-      const approved = yield* readPolicy;
-      if (!approved) return;
-      const peer = peerOfPolicy(approved);
-      if (!peer) return;
+  /** Tells the peer who runs the bot as far as this machine knows, and hears the same from it. */
+  const checkPeer = Effect.fn("BotSync.checkPeer")(function* () {
+    const pairing = yield* readPolicy;
+    if (pairing === null) return;
+    const state = yield* updateState(pairing, (current) => current);
+    const ha = yield* summarize(state);
+    if (ha === undefined || !pairing.outbound.includes(pairing.peer)) return;
+    const answer = yield* postToPeer(
+      pairing.peer,
+      {
+        type: "heartbeat",
+        from: id,
+        to: pairing.peer,
+        folderId: Documents.digest(pairing.folder),
+        ha,
+        sentAt: DateTime.formatIso(yield* DateTime.now),
+        ...(state.role === "primary"
+          ? { pendingRuns: yield* provideServices(ScheduledSync.readBotPendingRuns(id)) }
+          : {}),
+      },
+      10,
+    ).pipe(Effect.option);
+    if (Option.isSome(answer)) {
+      yield* hear(pairing, answer.value.ha, answer.value.pendingRuns);
+    }
+  });
 
-      const nowMs = yield* Clock.currentTimeMillis;
-      let state = yield* loadOrInitHaState(approved);
-      if (!state) return;
+  const keepInSync = Effect.fn("BotSync.keepInSync")(function* () {
+    const pairing = yield* readPolicy;
+    if (pairing === null) return;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const state = yield* readState(pairing);
 
-      const replicaCheck = yield* openReplica(
-        approved.folder,
-        state.role === "primary",
-        Failover.reconcileModeForHa(state.role, state.diverged),
-      ).pipe(Effect.option);
-      const localBusy = Option.isSome(replicaCheck) ? yield* replicaCheck.value.isBusy() : false;
+    // After a takeover, the machine that lost the bot merges: its last sync tells what changed since.
+    const initiator = state.diverged ? "standby" : "primary";
+    const initiates =
+      pairing.outbound.includes(pairing.peer) &&
+      (pairing.inbound.length === 0 || state.role === null || state.role === initiator);
+    if (
+      initiates &&
+      (nowMs - (yield* Ref.get(lastFullSyncAttemptMs)) >= FULL_SYNC_INTERVAL_MS ||
+        state.diverged ||
+        state.lastSyncAt === null)
+    ) {
+      yield* Ref.set(lastFullSyncAttemptMs, nowMs);
+      yield* lock.withPermit(syncWithPeer(pairing));
+    }
 
-      // 1. Lightweight heartbeat (works even while the bot runs a turn).
-      const hasOutbound = approved.outbound.includes(peer);
-      const localHa = Failover.toHaSummary(state, localBusy);
-      if (hasOutbound && localHa !== undefined) {
-        const pendingRuns =
-          state.role === "primary"
-            ? yield* provideServices(ScheduledSync.readBotPendingRuns(id))
-            : undefined;
-        const hb = yield* postToPeer(
-          peer,
-          {
-            type: "heartbeat",
-            from: id,
-            to: peer,
-            folderId: Documents.digest(approved.folder),
-            ha: localHa,
-            sentAt: DateTime.formatIso(yield* DateTime.now),
-            ...(pendingRuns !== undefined ? { pendingRuns } : {}),
-          },
-          10,
-        ).pipe(Effect.result);
+    const { role, gitAheadCount, lastGitPushError } = yield* readState(pairing);
+    const pushIntervalMs =
+      (pairing.gitPushIntervalSeconds ?? Failover.DEFAULT_GIT_PUSH_INTERVAL_SECONDS) * 1_000;
+    if (
+      role !== "primary" ||
+      pairing.gitAutoPush === false ||
+      nowMs - (yield* Ref.get(lastGitPushAtMs)) < pushIntervalMs
+    ) {
+      return;
+    }
+    yield* Ref.set(lastGitPushAtMs, nowMs);
+    const pushed = yield* provideServices(GitSync.pushBotRepoIfAhead(pairing.folder));
+    if (pushed.status === "pushed") {
+      yield* Effect.logInfo("Bot repository pushed commits", { aheadCount: pushed.aheadCount });
+      yield* updateState(pairing, (current) => ({
+        ...current,
+        lastGitPushAt: pushed.at,
+        lastGitPushError: null,
+        gitAheadCount: 0,
+      }));
+    } else if (pushed.status === "error") {
+      yield* Effect.logWarning("Bot repository auto-push failed", { reason: pushed.error });
+      yield* updateState(pairing, (current) => ({
+        ...current,
+        lastGitPushError: pushed.error,
+        gitAheadCount: pushed.aheadCount,
+      }));
+    } else if (
+      pushed.status === "up-to-date" &&
+      (gitAheadCount !== 0 || lastGitPushError !== null)
+    ) {
+      yield* updateState(pairing, (current) => ({
+        ...current,
+        lastGitPushError: null,
+        gitAheadCount: 0,
+      }));
+    }
+  });
 
-        if (hb._tag === "Success") {
-          const nowIso = DateTime.formatIso(yield* DateTime.now);
-          if (hb.success.ha) {
-            state = yield* reconcileHaWithPeer(
-              state,
-              hb.success.ha,
-              nowIso,
-              hb.success.pendingRuns,
-            );
-          } else {
-            state = { ...state, lastPeerContactAt: nowIso };
-            yield* saveState(state);
-          }
-        }
-      }
-
-      // 2. Periodic full state sync (when outbound link exists and either primary, legacy sync, or unilateral initiator).
-      const shouldInitiateFullSync =
-        hasOutbound &&
-        (state.role === "primary" ||
-          state.role === null ||
-          approved.inbound.length === 0 ||
-          state.diverged);
-      const lastSyncAttempt = yield* Ref.get(lastFullSyncAttemptMs);
-      if (
-        shouldInitiateFullSync &&
-        (nowMs - lastSyncAttempt >= FULL_SYNC_INTERVAL_MS ||
-          state.diverged ||
-          state.lastSyncAt === null)
-      ) {
-        yield* Ref.set(lastFullSyncAttemptMs, nowMs);
-        state = yield* lock.withPermit(performFullSync(approved, peer, state));
-      }
-
-      // 3. Primary-only periodic git push of the bot repository.
-      if (state.role === "primary" && approved.gitAutoPush !== false) {
-        const pushIntervalMs =
-          (approved.gitPushIntervalSeconds ?? Failover.DEFAULT_GIT_PUSH_INTERVAL_SECONDS) * 1_000;
-        const prevPushMs = yield* Ref.get(lastGitPushAtMs);
-        if (nowMs - prevPushMs >= pushIntervalMs) {
-          yield* Ref.set(lastGitPushAtMs, nowMs);
-          const pushed = yield* provideServices(GitSync.pushBotRepoIfAhead(approved.folder));
-          if (pushed.status === "pushed") {
-            yield* Effect.logInfo("Bot repository pushed commits", {
-              aheadCount: pushed.aheadCount,
-            });
-            state = {
-              ...state,
-              lastGitPushAt: pushed.at,
-              lastGitPushError: null,
-              gitAheadCount: 0,
-            };
-            yield* saveState(state);
-          } else if (pushed.status === "up-to-date") {
-            if (state.gitAheadCount !== 0 || state.lastGitPushError !== null) {
-              state = { ...state, lastGitPushError: null, gitAheadCount: 0 };
-              yield* saveState(state);
-            }
-          } else if (pushed.status === "error") {
-            yield* Effect.logWarning("Bot repository auto-push failed", { reason: pushed.error });
-            state = {
-              ...state,
-              lastGitPushError: pushed.error,
-              gitAheadCount: pushed.aheadCount,
-            };
-            yield* saveState(state);
-          }
-        }
-      }
-    },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Bot sync monitor tick failed", { reason: failureKind(cause) }),
-    ),
-  );
+  const logged = <A, E>(step: Effect.Effect<A, E>) =>
+    step.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Bot sync monitor tick failed", { reason: failureKind(cause) }),
+      ),
+    );
+  const runMonitorTick = () => Effect.andThen(logged(checkPeer()), logged(keepInSync()));
 
   const getStatus = Effect.fn("BotSync.getStatus")(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
     const scheduledTaskCount = yield* provideServices(ScheduledSync.countBotScheduledTasks(id));
-    const approved = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
-    if (!approved) {
+    const pairing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
+    if (pairing === null) {
       return Failover.buildBotSyncStatus({
         environmentId: id,
         enabled: false,
@@ -1929,17 +1734,14 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         nowIso,
       });
     }
-    const state = yield* loadOrInitHaState(approved);
-    const peerLink = state
-      ? yield* links.get(state.peerEnvironmentId).pipe(Effect.orElseSucceed(Option.none))
-      : Option.none();
+    const peerLink = yield* links.get(pairing.peer).pipe(Effect.orElseSucceed(Option.none));
     return Failover.buildBotSyncStatus({
       environmentId: id,
       enabled: true,
       peerLabel: Option.isSome(peerLink) ? peerLink.value.label : null,
       skippedFiles: yield* Ref.get(skippedFiles),
-      state,
-      gitAutoPush: approved.gitAutoPush !== false,
+      state: yield* readState(pairing),
+      gitAutoPush: pairing.gitAutoPush !== false,
       scheduledTaskCount,
       nowMs,
       nowIso,
@@ -1979,8 +1781,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   });
 
   const listCandidates = Effect.fn("BotSync.listCandidates")(function* () {
-    const approved = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
-    const currentPeerId = approved ? peerOfPolicy(approved) : null;
+    const pairing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
     const all = yield* links.list.pipe(Effect.mapError(refused));
     const checked = yield* Effect.forEach(
       all,
@@ -2006,8 +1807,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       { concurrency: "unbounded" },
     );
     const candidates = [...checked].sort((left, right) => {
-      const leftCurrent = left.environmentId === currentPeerId ? 0 : 1;
-      const rightCurrent = right.environmentId === currentPeerId ? 0 : 1;
+      const leftCurrent = left.environmentId === pairing?.peer ? 0 : 1;
+      const rightCurrent = right.environmentId === pairing?.peer ? 0 : 1;
       if (leftCurrent !== rightCurrent) return leftCurrent - rightCurrent;
       if (left.eligible !== right.eligible) return left.eligible ? -1 : 1;
       return 0;
@@ -2066,22 +1867,9 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         gitAutoPush,
         gitPushIntervalSeconds,
       };
-      yield* writePolicy(nextPolicy);
-
-      const nowIso = DateTime.formatIso(yield* DateTime.now);
-      const nextState = Failover.initialHaState({
-        localId: id,
-        peerId: pairInput.peerEnvironmentId,
-        preferredPrimaryId,
-        nowIso,
-      });
-      yield* saveState(nextState);
-      yield* pauseLocalBotSchedules(nextState.role !== "primary");
-
+      yield* beginPair(nextPolicy, pairInput.peerEnvironmentId, preferredPrimaryId);
       // Run an immediate initial sync so both sides are warm right after pairing.
-      yield* performFullSync(nextPolicy, pairInput.peerEnvironmentId, nextState).pipe(
-        Effect.ignore,
-      );
+      yield* syncWithPeer({ ...nextPolicy, peer: pairInput.peerEnvironmentId }).pipe(Effect.ignore);
       return yield* getStatus();
     },
     (effect) => lock.withPermit(effect),
@@ -2090,16 +1878,15 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
   const unpair = Effect.fn("BotSync.unpair")(
     function* () {
-      const approved = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
-      const peer = approved ? peerOfPolicy(approved) : null;
-      if (peer && approved?.outbound.includes(peer)) {
-        yield* postToPeer(peer, { type: "pair-remove", from: id, to: peer }, 8).pipe(Effect.ignore);
+      const pairing = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
+      if (pairing?.outbound.includes(pairing.peer)) {
+        yield* postToPeer(
+          pairing.peer,
+          { type: "pair-remove", from: id, to: pairing.peer },
+          8,
+        ).pipe(Effect.ignore);
       }
-      if (yield* fs.exists(policyFile)) {
-        yield* fs.remove(policyFile).pipe(Effect.ignore);
-      }
-      yield* Failover.removeHaState(input.stateDir).pipe(Effect.provide(services));
-      yield* WorkSync.removePeerWorkSnapshots(input.stateDir).pipe(Effect.provide(services));
+      yield* forgetPair;
       return yield* getStatus();
     },
     (effect) => lock.withPermit(effect),
@@ -2108,71 +1895,91 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
   const failover = Effect.fn("BotSync.failover")(
     function* (actionInput: BotSyncFailoverInput) {
-      const approved = yield* readPolicy;
-      if (!approved) return yield* new Refused({ cause: "bot sync is not enabled" });
-      const state = yield* loadOrInitHaState(approved);
-      if (!state) return yield* new Refused({ cause: "bot sync has no paired peer" });
+      const pairing = yield* readPolicy;
+      if (pairing === null) return yield* new Refused({ cause: "bot sync is not enabled" });
+      const state = yield* readState(pairing);
       if (state.role === null) return yield* new Refused({ cause: NO_MAIN_MACHINE });
+      const askPeer = (
+        nextEpoch: number,
+        nextPrimaryEnvironmentId: EnvironmentId,
+        seconds: number,
+      ) =>
+        postToPeer(
+          pairing.peer,
+          {
+            type: "handover",
+            from: id,
+            to: pairing.peer,
+            folderId: Documents.digest(pairing.folder),
+            nextEpoch,
+            nextPrimaryEnvironmentId,
+          },
+          seconds,
+        );
 
       if (actionInput.action === "handover-to-peer") {
         if (state.role !== "primary") {
           return yield* new Refused({ cause: "this machine is already standby" });
         }
-        yield* executeHandoverToPeer(approved, state);
+        if (!pairing.outbound.includes(pairing.peer)) {
+          return yield* new Refused({ cause: "outbound peer link required for handover" });
+        }
+        const given = yield* lock.withPermit(
+          Effect.gen(function* () {
+            if ((yield* summarize(state))?.botBusy) return yield* new Refused({ cause: 409 });
+            return yield* stepDown(pairing, { by: "local", epoch: state.epoch + 1 });
+          }),
+        );
+        // The next heartbeat tells the peer the same, so the bot has a machine even without an answer.
+        yield* askPeer(given.epoch, pairing.peer, 15).pipe(Effect.ignore);
         return yield* getStatus();
       }
 
-      // action === "promote-local"
-      if (state.role === "primary") {
-        return yield* getStatus();
-      }
-      const peer = state.peerEnvironmentId;
-      const nextEpoch = state.epoch + 1;
-      let peerSteppedDown = false;
-      if (approved.outbound.includes(peer)) {
-        // Ask the peer to pause and step down cleanly first if reachable.
-        const stepDownAck = yield* postToPeer(
-          peer,
-          {
-            type: "handover",
-            from: id,
-            to: peer,
-            folderId: Documents.digest(approved.folder),
-            nextEpoch,
-            nextPrimaryEnvironmentId: id,
-          },
-          10,
-        ).pipe(Effect.result);
-        if (stepDownAck._tag === "Success" && stepDownAck.success.ha?.accepted === true) {
-          peerSteppedDown = true;
-          yield* performFullSync(approved, peer, state).pipe(Effect.ignore);
-        }
-      }
-      if (!peerSteppedDown && actionInput.force !== true) {
+      if (state.role === "primary") return yield* getStatus();
+      const forced = actionInput.force === true;
+      // Asked without `lock`, because the old primary syncs to this machine before it answers.
+      const answer = pairing.outbound.includes(pairing.peer)
+        ? yield* askPeer(state.epoch + 1, id, forced ? 10 : 60).pipe(Effect.option)
+        : Option.none<BotSyncResult>();
+      const told = Option.getOrUndefined(answer)?.ha;
+      const given = told?.primaryEnvironmentId === id;
+      if (!given && !forced) {
         return yield* new Refused({
           cause: "peer is unreachable; confirm forced takeover to promote locally",
         });
       }
-      const latestState = (yield* loadOrInitHaState(approved)) ?? state;
-      yield* promoteLocally(approved, latestState, nextEpoch);
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          const epoch = Math.max(state.epoch, told?.epoch ?? 0) + 1;
+          const taken = yield* changeRole(pairing, (current) =>
+            given
+              ? Failover.afterHearing(current, id, told)
+              : Failover.withClaim(current, id, {
+                  epoch,
+                  primaryEnvironmentId: id,
+                  diverged: true,
+                }),
+          );
+          if (given && taken.diverged) yield* syncWithPeer(pairing, "prefer-remote");
+        }),
+      );
       return yield* getStatus();
     },
-    (effect) => lock.withPermit(effect),
+    (effect) => toTheEnd(moves.withPermit(effect)),
     Effect.mapError(refused),
   );
 
   const syncNow = Effect.fn("BotSync.syncNow")(
     function* () {
-      const approved = yield* readPolicy;
-      if (!approved) return yield* new Refused({ cause: "bot sync is not enabled" });
-      const state = yield* loadOrInitHaState(approved);
-      if (!state) return yield* new Refused({ cause: "bot sync has no paired peer" });
-      if (state.role === null) return yield* new Refused({ cause: NO_MAIN_MACHINE });
-      const peer = state.peerEnvironmentId;
-      if (!approved.outbound.includes(peer)) {
+      const pairing = yield* readPolicy;
+      if (pairing === null) return yield* new Refused({ cause: "bot sync is not enabled" });
+      if ((yield* readState(pairing)).role === null) {
+        return yield* new Refused({ cause: NO_MAIN_MACHINE });
+      }
+      if (!pairing.outbound.includes(pairing.peer)) {
         return yield* new Refused({ cause: "sync must be initiated from the outbound peer" });
       }
-      yield* performFullSync(approved, peer, state);
+      yield* syncWithPeer(pairing);
       return yield* getStatus();
     },
     (effect) => lock.withPermit(effect),
@@ -2195,9 +2002,11 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         if (!existing) {
           yield* Effect.logInfo("Bot sync is not configured (bot-sync.jsonc absent)");
         }
-        yield* Effect.repeat(
-          runMonitorTick(),
-          Schedule.spaced(`${Failover.HEARTBEAT_INTERVAL_SECONDS} seconds`),
+        // Apart, so that a long sync does not keep the peer from hearing this machine.
+        const often = Schedule.spaced(`${Failover.HEARTBEAT_INTERVAL_SECONDS} seconds`);
+        yield* Effect.all(
+          [Effect.repeat(logged(checkPeer()), often), Effect.repeat(logged(keepInSync()), often)],
+          { concurrency: "unbounded" },
         );
       }),
     );

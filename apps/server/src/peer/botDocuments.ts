@@ -379,6 +379,8 @@ export function reconcile(
   base: Map<string, string>,
   blocked: Set<string>,
   mode: ReconcileMode = "three-way",
+  /** Whose version of a file that both changed stays in place. */
+  keep: "local" | "remote" = "remote",
 ) {
   const here = new Map(local.map((doc) => [doc.path, doc]));
   const there = new Map(remote.map((doc) => [doc.path, doc]));
@@ -428,16 +430,18 @@ export function reconcile(
       if (r) next.set(path, r.hash);
       continue;
     }
-    if (l && r && l.hash !== previous && r.hash !== previous && isProseDocument(path)) {
+    const bothChanged = l && r && l.hash !== previous && r.hash !== previous;
+    if (bothChanged && isProseDocument(path)) {
+      const lost = keep === "local" ? r : l;
       const copy: BotChange = {
-        path: `${path}.conflict-${l.hash}.txt`,
+        path: `${path}.conflict-${lost.hash}.txt`,
         expected: null,
-        text: l.text!,
+        text: lost.text!,
       };
       push.push(copy);
       pull.push(copy);
     }
-    if (r?.hash === previous || (!r && l?.hash !== previous)) {
+    if (r?.hash === previous || (!r && l?.hash !== previous) || (bothChanged && keep === "local")) {
       push.push({
         path,
         expected: r?.hash ?? null,
