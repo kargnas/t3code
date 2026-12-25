@@ -280,10 +280,9 @@ describe("Spec: Queue and Holds", () => {
     const t1 = Thread.ref("wake-after-switch");
     return story(
       Story.runningTurn(t1, "active"),
-      Story.when(
-        Thread.queue(t1, "on codex", { modelSelection: codexModel }),
-        Thread.queue(t1, "wake", providerWake),
-      ),
+      Story.when(Thread.queue(t1, "on codex", { modelSelection: codexModel })),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "wake", providerWake)),
       Story.emit(Provider.turnCompleted(t1)),
       Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
       Story.succeed(story.providers.claude.unloadThread),
@@ -296,7 +295,7 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnRunning(t1)),
       Story.projection(t1, (p) => assert.deepEqual(p.thread.modelSelection, codexModel)),
 
-      // Claude cannot take a message meant for the thread's provider, so it waits for the wake.
+      // The message belongs on the thread's provider, so it waits instead of cutting the wake off.
       Story.when(
         Thread.send(t1, "agent msg", {
           createdBy: "agent",

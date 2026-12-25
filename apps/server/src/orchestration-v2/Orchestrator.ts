@@ -9687,7 +9687,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.flatMap((adapter) => adapter.getCapabilities()),
             mapDispatchError(command),
           )).turns;
-        if (providerSwitchWaitsForTurn(turns)) {
+        // Only a wake runs on another provider than its thread, and a message must not cut it off.
+        if (
+          modelSelection.instanceId === projection.thread.modelSelection.instanceId ||
+          providerSwitchWaitsForTurn(turns)
+        ) {
           dispatchMode = { type: "queue_after_active" };
         }
       }
