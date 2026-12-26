@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- O_NOFOLLOW, O_NONBLOCK and link(2) are needed for safe, exclusive file installation.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -188,6 +189,28 @@ export async function checkDirectory(dir: string) {
     (await NodeFSP.realpath(dir)).normalize() !== dir.normalize()
   ) {
     throw new Error("Unsafe bot directory");
+  }
+}
+
+/** Whether the file exists. Fails for a link, which a write could follow out of the bot folder. */
+export async function checkFile(file: string): Promise<boolean> {
+  const stat = await NodeFSP.lstat(file).catch((error: unknown) => {
+    if (missing(error)) return null;
+    throw error;
+  });
+  if (stat !== null && (!stat.isFile() || stat.nlink !== 1)) throw new Error("Unsafe bot file");
+  return stat !== null;
+}
+
+/** Replaces a file in one step, also inside a `node:sqlite` transaction, which cannot wait. */
+export function writeAtomicallySync(filePath: string, contents: string, mode: number): void {
+  NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.tmp`;
+  try {
+    NodeFS.writeFileSync(tempPath, contents, { flag: "wx", mode, flush: true });
+    NodeFS.renameSync(tempPath, filePath);
+  } finally {
+    NodeFS.rmSync(tempPath, { force: true });
   }
 }
 

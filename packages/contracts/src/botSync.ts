@@ -76,6 +76,28 @@ export type BotChange = typeof BotChange.Type;
 
 export const BOT_SQLITE_PATH = "workspace/bot.sqlite";
 
+/**
+ * The line that starts a message with answers to the bot's questions, whose last line is the JSON.
+ * The bot's prompt hook looks for it anywhere in the prompt, since the server can put context
+ * before the message (`User message:`).
+ */
+export const BOT_ANSWERS_MARKER = "[t3-answers v1]";
+/** The reason a question that the user ignored is closed with, in the words of the bot's own hook. */
+export const BOT_QUESTION_IGNORED = "무시함";
+
+/** The bot's number for a question, or its name in a list that is kept in JSON only. */
+export const BotQuestionId = Schema.Union([Schema.String, Schema.Number]);
+export type BotQuestionId = typeof BotQuestionId.Type;
+
+const BotIgnoreQuestionFailure = Schema.Literals([
+  "already_closed",
+  "bot_folder_unavailable",
+  "question_list_unreadable",
+  "write_failed",
+  "running_machine_unreachable",
+  "running_machine_unknown",
+]);
+
 export const BotSqliteSnapshot = Schema.Struct({
   path: Schema.Literal(BOT_SQLITE_PATH),
   hash: BotDigest,
@@ -286,6 +308,11 @@ export const BotSyncRequest = Schema.Union([
   }),
   Schema.Struct({
     ...botAddresses,
+    type: Schema.Literal("ignore-question"),
+    questionId: BotQuestionId,
+  }),
+  Schema.Struct({
+    ...botAddresses,
     type: Schema.Literal("review"),
     folderId: BotDigest,
     key: BotDigest,
@@ -339,6 +366,8 @@ export const BotSyncResult = Schema.Struct({
   workSnapshot: Schema.optionalKey(Schema.NullOr(BotPeerWorkSnapshot)),
   ha: Schema.optionalKey(BotHaSummary),
   bidirectional: Schema.optionalKey(Schema.Boolean),
+  /** Why an `ignore-question` request left the question as it was. */
+  ignoreFailure: Schema.optionalKey(BotIgnoreQuestionFailure),
 });
 export type BotSyncResult = typeof BotSyncResult.Type;
 
@@ -437,6 +466,38 @@ export class BotCloseTodosError extends Schema.TaggedError<BotCloseTodosError>()
     }
   }
 }
+
+export const BotIgnoreQuestionInput = Schema.Struct({ questionId: BotQuestionId });
+export type BotIgnoreQuestionInput = typeof BotIgnoreQuestionInput.Type;
+
+export class BotIgnoreQuestionError extends Schema.TaggedError<BotIgnoreQuestionError>()(
+  "BotIgnoreQuestionError",
+  { reason: BotIgnoreQuestionFailure, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "already_closed":
+        return "The question was already answered or closed.";
+      case "bot_folder_unavailable":
+        return "Bot folder is unavailable.";
+      case "question_list_unreadable":
+        return "The bot's question list could not be read.";
+      case "write_failed":
+        return "Failed to update the bot's question list.";
+      case "running_machine_unreachable":
+        return "The machine that runs the bot did not take the change.";
+      case "running_machine_unknown":
+        return "It is not known yet which machine runs the bot.";
+    }
+  }
+}
+
+/** The bot's question list changed on the server outside a turn of the bot. */
+export const BotQuestionsChange = Schema.Struct({
+  /** A new number for each change, also after a restart of the server. */
+  revision: NonNegativeInt,
+});
+export type BotQuestionsChange = typeof BotQuestionsChange.Type;
 
 export const BotSetMessageReactionInput = Schema.Struct({
   threadId: ThreadId,

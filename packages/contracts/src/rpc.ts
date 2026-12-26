@@ -545,7 +545,10 @@ import {
   BotCloseTodosError,
   BotCloseTodosInput,
   BotCloseTodosResult,
+  BotIgnoreQuestionError,
+  BotIgnoreQuestionInput,
   BotMessageReactionError,
+  BotQuestionsChange,
   BotSetMessageReactionInput,
 } from "./botSync.ts";
 import { VcsError } from "./vcs.ts";
@@ -563,6 +566,8 @@ export const WS_METHODS = {
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
   botCloseTodos: "bot.closeTodos",
+  botIgnoreQuestion: "bot.ignoreQuestion",
+  botSubscribeQuestions: "bot.subscribeQuestions",
   botSetMessageReaction: "bot.setMessageReaction",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -1925,6 +1930,18 @@ const WsBotCloseTodosRpc = Rpc.make(WS_METHODS.botCloseTodos, {
   error: Schema.Union([BotCloseTodosError, EnvironmentAuthorizationError]),
 });
 
+const WsBotIgnoreQuestionRpc = Rpc.make(WS_METHODS.botIgnoreQuestion, {
+  payload: BotIgnoreQuestionInput,
+  error: Schema.Union([BotIgnoreQuestionError, EnvironmentAuthorizationError]),
+});
+
+const WsBotSubscribeQuestionsRpc = Rpc.make(WS_METHODS.botSubscribeQuestions, {
+  payload: Schema.Struct({}),
+  success: BotQuestionsChange,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsBotSetMessageReactionRpc = Rpc.make(WS_METHODS.botSetMessageReaction, {
   payload: BotSetMessageReactionInput,
   error: Schema.Union([BotMessageReactionError, EnvironmentAuthorizationError]),
@@ -3025,6 +3042,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsBotCloseTodosRpc,
+  WsBotIgnoreQuestionRpc,
+  WsBotSubscribeQuestionsRpc,
   WsBotSetMessageReactionRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,

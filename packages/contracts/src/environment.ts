@@ -286,6 +286,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   botTokenUsage: Schema.optionalKey(Schema.Boolean),
   /** Serves `bot.setMessageReaction` and keeps emoji reactions on the bot conversation's messages. */
   botMessageReactions: Schema.optionalKey(Schema.Boolean),
+  /** Serves `bot.ignoreQuestion` and tells about it through `bot.subscribeQuestions`. */
+  botQuestionIgnore: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.refreshThreadDeliveryStatus`, which classifies a thread's status labels again. */
   threadDeliveryStatusRefresh: Schema.optionalKey(Schema.Boolean),
   /** Follows the relay's signed mint key manifests; older servers trust only the key pinned at link. */

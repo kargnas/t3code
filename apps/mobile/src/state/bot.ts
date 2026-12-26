@@ -7,10 +7,12 @@ import {
   createPairedBotTokensSupportedAtom,
   createPairedBotWorkSourcesAtom,
 } from "@t3tools/client-runtime/state/bot";
+import { createBotQuestionIgnore } from "@t3tools/client-runtime/state/bot-work";
 
 import { environmentCatalog } from "../connection/catalog";
 import { botSync } from "./botSync";
 import { mobilePreferencesAtom } from "./preferences";
+import { projectEnvironment } from "./projects";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
 import * as Equal from "effect/Equal";
@@ -76,6 +78,13 @@ export const pairedBotWorkSourcesAtom = createPairedBotWorkSourcesAtom({
   quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
   descendantSubagentsAtom: environmentThreadShells.descendantSubagentsAtom,
   labelPrefix: "mobile",
+});
+
+/** Closes the bot's questions without an answer or a message, on machines that can. */
+export const botQuestionIgnore = createBotQuestionIgnore({
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
+  questionsLiveAtom: projectEnvironment.botQuestionsLive,
+  ignoreQuestion: projectEnvironment.ignoreBotQuestion,
 });
 
 /** True when the shown bot or any paired peer advertises token usage support. */

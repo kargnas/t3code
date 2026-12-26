@@ -11,10 +11,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { parse, type ParseError } from "jsonc-parser";
@@ -42,6 +44,7 @@ import * as Negotiation from "./BotNegotiation.ts";
 import * as Documents from "./botDocuments.ts";
 import * as Failover from "./botFailover.ts";
 import * as GitSync from "./botGitSync.ts";
+import * as QuestionStore from "./botQuestionStore.ts";
 import * as ScheduledSync from "./botScheduledSync.ts";
 import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
 import * as WorkSync from "./botWorkSync.ts";
@@ -62,6 +65,7 @@ import {
   BOT_SYNC_STATUS_ROUTE,
   BOT_SYNC_SYNC_NOW_ROUTE,
   BOT_SYNC_UNPAIR_ROUTE,
+  BotIgnoreQuestionError,
   BotSyncCandidatesResult,
   BotSyncFailoverInput,
   BotSyncPairInput,
@@ -69,9 +73,13 @@ import {
   BotSyncRequest,
   BotSyncResult,
   BotSyncStatus,
+  type BotChange,
   type BotHaSummary,
+  type BotIgnoreQuestionInput,
   type BotMessage,
   type BotProposal,
+  type BotQuestionId,
+  type BotQuestionsChange,
   type BotSyncedMessageReactions,
   type BotSyncSkippedFile,
 } from "@t3tools/contracts/botSync";
@@ -80,6 +88,7 @@ import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { PeerLinkError } from "@t3tools/contracts/peerLink";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
+  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   RUN_STOPPED_ON_STANDBY_REASON,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -132,6 +141,12 @@ export class BotSync extends Context.Service<
     readonly unpair: () => Effect.Effect<BotSyncStatus, Refused>;
     readonly failover: (input: BotSyncFailoverInput) => Effect.Effect<BotSyncStatus, Refused>;
     readonly syncNow: () => Effect.Effect<BotSyncStatus, Refused>;
+    /** Closes a question on the machine that runs the bot, without a message to the bot. */
+    readonly ignoreQuestion: (
+      input: BotIgnoreQuestionInput,
+    ) => Effect.Effect<void, BotIgnoreQuestionError>;
+    /** Later changes of this machine's question list that no turn of the bot made. */
+    readonly questionChanges: Stream.Stream<BotQuestionsChange>;
     readonly runMonitorTick: () => Effect.Effect<void>;
   }
 >()("t3/peer/BotSync") {}
@@ -151,6 +166,11 @@ const decodeFailoverInput = Schema.decodeUnknownEffect(BotSyncFailoverInput);
 const isLinkError = Schema.is(PeerLinkError);
 const isRefused = Schema.is(Refused);
 const refused = (cause: unknown): Refused => (isRefused(cause) ? cause : new Refused({ cause }));
+const isIgnoreQuestionError = Schema.is(BotIgnoreQuestionError);
+const notIgnored = (cause: unknown): BotIgnoreQuestionError =>
+  isIgnoreQuestionError(cause)
+    ? cause
+    : new BotIgnoreQuestionError({ reason: "write_failed", cause });
 
 const failureKind = (error: unknown): string => {
   if (isLinkError(error)) return error.reason;
@@ -290,6 +310,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   isPrimary?: boolean;
   reconcileMode?: Documents.ReconcileMode;
   skippedFiles?: Ref.Ref<readonly BotSyncSkippedFile[]>;
+  announceQuestions?: Effect.Effect<void>;
 }) {
   const { id, dir, root } = input;
   const localLabel = input.label ?? null;
@@ -513,6 +534,15 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       await Documents.saveBase(file, change(await Documents.loadBase(file)));
     });
 
+  const writeFiles = (changes: readonly BotChange[], write: () => Promise<void>) =>
+    fileOperation(write).pipe(
+      Effect.ensuring(
+        changes.some((change) => change.path === QuestionStore.QUESTIONS_FILE)
+          ? (input.announceQuestions ?? Effect.void)
+          : Effect.void,
+      ),
+    );
+
   const receive = Effect.fn("BotSync.receive")(function* (
     request: Extract<BotSyncRequest, { type: "compare" | "apply" | "review" }>,
     ha?: BotHaSummary,
@@ -583,7 +613,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           threadId,
           idle().pipe(
             Effect.andThen(
-              fileOperation(async () => {
+              writeFiles(request.changes, async () => {
                 if (request.changes.length > 0) {
                   await Documents.apply(root, dir, request.changes);
                 }
@@ -922,7 +952,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       threadId,
       (needsWrite ? idle() : checkFolder()).pipe(
         Effect.andThen(
-          fileOperation(async () => {
+          writeFiles(plan.pull, async () => {
             if (plan.pull.length > 0) {
               await Documents.apply(root, dir, plan.pull);
             }
@@ -1026,6 +1056,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   /** Held while the saved state is read and written back. */
   const stateLock = yield* Semaphore.make(1);
   const moves = yield* Semaphore.make(1);
+  /** Held while this machine gives the bot away, and while it closes a question. */
+  const handingOver = yield* Semaphore.make(1);
   const reviewing = yield* Semaphore.make(1);
   const settling = yield* Semaphore.make(1);
   const policyFile = path.join(input.stateDir, BotLease.BOT_SYNC_POLICY_FILE);
@@ -1043,6 +1075,13 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const startedAtMs = yield* Clock.currentTimeMillis;
   const lastFullSyncAttemptMs = yield* Ref.make(0);
   const skippedFiles = yield* Ref.make<readonly BotSyncSkippedFile[]>([]);
+  const questionsRevision = yield* Ref.make(startedAtMs);
+  // Each change makes a client read the whole list again, so a slow one needs only the newest.
+  const questionChanges = yield* PubSub.sliding<BotQuestionsChange>(1);
+  const announceQuestions = Ref.updateAndGet(questionsRevision, (revision) => revision + 1).pipe(
+    Effect.flatMap((revision) => PubSub.publish(questionChanges, { revision })),
+    Effect.asVoid,
+  );
   const lastGitPushAtMs = yield* Ref.make(0);
   const pendingPairHandshake = yield* Ref.make<{
     readonly peerId: EnvironmentId;
@@ -1234,6 +1273,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         isPrimary: role === "primary",
         reconcileMode: Failover.reconcileModeForHa(role, diverged),
         skippedFiles,
+        announceQuestions,
       }),
     );
   }, Effect.mapError(refused));
@@ -1422,6 +1462,10 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       ),
     );
 
+  /** Waits for a question that is being closed, so that the last sync brings it over. */
+  const whileHandingOver = <A, E, R>(move: Effect.Effect<A, E, R>) =>
+    handingOver.withPermit(whileMoving(move));
+
   const changeRole = Effect.fn("BotSync.changeRole")(function* (
     pairing: Pairing,
     change: (state: Failover.BotHaState) => Failover.BotHaState,
@@ -1546,7 +1590,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         diverged: !isInLine,
       }),
     );
-  }, whileMoving);
+  }, whileHandingOver);
 
   /** Saves a new pair and takes the role that it gives this machine. */
   const beginPair = Effect.fn("BotSync.beginPair")(function* (
@@ -1617,6 +1661,126 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     const waits = role === null ? pairing === null || id < pairing.peer : role === "primary";
     return yield* waits ? lock.withPermit(effect) : orBusy(lock)(effect);
   });
+
+  /** Waits for a move under way, after which another machine can run the bot. */
+  const onceMoved = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    moves.withPermit(handingOver.withPermit(effect));
+
+  const beginsSyncs = (pairing: Pairing, state: Failover.BotHaState) =>
+    Effect.map(Ref.get(unfinished), (left) => {
+      // After a takeover, the machine that lost the bot merges: its last sync tells what changed since.
+      const initiator = state.diverged ? "standby" : "primary";
+      return (
+        pairing.outbound.includes(pairing.peer) &&
+        (pairing.inbound.length === 0 ||
+          state.role === null ||
+          state.role === initiator ||
+          left !== null)
+      );
+    });
+
+  const logged = <A, E>(step: Effect.Effect<A, E>) =>
+    step.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Bot sync monitor tick failed", { reason: failureKind(cause) }),
+      ),
+    );
+
+  /** Brings a closed question to the other machine in the background, before the next round. */
+  const syncSoon = Effect.gen(function* () {
+    const pairing = yield* readPairing;
+    if (pairing === null) return;
+    const state = yield* readState(pairing);
+    // One that the last sync did not reach gets it in the next round.
+    if (state.lastSyncError !== null || !(yield* beginsSyncs(pairing, state))) return;
+    yield* syncWithPeer(pairing);
+  }).pipe(lock.withPermit, logged, Effect.forkIn(scope));
+
+  /** Whether an answer waits in the queue or in the running turn, where the bot may not have read it. */
+  const hasAnswerOnItsWay = Effect.fn("BotSync.hasAnswerOnItsWay")(function* (
+    questionId: BotQuestionId,
+  ) {
+    const shell = yield* store.getThreadShell(threadId);
+    if (shell === null || shell.deletedAt !== null) return false;
+    const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+    });
+    const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["user"],
+      messageRunIds: runs.map((run) => run.id),
+    });
+    return messages.some(({ text }) => QuestionStore.answersQuestion(text, questionId));
+  });
+
+  /** Closes a question in this machine's store. The caller waited for moves and has checked the role. */
+  const closeQuestion = Effect.fn("BotSync.closeQuestion")(function* (questionId: BotQuestionId) {
+    const root = yield* resolveBotRoot().pipe(
+      Effect.mapError(
+        (cause) => new BotIgnoreQuestionError({ reason: "bot_folder_unavailable", cause }),
+      ),
+    );
+    const now = yield* DateTime.now;
+    const wasOpen = yield* commands.withLock(
+      threadId,
+      Effect.gen(function* () {
+        if (yield* hasAnswerOnItsWay(questionId)) {
+          return yield* new BotIgnoreQuestionError({ reason: "already_closed" });
+        }
+        return yield* Effect.tryPromise({
+          try: () => QuestionStore.ignoreQuestion(root, questionId, now),
+          catch: notIgnored,
+        });
+      }),
+    );
+    yield* announceQuestions;
+    yield* syncSoon;
+    if (!wasOpen) return yield* new BotIgnoreQuestionError({ reason: "already_closed" });
+  }, Effect.mapError(notIgnored));
+
+  const ignoreQuestion = Effect.fn("BotSync.ignoreQuestion")(
+    function* ({ questionId }: BotIgnoreQuestionInput) {
+      const { role, peerConnection } = yield* getStatus();
+      // Hears who leads, and takes over an answer that waits on the peer. A silent peer is asked only
+      // when it may have taken the bot over.
+      if (
+        role === "primary" &&
+        (peerConnection === "connected" || (yield* lease.isOver(threadId)))
+      ) {
+        yield* logged(checkPeer());
+      }
+      const runsBot = yield* Effect.gen(function* () {
+        const pairing = yield* readPairing;
+        if (pairing === null || (yield* readState(pairing)).role !== "standby") {
+          if (yield* lease.isOver(threadId)) {
+            return yield* new BotIgnoreQuestionError({ reason: "running_machine_unknown" });
+          }
+          yield* closeQuestion(questionId);
+          return null;
+        }
+        // An answer sent to this machine waits here until the other one takes it over.
+        if (yield* hasAnswerOnItsWay(questionId)) {
+          return yield* new BotIgnoreQuestionError({ reason: "already_closed" });
+        }
+        return pairing.peer;
+      }).pipe(onceMoved);
+      if (runsBot === null) return;
+      const { ignoreFailure } = yield* postToPeer(
+        runsBot,
+        { type: "ignore-question", from: id, to: runsBot, questionId },
+        30,
+      ).pipe(
+        Effect.mapError(
+          (cause) => new BotIgnoreQuestionError({ reason: "running_machine_unreachable", cause }),
+        ),
+      );
+      yield* syncSoon;
+      if (ignoreFailure !== undefined) {
+        return yield* new BotIgnoreQuestionError({ reason: ignoreFailure });
+      }
+    },
+    toTheEnd,
+    Effect.mapError(notIgnored),
+  );
 
   const emptyReply = (to: EnvironmentId, folder: string): BotSyncResult => ({
     from: id,
@@ -1716,6 +1880,18 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         return { ...reply, ...(yield* report(state)) };
       }
 
+      if (request.type === "ignore-question") {
+        if ((yield* readState(pairing)).role === "standby") {
+          return yield* new Refused({ cause: 409 });
+        }
+        return yield* closeQuestion(request.questionId).pipe(
+          Effect.match({
+            onSuccess: () => reply,
+            onFailure: ({ reason }) => ({ ...reply, ignoreFailure: reason }),
+          }),
+        );
+      }
+
       // compare / apply / review
       const claim = "ha" in request ? request.ha : undefined;
       const state = yield* hear(pairing, claim ? { ha: claim } : {});
@@ -1758,6 +1934,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           return inTurn(effect);
         case "handover":
           return toTheEnd(lock.withPermit(effect));
+        case "ignore-question":
+          return toTheEnd(onceMoved(effect));
         case "pair-setup":
         case "pair-remove":
           return lock.withPermit(effect);
@@ -1811,18 +1989,12 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     const nowMs = yield* Clock.currentTimeMillis;
     const state = yield* readState(pairing);
 
-    // After a takeover, the machine that lost the bot merges: its last sync tells what changed since.
-    const initiator = state.diverged ? "standby" : "primary";
-    const goesOn = (yield* Ref.get(unfinished)) !== null;
-    const initiates =
-      pairing.outbound.includes(pairing.peer) &&
-      (pairing.inbound.length === 0 || state.role === null || state.role === initiator || goesOn);
     if (
-      initiates &&
+      (yield* beginsSyncs(pairing, state)) &&
       (nowMs - (yield* Ref.get(lastFullSyncAttemptMs)) >= FULL_SYNC_INTERVAL_MS ||
         state.diverged ||
         state.lastSyncAt === null ||
-        goesOn)
+        (yield* Ref.get(unfinished)) !== null)
     ) {
       yield* Ref.set(lastFullSyncAttemptMs, nowMs);
       yield* lock.withPermit(syncWithPeer(pairing));
@@ -1876,12 +2048,6 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     }
   });
 
-  const logged = <A, E>(step: Effect.Effect<A, E>) =>
-    step.pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Bot sync monitor tick failed", { reason: failureKind(cause) }),
-      ),
-    );
   const runMonitorTick = () => Effect.andThen(logged(checkPeer()), logged(keepInSync()));
 
   const getStatus = Effect.fn("BotSync.getStatus")(function* () {
@@ -2184,6 +2350,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     unpair,
     failover,
     syncNow,
+    ignoreQuestion,
+    questionChanges: Stream.fromPubSub(questionChanges),
     runMonitorTick,
   });
 });

@@ -30,6 +30,7 @@ import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -305,6 +306,14 @@ export function createProjectEnvironmentAtoms<R, E>(
       tag: WS_METHODS.botCloseTodos,
       scheduler: fileScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+    ignoreBotQuestion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bot:ignore-question",
+      tag: WS_METHODS.botIgnoreQuestion,
+    }),
+    botQuestionsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:bot:questions:live",
+      tag: WS_METHODS.botSubscribeQuestions,
     }),
     setBotMessageReaction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bot:set-message-reaction",

@@ -9,6 +9,7 @@ import {
   botQuestionDismissal,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
+  botQuestionIgnoreErrorText,
   botQuestionKey,
   botQuestionRows,
   botQuestionsByMessage,
@@ -16,13 +17,14 @@ import {
   botQuestionsWaiting,
   botTodoFileRevisionAtom,
   droppedBotAnswerKeys,
-  pendingBotQuestionDrafts,
   sendBotQuestionAnswers,
+  withBotQuestionDraft,
   withoutBotAnswersSent,
   type BotAnswerBatch,
   type BotQuestion,
   type BotQuestionDraft,
   type BotQuestionDrafts,
+  type BotQuestionIgnoreFailure,
 } from "@t3tools/client-runtime/state/bot-work";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -44,9 +46,11 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
+import { botQuestionIgnore } from "../../state/bot";
 import {
   useEnvironmentServerConfig,
   useQuietThreadShell,
@@ -73,6 +77,7 @@ import * as Atom from "effect/reactivity/Atom";
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];
 const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> = new Map();
 const NO_BOT_FILE_REVISION = Atom.make(0);
+const NO_BOT_QUESTIONS_CHANGE = Atom.make<number | null>(null);
 const NO_BOT_QUESTION_DRAFTS = Atom.make<BotQuestionDrafts>(new Map());
 const EMPTY_THREAD_HISTORY_ATOM = Atom.make<EnvironmentThreadState["history"]>(
   EMPTY_ENVIRONMENT_THREAD_STATE.history,
@@ -84,13 +89,15 @@ const QUESTION_ICON = {
   skipped: ["circle", "accent-icon-subtle"],
 } as const;
 
-/** The bot is the only writer of its folder's files, so they are read again when one of its runs ends. */
+/** The bot writes its folder's files in its runs, so they are read again when one of them ends. */
 export function useBotFolderFile(
   environmentId: EnvironmentId | null,
   botShell: EnvironmentThreadShell | null,
   relativePath: string,
   /** The bot thread's live item count, while the file is read again at each step. */
   steps?: number | null,
+  /** The server's last change to the file outside a run. */
+  changed?: number | null,
 ) {
   const botFolder = useEnvironmentServerConfig(environmentId)?.bot?.workspaceRoot ?? null;
   // A run that starts has no end yet, and keeps the last one.
@@ -107,6 +114,7 @@ export function useBotFolderFile(
   const revision = botQuestionsFileRevision(
     revisionState.environmentId === environmentId ? revisionState.revision : runEndedAt,
     steps ?? null,
+    changed ?? null,
   );
   const localRevision = useAtomValue(
     environmentId === null ? NO_BOT_FILE_REVISION : botTodoFileRevisionAtom(environmentId),
@@ -140,7 +148,10 @@ function useBotQuestionGroups(
       ? scopeThreadRef(environmentId, botShell.id)
       : null,
   );
-  const file = useBotFolderFile(environmentId, botShell, BOT_QUESTIONS_FILE, steps);
+  const changed = useAtomValue(
+    environmentId === null ? NO_BOT_QUESTIONS_CHANGE : botQuestionIgnore.changedAtom(environmentId),
+  );
+  const file = useBotFolderFile(environmentId, botShell, BOT_QUESTIONS_FILE, steps, changed);
   const fileData = file.data;
   const groups = useMemo(
     () => (fileData === null ? null : botQuestionGroupsOf(fileData)),
@@ -208,6 +219,7 @@ export function useBotQuestionAnswers(input: {
   const gt = useGT();
   const messages = useMessages();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canIgnore = useAtomValue(botQuestionIgnore.canIgnoreAtom(environmentId));
   const drafts = useAtomValue(botQuestionDraftsAtom(environmentId));
   const registry = useContext(RegistryContext);
   const setDrafts = useAtomSet(botQuestionDraftsAtom(environmentId));
@@ -254,17 +266,21 @@ export function useBotQuestionAnswers(input: {
     disabled: !canOperate || botShell === null || sending,
     canSend: canOperate && botShell !== null && answers.length > 0 && !sending,
     editDraft: (question: BotQuestion, change: BotQuestionDraft) =>
-      setDrafts((current) => {
-        const key = botQuestionKey(question);
-        return pendingBotQuestionDrafts(current, pending).set(key, {
-          ...current.get(key),
-          ...change,
-        });
-      }),
+      setDrafts((current) => withBotQuestionDraft(current, pending, question, change)),
     unlock,
     send: () => send(answers),
     decline: (question: BotQuestion) => send([{ question, declined: true }]),
-    ignore: (question: BotQuestion) => send([{ question, ignored: true }]),
+    canIgnore,
+    ignore: (question: BotQuestion) =>
+      void Dialog.confirm({
+        title: gt`Ignore question #${{ id: botQuestionKey(question) }}?`,
+        message: gt`It leaves the question list without an answer, and the bot gets no message. Nothing is approved or declined.`,
+        confirmText: gt({ context: "ignore a bot question" })`Ignore`,
+        onConfirm: () => {
+          Keyboard.dismiss();
+          void botQuestionIgnore.ignore(registry, environmentId, question);
+        },
+      }),
   };
 }
 
@@ -563,14 +579,16 @@ export function PendingBotQuestionRow(props: {
                 onPress={() => onChange({ skipped: true })}
               />
               <View className="max-w-full flex-row flex-wrap justify-end gap-y-1">
-                <Button
-                  tone="text"
-                  label={gt({ context: "ignore a bot question" })`Ignore`}
-                  accessibilityLabel={gt`Ignore question #${{ id: key }}`}
-                  accessibilityHint={gt`Closes the question without an answer. Nothing is approved or declined, and the bot will not ask it again.`}
-                  disabled={disabled}
-                  onPress={() => void answers.ignore(question)}
-                />
+                {answers.canIgnore ? (
+                  <Button
+                    tone="text"
+                    label={gt({ context: "ignore a bot question" })`Ignore`}
+                    accessibilityLabel={gt`Ignore question #${{ id: key }}`}
+                    accessibilityHint={gt`Takes the question off the list without an answer. The bot gets no message.`}
+                    disabled={disabled}
+                    onPress={() => answers.ignore(question)}
+                  />
+                ) : null}
                 <Button
                   tone="text"
                   label={gt({ context: "decline a bot question" })`Decline`}
@@ -581,9 +599,35 @@ export function PendingBotQuestionRow(props: {
                 />
               </View>
             </View>
+            {draft?.ignoreFailure === undefined ? null : (
+              <IgnoreError failure={draft.ignoreFailure} />
+            )}
           </>
         )}
       </View>
+    </View>
+  );
+}
+
+function IgnoreError({ failure }: { readonly failure: BotQuestionIgnoreFailure }) {
+  const messages = useMessages();
+  const text = botQuestionIgnoreErrorText(failure, messages);
+  return (
+    <View
+      accessible
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+      accessibilityLabel={text}
+      className="flex-row items-start gap-2"
+    >
+      <SymbolView
+        name="exclamationmark.circle"
+        size={14}
+        tintColorClassName="accent-danger-foreground"
+      />
+      <Text textRole="label" className="min-w-0 flex-1 text-danger-foreground">
+        {text}
+      </Text>
     </View>
   );
 }

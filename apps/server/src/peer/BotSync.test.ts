@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -55,6 +56,7 @@ import {
   BOT_SYNC_ROUTE,
   BOT_SYNC_STATUS_ROUTE,
   BotSyncPeerWorkResponse,
+  type BotQuestionId,
   type BotSyncResult,
 } from "@t3tools/contracts/botSync";
 import {
@@ -393,6 +395,36 @@ const openPair = Effect.fn("test.openPair")(function* (
     const isActive = (run: { readonly status: string }) =>
       run.status === "running" || run.status === "waiting";
     let written = 0;
+    const messageEvent = (
+      run: OrchestrationV2Run,
+      text: string,
+      message: Partial<OrchestrationV2ConversationMessage> = {},
+    ): OrchestrationV2DomainEvent => {
+      const at = time.now();
+      const messageId = message.id ?? run.userMessageId;
+      return {
+        id: EventId.make(`written:${messageId}`),
+        type: "message.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: at,
+        payload: {
+          id: messageId,
+          threadId,
+          runId: run.id,
+          nodeId: null,
+          role: "user",
+          text,
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: at,
+          updatedAt: at,
+          ...message,
+        },
+      };
+    };
     const addRun = Effect.fnUntraced(function* (
       text: string,
       over: Parameters<typeof makeRun>[3] = {},
@@ -408,28 +440,7 @@ const openPair = Effect.fn("test.openPair")(function* (
       yield* sink.write({
         events: [
           runEvent(`run:${id}:${written}`, "run.created", run),
-          {
-            id: EventId.make(`message:${id}:${written}`),
-            type: "message.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: at,
-            payload: {
-              id: run.userMessageId,
-              threadId,
-              runId: run.id,
-              nodeId: null,
-              role: "user",
-              text,
-              attachments: [],
-              streaming: false,
-              createdBy: "user",
-              creationSource: "web",
-              createdAt: at,
-              updatedAt: at,
-              ...message,
-            },
-          },
+          messageEvent(run, text, message),
         ],
       });
       return run;
@@ -636,6 +647,10 @@ const openPair = Effect.fn("test.openPair")(function* (
       stopped,
       hasProcess,
       addRun,
+      steer: (run: OrchestrationV2Run, text: string) =>
+        sink.write({
+          events: [messageEvent(run, text, { id: MessageId.make(`steer:${run.id}`) })],
+        }),
       endRun,
       turns,
       sent: () => [...sent.values()],
@@ -657,6 +672,10 @@ const openPair = Effect.fn("test.openPair")(function* (
       move: (input: Parameters<typeof service.failover>[0]) =>
         call((current) => current.failover(input)),
       syncNow: call((current) => current.syncNow()),
+      ignore: (questionId: BotQuestionId) =>
+        call((current) => current.ignoreQuestion({ questionId })),
+      /** The next change of the question list that clients of the machine hear of. */
+      questionsChange: Effect.suspend(() => Stream.runHead(service.questionChanges)),
       unpair: call((current) => current.unpair()),
       pairWith: (peerEnvironmentId: EnvironmentId, preferredPrimaryId: EnvironmentId = id) =>
         call((current) => current.pair({ peerEnvironmentId, preferredPrimaryId })),
@@ -2155,6 +2174,279 @@ it.live("a backup without a link to the main machine can end the pair too", () =
   }).pipe(Effect.provide(layerPair)),
 );
 
+type QuestionHost = { readonly bot: { readonly file: (name: string) => string } };
+const listedQuestion = (id: BotQuestionId, over: Record<string, unknown> = {}) => ({
+  id,
+  text: `Question ${id}`,
+  options: ["Yes", "No"],
+  recommended: "Yes",
+  reason: null,
+  status: "pending",
+  answer: null,
+  askedAt: "2026-12-20T01:00:00.000Z",
+  resolvedAt: null,
+  closeReason: null,
+  ...over,
+});
+const IGNORED = { stored: "cancelled: 무시함", listed: "cancelled: 무시함" };
+const PENDING = { stored: "pending", listed: "pending" };
+
+/** The bot's store with three open questions, and the list that clients read. */
+const askQuestions = Effect.fn("test.askQuestions")(function* ({ bot }: QuestionHost) {
+  yield* Effect.promise(async () => {
+    await NodeFSP.mkdir(bot.file("workspace"), { recursive: true });
+    const db = new NodeSqlite.DatabaseSync(bot.file(BOT_SQLITE_PATH));
+    db.exec(`PRAGMA journal_mode = WAL;
+      CREATE TABLE questions (
+        id INTEGER PRIMARY KEY, todo_id TEXT, text TEXT NOT NULL, options TEXT NOT NULL,
+        recommended TEXT, reason TEXT, asked_at TEXT NOT NULL, answer TEXT, answered_at TEXT,
+        cancelled_at TEXT, close_reason TEXT
+      ) STRICT;`);
+    const ask = db.prepare(
+      "INSERT INTO questions (id, text, options, recommended, asked_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    const questions = [1, 2, 3].map((id) => listedQuestion(id));
+    for (const { id, text, options, recommended, askedAt } of questions) {
+      ask.run(id, text, JSON.stringify(options), recommended, askedAt);
+    }
+    db.close();
+    await NodeFSP.writeFile(bot.file("QUESTIONS.json"), JSON.stringify({ version: 1, questions }));
+  });
+});
+
+const changeStore = ({ bot }: QuestionHost, sql: string) =>
+  Effect.sync(() => {
+    const db = new NodeSqlite.DatabaseSync(bot.file(BOT_SQLITE_PATH));
+    db.exec(sql);
+    db.close();
+  });
+
+const storedQuestion = ({ bot }: QuestionHost, id: number) =>
+  Effect.sync(() => {
+    const db = new NodeSqlite.DatabaseSync(bot.file(BOT_SQLITE_PATH), { readOnly: true });
+    const row = db.prepare("SELECT * FROM questions WHERE id = ?").get(id)!;
+    db.close();
+    if (row.cancelled_at !== null) return `cancelled: ${row.close_reason}`;
+    return row.answer === null ? "pending" : `answered: ${row.answer}`;
+  });
+
+const questionOn = Effect.fn("test.questionOn")(function* (host: QuestionHost, id: number) {
+  const list = decodeJson(
+    yield* Effect.promise(() => NodeFSP.readFile(host.bot.file("QUESTIONS.json"), "utf8")),
+  ) as { readonly questions: ReadonlyArray<ReturnType<typeof listedQuestion>> };
+  const { status, answer, closeReason } = list.questions.find((item) => item.id === id)!;
+  return {
+    stored: yield* storedQuestion(host, id),
+    listed: status === "pending" ? status : `${status}: ${closeReason ?? answer}`,
+  };
+});
+
+it.live.each([
+  { on: "main", links: "both" },
+  { on: "backup", links: "both" },
+  { on: "backup", links: "b-to-a" },
+] as const)(
+  "a question ignored on the $on machine closes where the bot runs, with no message, links $links",
+  ({ on, links }) =>
+    Effect.gen(function* () {
+      const { a: main, b: backup, settle } = yield* openPair({ links });
+      yield* askQuestions(main);
+      yield* settle(1);
+      yield* main.addRun("Long work", { status: "running" });
+      const synced = yield* Deferred.make<void>();
+      main.before.compare = Deferred.await(synced);
+      backup.before.compare = Deferred.await(synced);
+      const [mainChange, backupChange] = yield* Effect.forEach([main, backup], (host) =>
+        Effect.forkChild(host.questionsChange, { startImmediately: true }),
+      );
+      const host = on === "main" ? main : backup;
+
+      yield* host.ignore(1);
+      expect(yield* questionOn(main, 1)).toEqual(IGNORED);
+      expect(yield* questionOn(main, 2)).toEqual(PENDING);
+      expect(Option.isSome(yield* Fiber.join(mainChange!))).toBe(true);
+      // The sync that brings it over hangs, and the next question does not wait for it.
+      yield* host.ignore(3);
+      expect(yield* questionOn(main, 3)).toEqual(IGNORED);
+      expect(yield* questionOn(backup, 1)).toEqual(PENDING);
+
+      yield* Deferred.succeed(synced, undefined);
+      expect(Option.isSome(yield* Fiber.join(backupChange!))).toBe(true);
+      yield* (links === "both" ? main : backup).syncNow;
+      for (const id of [1, 3]) expect(yield* questionOn(backup, id)).toEqual(IGNORED);
+      expect(yield* questionOn(backup, 2)).toEqual(PENDING);
+      expect((yield* Effect.flip(host.ignore("1"))).reason).toBe("already_closed");
+      expect(yield* main.turns).toEqual(["Long work: running"]);
+      expect(yield* backup.turns).toEqual([]);
+    }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a question that was answered or closed first keeps its result", () =>
+  Effect.gen(function* () {
+    const { a: main } = yield* openPair();
+    yield* askQuestions(main);
+    // The list of the clients still shows both.
+    yield* changeStore(
+      main,
+      `UPDATE questions SET answer = 'Yes', answered_at = '${DateTime.formatIso(yield* DateTime.now)}' WHERE id = 1;
+       UPDATE questions SET close_reason = 'Not needed', cancelled_at = '${DateTime.formatIso(yield* DateTime.now)}' WHERE id = 2;`,
+    );
+    const change = yield* Effect.forkChild(main.questionsChange, { startImmediately: true });
+    for (const id of [1, 2]) {
+      expect((yield* Effect.flip(main.ignore(id))).reason).toBe("already_closed");
+    }
+    expect(Option.isSome(yield* Fiber.join(change))).toBe(true);
+    expect(yield* questionOn(main, 1)).toEqual({
+      stored: "answered: Yes",
+      listed: "answered: Yes",
+    });
+    expect(yield* questionOn(main, 2)).toEqual({
+      stored: "cancelled: Not needed",
+      listed: "cancelled: Not needed",
+    });
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live.each(["in the queue", "in the running turn", "on the backup"] as const)(
+  "an answer that waits %s wins over ignoring its question",
+  (where) =>
+    Effect.gen(function* () {
+      const { a: main, b: backup } = yield* openPair();
+      yield* askQuestions(main);
+      const answer = '[t3-answers v1]\n- Question 1 → Yes\n{"answers":[{"id":1,"answer":"Yes"}]}';
+      const turn = yield* main.addRun("Long work", { status: "running" });
+      if (where === "in the running turn") yield* main.steer(turn, answer);
+      else {
+        yield* (where === "in the queue" ? main : backup).addRun(answer, { status: "queued" });
+      }
+      for (const host of where === "on the backup" ? [backup, main] : [main]) {
+        expect((yield* Effect.flip(host.ignore(1))).reason).toBe("already_closed");
+      }
+      expect(yield* questionOn(main, 1)).toEqual(PENDING);
+      yield* main.ignore("2");
+      expect(yield* questionOn(main, 2)).toEqual(IGNORED);
+    }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a question stays open when the change does not reach the store of the bot", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { a: main, b: backup, settle } = yield* openPair();
+    yield* askQuestions(main);
+    yield* settle(1);
+
+    yield* main.setPluggedIn(false);
+    expect((yield* Effect.flip(backup.ignore(1))).reason).toBe("running_machine_unreachable");
+    yield* main.setPluggedIn(true);
+    for (const host of [main, backup]) expect(yield* questionOn(host, 1)).toEqual(PENDING);
+
+    yield* main.remove("QUESTIONS.json");
+    yield* fs.makeDirectory(main.bot.file("QUESTIONS.json"));
+    expect((yield* Effect.flip(backup.ignore(1))).reason).toBe("write_failed");
+    expect(yield* storedQuestion(main, 1)).toBe("pending");
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a machine that starts asks who runs the bot before it closes a question", () =>
+  Effect.gen(function* () {
+    const { a: main, b: backup, roles, time, settle } = yield* openPair();
+    yield* askQuestions(main);
+    yield* settle(1);
+
+    // The backup took over while the main machine was off.
+    yield* main.setPluggedIn(false);
+    yield* backup.move(takeOver);
+    yield* main.setPluggedIn(true);
+    yield* main.restart;
+    yield* main.ignore(1);
+    expect(yield* roles).toEqual(["standby", "primary"]);
+    expect(yield* questionOn(backup, 1)).toEqual(IGNORED);
+    yield* settle();
+
+    // Nobody answers: after a minute it goes on with what it knows.
+    yield* main.setPluggedIn(false);
+    yield* backup.restart;
+    expect((yield* Effect.flip(backup.ignore(2))).reason).toBe("running_machine_unknown");
+    expect(yield* questionOn(backup, 2)).toEqual(PENDING);
+    yield* time.advance(60_000);
+    yield* backup.ignore(2);
+    expect(yield* questionOn(backup, 2)).toEqual(IGNORED);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a question ignored while the bot moves closes on the machine that then runs it", () =>
+  Effect.gen(function* () {
+    const { a: old, b: next, roles, settle } = yield* openPair();
+    yield* askQuestions(old);
+    yield* settle(1);
+    const lastSync = yield* Deferred.make<void>();
+    const goOn = yield* Deferred.make<void>();
+    next.before.compare = Effect.andThen(
+      Deferred.succeed(lastSync, undefined),
+      Deferred.await(goOn),
+    );
+    const move = yield* Effect.forkChild(next.move(runHere));
+    yield* Deferred.await(lastSync);
+    const asked = yield* Deferred.make<void>();
+    next.before.heartbeat = Effect.asVoid(Deferred.succeed(asked, undefined));
+    const ignoring = yield* Effect.forEach([next.ignore(1), old.ignore(2)], (ignore) =>
+      Effect.forkChild(ignore, { startImmediately: true }),
+    );
+    yield* Deferred.await(asked);
+    yield* Deferred.succeed(goOn, undefined);
+    yield* Fiber.join(move);
+    yield* Effect.forEach(ignoring, Fiber.join);
+    expect(yield* roles).toEqual(["standby", "primary"]);
+    yield* settle(1);
+    for (const host of [old, next]) {
+      expect(yield* questionOn(host, 1)).toEqual(IGNORED);
+      expect(yield* questionOn(host, 2)).toEqual(IGNORED);
+    }
+
+    // The machine that was asked gives the bot away before it gets to the question.
+    next.before["ignore-question"] = next.move(moveToBackup).pipe(Effect.asVoid);
+    expect((yield* Effect.flip(old.ignore(3))).reason).toBe("running_machine_unreachable");
+    expect(yield* questionOn(old, 3)).toEqual(PENDING);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a bot that keeps its questions in JSON only has them ignored there", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { a: host } = yield* openPair({ paired: false });
+    const reasonOf = (id: BotQuestionId) =>
+      Effect.map(Effect.flip(host.ignore(id)), ({ reason }) => reason);
+    expect(yield* reasonOf(1)).toBe("already_closed");
+
+    const answered = listedQuestion("answered", { status: "answered", answer: "Yes" });
+    const open = listedQuestion("open", { messageToolUseId: "tool-1" });
+    yield* host.write(
+      "QUESTIONS.json",
+      JSON.stringify({ version: 1, note: "kept", questions: [answered, open] }),
+    );
+    yield* host.ignore("open");
+    expect(yield* reasonOf("answered")).toBe("already_closed");
+    expect(decodeJson(yield* host.read("QUESTIONS.json"))).toEqual({
+      version: 1,
+      note: "kept",
+      questions: [
+        answered,
+        {
+          ...open,
+          status: "cancelled",
+          resolvedAt: expect.any(String),
+          closeReason: "무시함",
+        },
+      ],
+    });
+
+    yield* host.write("QUESTIONS.json", JSON.stringify({ version: 2, questions: [open] }));
+    expect(yield* reasonOf("open")).toBe("question_list_unreadable");
+    yield* fs.remove(host.bot.root, { recursive: true });
+    expect(yield* reasonOf("open")).toBe("bot_folder_unavailable");
+  }).pipe(Effect.provide(layerPair)),
+);
+
 it.live("a machine that was asked to pair, but not in the end, turns its routines on again", () =>
   Effect.gen(function* () {
     const { a: main, b: asked, settle } = yield* openPair({ paired: false });
@@ -2308,6 +2600,8 @@ it.live(
           unpair: () => serviceA.unpair(),
           failover: (input) => serviceA.failover(input),
           syncNow: () => serviceA.syncNow(),
+          ignoreQuestion: (input) => serviceA.ignoreQuestion(input),
+          questionChanges: serviceA.questionChanges,
           runMonitorTick: () => serviceA.runMonitorTick(),
         }),
       );

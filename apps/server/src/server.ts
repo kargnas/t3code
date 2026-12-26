@@ -1061,20 +1061,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
-    BotSync.route.pipe(
-      Layer.provide(
-        BotSync.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              RuntimeLayer.layerEventSink,
-              ProjectionStoreV2.layer,
-              ThreadCommandExecutor.layer,
-              BotLease.layer,
-            ),
-          ),
-        ),
-      ),
-    ),
+    BotSync.route,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
@@ -1111,6 +1098,19 @@ const layerMakeRoutes = Layer.mergeAll(
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
   ProviderAutoUpdate.layer,
 ).pipe(
+  // One lock and one monitor for the machine that this one is paired with and for the WebSocket.
+  Layer.provide(
+    BotSync.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          RuntimeLayer.layerEventSink,
+          ProjectionStoreV2.layer,
+          ThreadCommandExecutor.layer,
+          BotLease.layer,
+        ),
+      ),
+    ),
+  ),
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),

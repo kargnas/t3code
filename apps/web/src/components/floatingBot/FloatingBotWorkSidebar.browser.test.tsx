@@ -29,6 +29,7 @@ import {
 } from "~/floatingBotStore";
 import {
   botMachinesAtom,
+  botQuestionIgnore,
   botTargetAtom,
   botWorkspaceRootAtom,
   connectedEnvironmentIdsAtom,
@@ -54,11 +55,12 @@ import {
 } from "~/state/threads";
 import { fakeTimers, render, stubGlobal } from "../../../test/render";
 import { BotWorkSidebar } from "../BotWorkSidebar";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { toastManager } from "../ui/toast";
 import { FloatingBotWorkSidebar } from "./FloatingBotWorkSidebar";
 import { AuthStandardClientScopes, type AuthSessionState } from "@t3tools/contracts/auth";
-import { BotCloseTodosError } from "@t3tools/contracts/botSync";
+import { BotCloseTodosError, BotIgnoreQuestionError } from "@t3tools/contracts/botSync";
 import {
   botThreadId,
   EnvironmentId,
@@ -610,6 +612,9 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
     .mockImplementation(
       (_reg, args) => Effect.succeed({ closedIds: [...args.input.todoIds] }) as never,
     );
+  const ignoreQuestionSpy = vi
+    .spyOn(projectEnvironment.ignoreBotQuestion, "run")
+    .mockReturnValue(Effect.void as never);
   const startTurnSpy = vi.spyOn(threadEnvironment.startTurn, "run");
   const editQueuedRunSpy = vi.spyOn(threadEnvironment.editQueuedRun, "run");
 
@@ -628,6 +633,7 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
         { environmentId: ENVIRONMENT_ID, state: null, paired: false, selectable: true },
       ]),
       seed(botWorkspaceRootAtom(ENVIRONMENT_ID), "/Users/dev/.t3/bot"),
+      seed(botQuestionIgnore.canIgnoreAtom(ENVIRONMENT_ID), true),
       seed(connectedEnvironmentIdsAtom, new Set([ENVIRONMENT_ID])),
       seed(pairedBotPeersAtom(target), [
         { environmentId: ENVIRONMENT_ID, threadId: BOT_THREAD_ID, peerLabel: "mbp-m3" },
@@ -697,6 +703,7 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
     registry,
     botRef,
     closeBotTodosSpy,
+    ignoreQuestionSpy,
     startTurnSpy,
     editQueuedRunSpy,
     [Symbol.dispose]() {
@@ -973,6 +980,71 @@ it("opens the links of a question without answering it", async () => {
     `- ${text} → ${draft}\n`,
   );
   expect(hrefs()).toContain("https://example.com/draft");
+});
+
+it("takes a question off the list after asking, without a message, and brings it back when that fails", async () => {
+  using fixture = createSeededRegistry();
+  fixture.startTurnSpy.mockReturnValue(Effect.succeed({ sequence: 1 }));
+  fixture.ignoreQuestionSpy.mockReturnValueOnce(
+    Effect.fail(new BotIgnoreQuestionError({ reason: "running_machine_unreachable" })) as never,
+  );
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <div className="flex h-[560px] w-[340px] p-2">
+        <FloatingBotWorkSidebar
+          open
+          target={fixture.botRef}
+          layoutMode="wide"
+          onCloseSidebar={vi.fn()}
+          onOpenMain={vi.fn()}
+          onCloseBot={vi.fn()}
+          onJumpToMessage={vi.fn()}
+          onFocusComposer={vi.fn()}
+          onError={vi.fn()}
+        />
+      </div>
+      <ConfirmDialogHost />
+    </RegistryContext>,
+  );
+  const badged = screen.getByRole("tab", { name: /Questions · 1/ });
+  await userEvent.click(badged);
+  const picked = screen.getByRole("radio", { name: /720px/ });
+  const typed = screen.getByRole("textbox", { name: "Your own answer" });
+  await userEvent.click(picked);
+  await userEvent.fill(typed, "680px");
+
+  const dialog = page.getByRole("alertdialog", { name: "Ignore question #1?" });
+  const pressIgnore = async (answer: "Cancel" | "Confirm") => {
+    await userEvent.click(screen.getByRole("button", { name: "Ignore", exact: true }));
+    expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+    await expect.element(dialog.getByText(/the bot gets no message/)).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: answer }));
+    await expect.element(dialog).not.toBeInTheDocument();
+  };
+
+  await pressIgnore("Cancel");
+  await expect.element(typed).toHaveValue("680px");
+  expect(fixture.ignoreQuestionSpy).not.toHaveBeenCalled();
+
+  await pressIgnore("Confirm");
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent(
+      "Could not ignore the question. The machine that runs the bot did not answer. Check that it is on and up to date, and that both machines are linked to each other.",
+    );
+  await expect.element(badged).toBeVisible();
+  await expect.element(typed).toHaveValue("680px");
+  await userEvent.clear(typed);
+  await expect.element(picked).toBeChecked();
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+
+  await pressIgnore("Confirm");
+  await expect.element(screen.getByText("The bot has no questions for you.")).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Questions", exact: true })).toBeVisible();
+  const request = { environmentId: ENVIRONMENT_ID, input: { questionId: 1 } };
+  expect(fixture.ignoreQuestionSpy.mock.calls.map(([, args]) => args)).toEqual([request, request]);
+  expect(fixture.startTurnSpy).not.toHaveBeenCalled();
+  expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
 });
 
 it("closes the whole review section with a way back, and sends it when the page goes away, in main BotWorkSidebar", async () => {
