@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 
-import { backupsDirectory, checkDirectory, digest } from "./botDocuments.ts";
+import { backupsDirectory, checkDirectory, checkFile, digest } from "./botDocuments.ts";
 import { BOT_SQLITE_PATH, type BotSqliteSnapshot } from "@t3tools/contracts/botSync";
 
 const MAX_SQLITE_RAW_BYTES = 32 * 1024 * 1024;
@@ -79,6 +79,12 @@ async function resolveSafeSqlitePath(root: string, createParent: boolean): Promi
   return NodePath.join(workspaceDir, "bot.sqlite");
 }
 
+/** The bot's store, or null for a bot that keeps its lists only in JSON files. */
+export async function findSqlite(root: string): Promise<string | null> {
+  const target = await resolveSafeSqlitePath(root, false);
+  return target !== null && (await checkFile(target)) ? target : null;
+}
+
 /**
  * Takes a consistent online `.backup` snapshot of `workspace/bot.sqlite` (safe in WAL mode).
  * Returns null when `workspace/bot.sqlite` does not exist.
@@ -88,17 +94,8 @@ export async function snapshotSqlite(
   stateDir: string,
   options?: { readonly includePayload?: boolean },
 ): Promise<BotSqliteSnapshot | null> {
-  const target = await resolveSafeSqlitePath(root, false);
+  const target = await findSqlite(root);
   if (target === null) return null;
-
-  const stat = await NodeFSP.lstat(target).catch((error: unknown) => {
-    if (missing(error)) return null;
-    throw error;
-  });
-  if (stat === null) return null;
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
-    throw new Error("Unsafe bot SQLite file");
-  }
 
   await NodeFSP.mkdir(stateDir, { recursive: true, mode: 0o700 });
   const tempSnap = tempFile(stateDir, ".bot-sqlite-snap-");

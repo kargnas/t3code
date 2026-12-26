@@ -1,7 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- node:sqlite transactions and atomic mirror writes require synchronous filesystem and SQLite APIs.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
@@ -13,7 +11,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import { checkDirectory } from "./botDocuments.ts";
+import { checkDirectory, checkFile, writeAtomicallySync } from "./botDocuments.ts";
+import { exportQuestions, QUESTIONS_FILE } from "./botQuestionStore.ts";
+import { findSqlite } from "./botSqliteSnapshot.ts";
 import {
   BotCloseTodosError,
   type BotCloseTodosInput,
@@ -24,9 +24,6 @@ const TODO_CLOSED_QUESTION_REASON = "연결된 할 일이 닫혔습니다.";
 const isBotCloseTodosError = Schema.is(BotCloseTodosError);
 
 const isOpenStatus = (status: string): boolean => status !== "done" && status !== "cancelled";
-
-const isMissingEntry = (error: unknown): boolean =>
-  error instanceof Error && "code" in error && error.code === "ENOENT";
 
 interface SqliteTodoRow {
   readonly id: string;
@@ -43,44 +40,6 @@ interface SqliteTodoRow {
   readonly review_group: number | null;
   readonly created_at: string | null;
   readonly worked_at: string | null;
-}
-
-interface SqliteQuestionRow {
-  readonly id: number;
-  readonly text: string;
-  readonly options: string;
-  readonly recommended: string | null;
-  readonly reason: string | null;
-  readonly answer: string | null;
-  readonly asked_at: string;
-  readonly answered_at: string | null;
-  readonly cancelled_at: string | null;
-  readonly close_reason: string | null;
-}
-
-function writeAtomicallySync(filePath: string, contents: string, mode: number): void {
-  NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.tmp`;
-  try {
-    NodeFS.writeFileSync(tempPath, contents, { flag: "wx", mode, flush: true });
-    NodeFS.renameSync(tempPath, filePath);
-  } finally {
-    NodeFS.rmSync(tempPath, { force: true });
-  }
-}
-
-function isRegularSingleLinkFile(filePath: string): NodeFS.Stats | null {
-  try {
-    const stat = NodeFS.lstatSync(filePath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
-      throw new BotCloseTodosError({ reason: "todo_store_invalid" });
-    }
-    return stat;
-  } catch (error) {
-    if (isBotCloseTodosError(error)) throw error;
-    if (isMissingEntry(error)) return null;
-    throw new BotCloseTodosError({ reason: "todo_store_invalid", cause: error });
-  }
 }
 
 /**
@@ -293,29 +252,7 @@ function closeTodosInSqlite(
       );
 
       if (questionsChanged && hasQuestionsTable) {
-        const questionRows = db
-          .prepare(
-            "SELECT id, text, options, recommended, reason, answer, asked_at, answered_at, cancelled_at, close_reason FROM questions WHERE (answer IS NULL AND cancelled_at IS NULL) OR coalesce(answered_at, cancelled_at) >= ? ORDER BY id",
-          )
-          .all(cutoffIso) as unknown as SqliteQuestionRow[];
-        const exportedQuestions = questionRows.map((row) => ({
-          id: row.id,
-          text: row.text,
-          options: JSON.parse(row.options) as unknown,
-          recommended: row.recommended,
-          reason: row.reason,
-          status:
-            row.cancelled_at !== null ? "cancelled" : row.answer !== null ? "answered" : "pending",
-          answer: row.answer,
-          askedAt: row.asked_at,
-          resolvedAt: row.answered_at ?? row.cancelled_at,
-          closeReason: row.close_reason,
-        }));
-        writeAtomicallySync(
-          NodePath.join(root, "QUESTIONS.json"),
-          `${JSON.stringify({ version: 1, questions: exportedQuestions }, null, 2)}\n`,
-          0o600,
-        );
+        writeAtomicallySync(NodePath.join(root, QUESTIONS_FILE), exportQuestions(db, now), 0o600);
       }
 
       db.exec("COMMIT;");
@@ -395,26 +332,14 @@ async function closeTodosInBotFolder(
     throw new BotCloseTodosError({ reason: "bot_folder_unavailable", cause: error });
   });
 
-  const workspaceDir = NodePath.join(root, "workspace");
-  const sqlitePath = NodePath.join(workspaceDir, "bot.sqlite");
-  const workspaceExists = await NodeFSP.lstat(workspaceDir)
-    .then((stat) => stat.isDirectory())
-    .catch((error: unknown) => {
-      if (isMissingEntry(error)) return false;
-      throw new BotCloseTodosError({ reason: "todo_store_invalid", cause: error });
-    });
-
-  if (workspaceExists) {
-    await checkDirectory(workspaceDir).catch((error) => {
-      throw new BotCloseTodosError({ reason: "todo_store_invalid", cause: error });
-    });
-    if (isRegularSingleLinkFile(sqlitePath) !== null) {
-      return closeTodosInSqlite(root, sqlitePath, uniqueIds, now);
-    }
-  }
+  const invalid = (cause: unknown): never => {
+    throw new BotCloseTodosError({ reason: "todo_store_invalid", cause });
+  };
+  const sqlitePath = await findSqlite(root).catch(invalid);
+  if (sqlitePath !== null) return closeTodosInSqlite(root, sqlitePath, uniqueIds, now);
 
   const todoJsonPath = NodePath.join(root, "TODO.json");
-  if (isRegularSingleLinkFile(todoJsonPath) === null) {
+  if (!(await checkFile(todoJsonPath).catch(invalid))) {
     throw new BotCloseTodosError({ reason: "todo_store_missing" });
   }
   return closeTodosInJsonFile(todoJsonPath, uniqueIds, now);

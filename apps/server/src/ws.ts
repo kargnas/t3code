@@ -318,6 +318,7 @@ import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
+import * as BotSync from "./peer/BotSync.ts";
 import * as BotTodoService from "./peer/BotTodoService.ts";
 import * as BotMessageReactions from "./orchestration-v2/BotMessageReactions.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -3526,6 +3527,7 @@ const layerWsRpc = (
         const projectStore = yield* ProjectStore.ProjectStoreV2;
         const projectService = yield* ProjectService.ProjectService;
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const botSync = yield* BotSync.BotSync;
         const botTodos = yield* BotTodoService.BotTodoService;
         const botReactions = yield* BotMessageReactions.BotMessageReactions;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
@@ -4862,6 +4864,8 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.botCloseTodos]: (input) => botTodos.closeTodos(input),
+          [WS_METHODS.botIgnoreQuestion]: (input) => botSync.ignoreQuestion(input),
+          [WS_METHODS.botSubscribeQuestions]: (_input) => botSync.questionChanges,
           [WS_METHODS.botSetMessageReaction]: (input) => botReactions.set({ ...input, by: "user" }),
           [WS_METHODS.projectsMutate]: (mutation) =>
             startup.enqueueCommand(mutateProject(mutation)).pipe(
@@ -5391,6 +5395,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const botSync = yield* BotSync.BotSync;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5442,6 +5447,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(Layer.succeed(BotSync.BotSync, botSync)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(
