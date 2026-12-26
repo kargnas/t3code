@@ -8,6 +8,7 @@ import {
   botQuestionDismissal,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
+  botQuestionIgnoreErrorText,
   botQuestionKey,
   botQuestionRows,
   botQuestionsByMessage,
@@ -16,8 +17,8 @@ import {
   botTodoFileRevisionAtom,
   droppedBotAnswerKeys,
   findBotQuestionMessage,
-  pendingBotQuestionDrafts,
   sendBotQuestionAnswers,
+  withBotQuestionDraft,
   withoutBotAnswersSent,
   type BotAnswerBatch,
   type BotQuestion,
@@ -34,6 +35,7 @@ import { splitTextLinks } from "@t3tools/shared/textLinks";
 
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
+  CircleAlertIcon,
   CircleCheckIcon,
   CircleHelpIcon,
   CirclePauseIcon,
@@ -46,8 +48,9 @@ import { useContext, useEffect, useId, useState, type ComponentProps, type React
 
 import { jumpToBotMessage } from "../../botMessageJump";
 import { cn, newMessageId } from "../../lib/utils";
+import { ensureLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { botWorkspaceRootAtom } from "../../state/bot";
+import { botQuestionIgnore, botWorkspaceRootAtom } from "../../state/bot";
 import {
   useQuietThreadShell,
   useThreadHistory,
@@ -75,11 +78,12 @@ import * as Atom from "effect/reactivity/Atom";
 
 const NO_BOT_WORKSPACE_ROOT = Atom.make<string | null>(null);
 const NO_BOT_FILE_REVISION = Atom.make(0);
+const NO_BOT_QUESTIONS_CHANGE = Atom.make<number | null>(null);
 const NO_BOT_QUESTION_DRAFTS = Atom.make<BotQuestionDrafts>(new Map());
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];
 const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> = new Map();
 
-/** The bot is the only writer of its folder's files, so they are read again when one of its runs ends. */
+/** The bot writes its folder's files in its runs, so they are read again when one of them ends. */
 export function useBotFileRevision(botShell: EnvironmentThreadShell | null) {
   // A run that starts has no end yet, and keeps the last one. Reset when switching machines.
   const environmentId = botShell?.environmentId ?? null;
@@ -132,10 +136,13 @@ function useBotQuestionGroups(botRef: ScopedThreadRef | null) {
   );
   const [awaitsRecord, setAwaitsRecord] = useState(false);
   const steps = useThreadItemCount(awaitsRecord ? botRef : null);
+  const changed = useAtomValue(
+    environmentId === null ? NO_BOT_QUESTIONS_CHANGE : botQuestionIgnore.changedAtom(environmentId),
+  );
   const file = useBotFolderFile(
     environmentId,
     BOT_QUESTIONS_FILE,
-    botQuestionsFileRevision(runEndedAt, steps),
+    botQuestionsFileRevision(runEndedAt, steps, changed),
   );
   const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
   const awaits = botAnswersAwaitRecord(groups, drafts);
@@ -192,6 +199,7 @@ export function useBotQuestionAnswers(input: {
   const gt = useGT();
   const m = useMessages();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canIgnore = useAtomValue(botQuestionIgnore.canIgnoreAtom(environmentId));
   const drafts = useAtomValue(botQuestionDraftsAtom(environmentId));
   const registry = useContext(RegistryContext);
   const setDrafts = useAtomSet(botQuestionDraftsAtom(environmentId));
@@ -233,17 +241,20 @@ export function useBotQuestionAnswers(input: {
     disabled: !canOperate || botShell === null || sending,
     canSend: canOperate && botShell !== null && answers.length > 0 && !sending,
     editDraft: (question: BotQuestion, change: BotQuestionDraft) =>
-      setDrafts((current) => {
-        const key = botQuestionKey(question);
-        return pendingBotQuestionDrafts(current, pending).set(key, {
-          ...current.get(key),
-          ...change,
-        });
-      }),
+      setDrafts((current) => withBotQuestionDraft(current, pending, question, change)),
     unlock,
     send: () => send(answers),
     decline: (question: BotQuestion) => send([{ question, declined: true }]),
-    ignore: (question: BotQuestion) => send([{ question, ignored: true }]),
+    canIgnore,
+    ignore: async (question: BotQuestion) => {
+      const confirmed = await ensureLocalApi().dialogs.confirm(
+        [
+          gt`Ignore question #${{ id: botQuestionKey(question) }}?`,
+          gt`It leaves the question list without an answer, and the bot gets no message. Nothing is approved or declined.`,
+        ].join("\n"),
+      );
+      if (confirmed) await botQuestionIgnore.ignore(registry, environmentId, question);
+    },
   };
 }
 
@@ -530,6 +541,7 @@ export function PendingQuestionRow({
   readonly messageLink?: QuestionMessageLink;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const textId = useId();
   const key = botQuestionKey(question);
   const draft = answers.drafts.get(key);
@@ -655,13 +667,15 @@ export function PendingQuestionRow({
                 onClick={() => onChange({ skipped: true })}
               />
               <span className="flex max-w-full flex-wrap justify-end gap-1.5">
-                <QuestionAction
-                  label={gt({ context: "ignore a bot question" })`Ignore`}
-                  hint={gt`Closes the question without an answer. Nothing is approved or declined, and the bot will not ask it again.`}
-                  questionTextId={textId}
-                  disabled={disabled}
-                  onClick={() => void answers.ignore(question)}
-                />
+                {answers.canIgnore ? (
+                  <QuestionAction
+                    label={gt({ context: "ignore a bot question" })`Ignore`}
+                    hint={gt`Takes the question off the list without an answer. The bot gets no message.`}
+                    questionTextId={textId}
+                    disabled={disabled}
+                    onClick={() => void answers.ignore(question)}
+                  />
+                ) : null}
                 <QuestionAction
                   label={gt({ context: "decline a bot question" })`Decline`}
                   hint={gt`Declines what the bot suggests and closes the question.`}
@@ -671,6 +685,22 @@ export function PendingQuestionRow({
                 />
               </span>
             </span>
+            {draft?.ignoreFailure === undefined ? null : (
+              <p
+                role="alert"
+                className={cn(
+                  "flex items-start gap-1.5 text-destructive-foreground",
+                  compact ? "text-xs" : "text-sm",
+                )}
+              >
+                <span className={cn("flex shrink-0 items-center", line)}>
+                  <CircleAlertIcon aria-hidden className="size-3.5" />
+                </span>
+                <span className="min-w-0 break-keep wrap-anywhere">
+                  {botQuestionIgnoreErrorText(draft.ignoreFailure, m)}
+                </span>
+              </p>
+            )}
           </>
         )}
       </div>

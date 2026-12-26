@@ -9,11 +9,13 @@ import {
   createPairedBotTokensSupportedAtom,
   createPairedBotWorkSourcesAtom,
 } from "@t3tools/client-runtime/state/bot";
+import { createBotQuestionIgnore } from "@t3tools/client-runtime/state/bot-work";
 
 import type { FloatingBotOptimisticMessage } from "../components/floatingBot/floatingBotTimeline";
 import { environmentCatalog } from "../connection/catalog";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { botSync } from "./botSync";
+import { projectEnvironment } from "./projects";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
 import * as Equal from "effect/Equal";
@@ -85,6 +87,13 @@ export const pairedBotTokensSupportedAtom = createPairedBotTokensSupportedAtom({
   pairedBotPeerWorkSnapshotsAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   labelPrefix: "web",
+});
+
+/** Closes the bot's questions without an answer or a message, on machines that can. */
+export const botQuestionIgnore = createBotQuestionIgnore({
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
+  questionsLiveAtom: projectEnvironment.botQuestionsLive,
+  ignoreQuestion: projectEnvironment.ignoreBotQuestion,
 });
 
 /** The folder a machine's bot works in, or null while it offers no bot. */

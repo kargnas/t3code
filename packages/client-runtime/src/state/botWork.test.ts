@@ -6,7 +6,6 @@ import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  BOT_ANSWERS_MARKER,
   BOT_CODING_UNGROUPED_REPO_KEY,
   BOT_DELETED_TODOS_MARKER,
   BOT_SETTLED_AGENT_LIMIT,
@@ -21,9 +20,11 @@ import {
   botQuestionAnswer,
   botQuestionDismissal,
   botQuestionDraftsAtom,
+  botQuestionIgnoreErrorText,
   botQuestionMessageStep,
   botQuestionRows,
   botQuestionsByMessage,
+  botQuestionsFileRevision,
   botQuestionsWaiting,
   botTaskAgent,
   botThreadAgent,
@@ -47,6 +48,7 @@ import {
   countClosedBotTodosInTrees,
   countReviewBotTodos,
   countReviewBotTodosInTrees,
+  createBotQuestionIgnore,
   createBotTodoCloser,
   createBotTodoDeleteBatcher,
   deriveBotReviewSection,
@@ -80,10 +82,12 @@ import {
   type BotTodoRow,
   type BotQueuedRunCandidate,
   type BotQuestion,
+  type BotQuestionDraft,
   type BotReviewNode,
   type BotTodo,
   type BotTodoTree,
   withBotAnswersSent,
+  withBotQuestionDraft,
   withoutBotAnswersSent,
 } from "./botWork.ts";
 import { threadKey } from "./entities.ts";
@@ -92,8 +96,11 @@ import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
 import {
+  BOT_ANSWERS_MARKER,
   BotCloseTodosError,
+  BotIgnoreQuestionError,
   type BotPeerWorkSnapshot,
+  type BotQuestionsChange,
   type BotSyncedCodingAgent,
 } from "@t3tools/contracts/botSync";
 import {
@@ -1265,21 +1272,19 @@ describe("formatBotQuestionAnswers", () => {
     );
   });
 
-  it("writes answers, declines and ignores as the bot folder's hook reads them", () => {
+  it("writes answers and declines as the bot folder's hook reads them", () => {
     const asked = (id: number, text: string) => ({ ...question(id, "pending"), text });
     expect(
       formatBotQuestionAnswers([
         { question: asked(2, "공지할까요?"), answer: "예" },
         { question: asked(3, "지울까요?"), declined: true },
-        { question: asked(4, "남길까요?"), ignored: true },
       ]),
     ).toBe(
       [
         "[t3-answers v1]",
         "- 공지할까요? → 예",
         "- 지울까요? → 거절함",
-        "- 남길까요? → 무시함",
-        '{"answers":[{"id":2,"answer":"예"},{"id":3,"declined":true},{"id":4,"ignored":true}]}',
+        '{"answers":[{"id":2,"answer":"예"},{"id":3,"declined":true}]}',
       ].join("\n"),
     );
   });
@@ -1395,36 +1400,139 @@ it("sends only the questions the owner answered and keeps the others open", asyn
   registry.dispose();
 });
 
-it("sends an ignore as one message in the hook's form and takes the question off the cards", async () => {
-  const environmentId = EnvironmentId.make("bot-question-ignore");
-  const shell = presentThreadShell(environmentId, {
-    ...v2ThreadShell,
-    id: botThreadId(environmentId),
+describe("createBotQuestionIgnore", () => {
+  function setup(initial: { readonly served?: boolean; readonly permitted?: boolean } = {}) {
+    const environmentId = EnvironmentId.make("bot-question-ignore");
+    const registry = AtomRegistry.make();
+    const configAtom = Atom.make({
+      environment: { capabilities: { botQuestionIgnore: initial.served ?? true } },
+    });
+    const permissionAtom = Atom.make(initial.permitted ?? true);
+    const liveAtom = Atom.make<AsyncResult.AsyncResult<BotQuestionsChange>>(AsyncResult.initial());
+    const questionsLiveAtom = vi.fn(() => liveAtom);
+    const run = vi.fn<Parameters<typeof createBotQuestionIgnore>[0]["ignoreQuestion"]["run"]>(
+      () => Effect.void,
+    );
+    const { canIgnoreAtom, changedAtom, ignore } = createBotQuestionIgnore({
+      serverConfigValueAtom: () => configAtom,
+      questionsLiveAtom,
+      ignoreQuestion: { label: "test-ignore", run, permissionAtom: () => permissionAtom },
+    });
+    return {
+      registry,
+      run,
+      questionsLiveAtom,
+      drafts: botQuestionDraftsAtom(environmentId),
+      requests: () => run.mock.calls.map(([, input]) => input),
+      ignore: (asked: BotQuestion) => ignore(registry, environmentId, asked),
+      canIgnore: () => registry.get(canIgnoreAtom(environmentId)),
+      changed: () => registry.get(changedAtom(environmentId)),
+      push: (revision: number) => registry.set(liveAtom, AsyncResult.success({ revision })),
+      environmentId,
+      [Symbol.dispose]: () => registry.dispose(),
+    };
+  }
+
+  it("hides the question at once, and brings it back with its picks and the reason when it fails", async () => {
+    using t = setup();
+    const asked = question(1, "pending");
+    const kept = question(2, "pending");
+    const pending = [asked, kept];
+    const picks = { choice: "morning", custom: "at noon" };
+    t.registry.set(
+      t.drafts,
+      new Map<string, BotQuestionDraft>([
+        ["1", picks],
+        ["2", { choice: "night" }],
+      ]),
+    );
+    const drafts = () => t.registry.get(t.drafts);
+    const waiting = () => botQuestionsWaiting({ pending, closed: [] }, drafts());
+    const reason = () => {
+      const failure = drafts().get("1")?.ignoreFailure;
+      return failure === undefined ? null : botQuestionIgnoreErrorText(failure, mSource);
+    };
+
+    t.run.mockReturnValueOnce(Effect.fail(new BotIgnoreQuestionError({ reason: "write_failed" })));
+    const failed = t.ignore(asked);
+    expect(botQuestionRows(pending, drafts())).toEqual({
+      visible: [kept],
+      open: [kept],
+      sent: [],
+      answers: [{ question: kept, answer: "night" }],
+    });
+    expect(waiting()).toBe(1);
+    // The server announces its change, so the list is not read again at each step of the bot.
+    expect(botAnswersAwaitRecord({ pending, closed: [] }, drafts())).toBe(false);
+    await t.ignore(asked);
+    expect(t.run).toHaveBeenCalledTimes(1);
+
+    await failed;
+    expect(drafts().get("1")).toMatchObject(picks);
+    expect(reason()).toBe("Could not ignore the question. Could not save the question list.");
+    expect(waiting()).toBe(2);
+    expect(withBotQuestionDraft(drafts(), pending, asked, { custom: "at one" }).get("1")).toEqual({
+      ...picks,
+      custom: "at one",
+    });
+    expect(
+      withBotAnswersSent(
+        drafts(),
+        [{ question: asked, declined: true }],
+        MessageId.make("decline"),
+      ).get("1"),
+    ).toEqual({ ...picks, sent: null, sentMessageId: "decline" });
+
+    t.run.mockReturnValueOnce(Effect.interrupt);
+    const interrupted = t.ignore(asked);
+    expect(reason()).toBeNull();
+    await interrupted;
+    expect(reason()).toBe("Could not ignore the question. Try again.");
+
+    await t.ignore(asked);
+    expect(botQuestionRows(pending, drafts()).visible).toEqual([kept]);
+    expect(t.requests()).toEqual(
+      Array.from({ length: 3 }, () => ({
+        environmentId: t.environmentId,
+        input: { questionId: 1 },
+      })),
+    );
   });
-  const registry = AtomRegistry.make();
-  const asked = { ...question(1, "pending"), text: "배포 시각은?" };
-  const kept = question(2, "pending");
-  registry.set(botQuestionDraftsAtom(environmentId), new Map([["2", { choice: "night" }]]));
-  const startTurn = vi
-    .fn<Parameters<typeof sendBotQuestionAnswers>[0]["startTurn"]>()
-    .mockResolvedValue(AsyncResult.success({}));
-  await sendBotQuestionAnswers({
-    registry,
-    shell,
-    pending: [asked, kept],
-    startTurn,
-    messageId: MessageId.make("ignore"),
-    batch: [{ question: asked, ignored: true }],
+
+  it("leaves a question alone whose answer was already sent from this device", async () => {
+    using t = setup();
+    const drafts = new Map([["1", { sent: "morning", sentMessageId: MessageId.make("answer") }]]);
+    t.registry.set(t.drafts, drafts);
+    await t.ignore(question(1, "pending"));
+    expect(t.run).not.toHaveBeenCalled();
+    expect(t.registry.get(t.drafts)).toBe(drafts);
   });
-  expect(startTurn.mock.lastCall?.[0].input.message.text).toBe(
-    ["[t3-answers v1]", "- 배포 시각은? → 무시함", '{"answers":[{"id":1,"ignored":true}]}'].join(
-      "\n",
-    ),
-  );
-  const rows = botQuestionRows([asked, kept], registry.get(botQuestionDraftsAtom(environmentId)));
-  expect(rows.visible).toEqual([kept]);
-  expect(rows.answers).toEqual([{ question: kept, answer: "night" }]);
-  registry.dispose();
+
+  it("reads the list again for each change the server announces", () => {
+    using t = setup();
+    const revisions = [t.changed()];
+    for (const revision of [7, 8]) {
+      t.push(revision);
+      revisions.push(t.changed());
+    }
+    expect(revisions).toEqual([null, 7, 8]);
+    const read = revisions.flatMap((changed) =>
+      [null, 3].map((steps) => botQuestionsFileRevision("ended", steps, changed)),
+    );
+    expect(read[0]).toBe("ended");
+    expect(new Set(read).size).toBe(read.length);
+  });
+
+  it("needs a server that serves it and the permission to operate", () => {
+    using t = setup();
+    expect(t.canIgnore()).toBe(true);
+    using readOnly = setup({ permitted: false });
+    expect(readOnly.canIgnore()).toBe(false);
+    using old = setup({ served: false });
+    expect(old.canIgnore()).toBe(false);
+    expect(old.changed()).toBeNull();
+    expect(old.questionsLiveAtom).not.toHaveBeenCalled();
+  });
 });
 
 it("keeps a recorded decline or ignore only in closed questions and tells them from other cancellations", () => {

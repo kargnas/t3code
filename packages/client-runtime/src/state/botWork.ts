@@ -28,19 +28,28 @@ import {
 } from "./models.ts";
 import {
   isAtomCommandInterrupted,
+  runAtomCommand,
   squashAtomCommandFailure,
+  type AtomCommand,
   type AtomCommandResult,
 } from "./runtime.ts";
 import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
 import {
+  BOT_ANSWERS_MARKER,
+  BOT_QUESTION_IGNORED,
   BotCloseTodosError,
+  BotIgnoreQuestionError,
+  BotQuestionId,
   type BotCloseTodosInput,
+  type BotIgnoreQuestionInput,
   type BotPeerWorkSnapshot,
+  type BotQuestionsChange,
   type BotSyncedCodingAgent,
 } from "@t3tools/contracts/botSync";
 import {
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
+  type ExecutionEnvironmentCapabilities,
   type ScopedThreadRef,
 } from "@t3tools/contracts/environment";
 import type { EnvironmentId, MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
@@ -49,12 +58,13 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-// The bot folder's hooks own these files. T3 reads them (and closes review to-dos directly via
-// `bot.closeTodos`), so a format it does not know shows as unreadable (to-dos, questions) or as no
-// link (runs) instead of failing.
+// The bot folder's hooks own these files. T3 reads them (and closes review to-dos and ignored
+// questions directly via `bot.closeTodos` and `bot.ignoreQuestion`), so a format it does not know
+// shows as unreadable (to-dos, questions) or as no link (runs) instead of failing.
 export const BOT_TODO_FILE = "TODO.json";
 export const BOT_QUESTIONS_FILE = "QUESTIONS.json";
 export const botTodoRunsFile = (todoId: string) => `workspace/tracking/${todoId}.json`;
@@ -920,7 +930,7 @@ export function parseBotTodoRuns(contents: string): ReadonlyArray<BotTodoRun> {
 }
 
 const BotQuestionRecord = Schema.Struct({
-  id: Schema.Union([Schema.String, Schema.Number]),
+  id: BotQuestionId,
   text: Schema.String,
   options: Schema.Array(Schema.String),
   recommended: Schema.NullOr(Schema.String),
@@ -987,18 +997,30 @@ export function botQuestionsWaiting(groups: BotQuestionGroups | null, drafts: Bo
 /** Whether an answer sent from this device still waits for the bot's list to close its question. */
 export function botAnswersAwaitRecord(groups: BotQuestionGroups | null, drafts: BotQuestionDrafts) {
   return (
-    groups?.pending.some((question) => drafts.get(botQuestionKey(question))?.sent !== undefined) ===
-    true
+    groups?.pending.some(
+      (question) => drafts.get(botQuestionKey(question))?.sentMessageId !== undefined,
+    ) === true
   );
 }
 
 /**
  * The revision the question list is read under. The bot's hook records a sent answer in the middle
  * of a turn and nothing announces that write, so while one waits the list is read again at each
- * step the bot takes (`steps`, its thread's item count), not only when its run ends.
+ * step the bot takes (`steps`, its thread's item count), not only when its run ends. A change the
+ * server makes outside a run comes with a revision of its own (`changed`).
  */
-export function botQuestionsFileRevision(runEndedAt: string | null, steps: number | null) {
-  return steps === null ? runEndedAt : `${runEndedAt ?? ""}:steps:${steps}`;
+export function botQuestionsFileRevision(
+  runEndedAt: string | null,
+  steps: number | null,
+  changed: number | null,
+) {
+  const revision = changed === null ? runEndedAt : `${runEndedAt ?? ""}:changed:${changed}`;
+  return steps === null ? revision : `${revision ?? ""}:steps:${steps}`;
+}
+
+export interface BotQuestionIgnoreFailure {
+  /** Null when the request was interrupted. */
+  readonly error: unknown;
 }
 
 /** What the owner has done with one pending question on this device, before the bot records it. */
@@ -1012,15 +1034,21 @@ export interface BotQuestionDraft {
   readonly sent?: string | null;
   /** The message that carries the sent answer. */
   readonly sentMessageId?: MessageId;
+  /** Why the last try to ignore the question failed, until this draft changes. */
+  readonly ignoreFailure?: BotQuestionIgnoreFailure;
 }
 
 export type BotAnswerBatch = ReadonlyArray<
-  { readonly question: BotQuestion } & (
-    | { readonly answer: string }
-    | { readonly declined: true }
-    | { readonly ignored: true }
-  )
+  { readonly question: BotQuestion } & ({ readonly answer: string } | { readonly declined: true })
 >;
+
+function changedBotQuestionDraft(
+  draft: BotQuestionDraft | undefined,
+  change: BotQuestionDraft,
+): BotQuestionDraft {
+  const { ignoreFailure: _ignoreFailure, ...kept } = draft ?? {};
+  return { ...kept, ...change };
+}
 
 /** Locks a batch as sent and keeps each question's picks, so a failed send can give them back. */
 export function withBotAnswersSent(
@@ -1031,11 +1059,13 @@ export function withBotAnswersSent(
   const next = new Map(drafts);
   for (const item of batch) {
     const key = botQuestionKey(item.question);
-    next.set(key, {
-      ...next.get(key),
-      sent: "answer" in item ? item.answer : null,
-      sentMessageId: messageId,
-    });
+    next.set(
+      key,
+      changedBotQuestionDraft(next.get(key), {
+        sent: "answer" in item ? item.answer : null,
+        sentMessageId: messageId,
+      }),
+    );
   }
   return next;
 }
@@ -1076,12 +1106,23 @@ export function droppedBotAnswerKeys(
   );
 }
 
-export function pendingBotQuestionDrafts(
-  drafts: BotQuestionDrafts,
-  pending: ReadonlyArray<BotQuestion>,
-) {
+function pendingBotQuestionDrafts(drafts: BotQuestionDrafts, pending: ReadonlyArray<BotQuestion>) {
   const keys = new Set(pending.map(botQuestionKey));
   return new Map([...drafts].filter(([key]) => keys.has(key)));
+}
+
+/** Changes one question's draft, and drops the drafts of questions that are no longer open. */
+export function withBotQuestionDraft(
+  drafts: BotQuestionDrafts,
+  pending: ReadonlyArray<BotQuestion>,
+  question: BotQuestion,
+  change: BotQuestionDraft,
+): BotQuestionDrafts {
+  const key = botQuestionKey(question);
+  return pendingBotQuestionDrafts(drafts, pending).set(
+    key,
+    changedBotQuestionDraft(drafts.get(key), change),
+  );
 }
 
 /** Kept for the session, so closing the bot's pane or drawer keeps the owner's picks. */
@@ -1110,14 +1151,14 @@ export function botQuestionAnswer(
   return choice !== undefined && question.options.includes(choice) ? choice : null;
 }
 
-// The bot's hook reads these words in a sent line and closes the question with them as its reason.
-const BOT_DISMISSED = { declined: "거절함", ignored: "무시함" } as const;
+// The bot's hook reads this word in a sent line and closes the question with it as its reason.
+const BOT_QUESTION_DECLINED = "거절함";
 
 /** How the owner closed a question without answering it: declining it, or ignoring it. */
-export function botQuestionDismissal(question: BotQuestion): keyof typeof BOT_DISMISSED | null {
+export function botQuestionDismissal(question: BotQuestion): "declined" | "ignored" | null {
   const reason = question.status === "cancelled" ? question.closeReason : null;
-  if (reason?.includes(BOT_DISMISSED.declined)) return "declined";
-  return reason?.includes(BOT_DISMISSED.ignored) ? "ignored" : null;
+  if (reason?.includes(BOT_QUESTION_DECLINED)) return "declined";
+  return reason?.includes(BOT_QUESTION_IGNORED) ? "ignored" : null;
 }
 
 export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, drafts: BotQuestionDrafts) {
@@ -1173,9 +1214,101 @@ export async function sendBotQuestionAnswers(input: {
   }
 }
 
-// The bot's prompt hook finds this message by its marker line, not the prompt's first line, since
-// the server can put context before it (`User message:`), and records the JSON on its last line.
-export const BOT_ANSWERS_MARKER = "[t3-answers v1]";
+const isBotIgnoreQuestionError = Schema.is(BotIgnoreQuestionError);
+const IGNORE_FAILURE_REASONS: Readonly<Record<BotIgnoreQuestionError["reason"], Marked>> = {
+  already_closed: msg("This question was already answered or closed."),
+  bot_folder_unavailable: msg("The bot folder is not available."),
+  question_list_unreadable: msg("Could not read the questions."),
+  write_failed: msg("Could not save the question list."),
+  running_machine_unreachable: msg(
+    "The machine that runs the bot did not answer. Check that it is on and up to date, and that both machines are linked to each other.",
+  ),
+  running_machine_unknown: msg(
+    "Still finding out which machine runs the bot. Try again in a minute.",
+  ),
+};
+
+/** What a question says when the ignore that should have taken it away failed. */
+export function botQuestionIgnoreErrorText(
+  { error }: BotQuestionIgnoreFailure,
+  resolve: M,
+): string {
+  const reason = isBotIgnoreQuestionError(error)
+    ? resolve(IGNORE_FAILURE_REASONS[error.reason])
+    : errorDisplayMessage(error, resolve);
+  return `${resolve(msg("Could not ignore the question."))} ${reason ?? resolve(msg("Try again."))}`;
+}
+
+export interface BotQuestionIgnoreOptions {
+  readonly serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<{
+    readonly environment: {
+      readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "botQuestionIgnore">;
+    };
+  } | null>;
+  readonly questionsLiveAtom: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: {};
+  }) => Atom.Atom<AsyncResult.AsyncResult<BotQuestionsChange, unknown>>;
+  readonly ignoreQuestion: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: BotIgnoreQuestionInput },
+    unknown,
+    unknown
+  > & { readonly permissionAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean> };
+}
+
+/** Closes questions without an answer via `bot.ignoreQuestion`, without a chat message. */
+export function createBotQuestionIgnore(options: BotQuestionIgnoreOptions) {
+  const isServed = (get: Atom.AtomContext, environmentId: EnvironmentId) =>
+    get(options.serverConfigValueAtom(environmentId))?.environment.capabilities
+      .botQuestionIgnore === true;
+  return {
+    canIgnoreAtom: Atom.family((environmentId: EnvironmentId) =>
+      Atom.make(
+        (get) =>
+          isServed(get, environmentId) && get(options.ignoreQuestion.permissionAtom(environmentId)),
+      ),
+    ),
+    /** The server's last change to the question list outside a run of the bot. */
+    changedAtom: Atom.family((environmentId: EnvironmentId) =>
+      Atom.make((get) =>
+        isServed(get, environmentId)
+          ? (Option.getOrNull(
+              AsyncResult.value(get(options.questionsLiveAtom({ environmentId, input: {} }))),
+            )?.revision ?? null)
+          : null,
+      ),
+    ),
+    /** Hides the question at once. A failure brings it back with its picks and the reason. */
+    async ignore(
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+      question: BotQuestion,
+    ): Promise<void> {
+      const drafts = botQuestionDraftsAtom(environmentId);
+      const key = botQuestionKey(question);
+      const current = registry.get(drafts);
+      const draft = current.get(key);
+      if (draft?.sent !== undefined) return;
+      registry.set(
+        drafts,
+        new Map(current).set(key, changedBotQuestionDraft(draft, { sent: null })),
+      );
+      const result = await runAtomCommand(
+        registry,
+        options.ignoreQuestion,
+        { environmentId, input: { questionId: question.id } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Success") return;
+      const error = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
+      registry.update(drafts, (latest) => {
+        const restored = withoutBotAnswersSent(latest, [key]);
+        return restored.set(key, { ...restored.get(key), ignoreFailure: { error } });
+      });
+    },
+  };
+}
+
 export const BOT_DELETED_TODOS_MARKER = "[t3-deleted-todos v1]";
 
 const BOT_DELETED_TODOS_NOTICE =
@@ -1199,7 +1332,7 @@ export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
     BOT_ANSWERS_MARKER,
     ...answers.map(
       (item) =>
-        `- ${oneLine(item.question.text)} → ${"answer" in item ? oneLine(item.answer) : BOT_DISMISSED["declined" in item ? "declined" : "ignored"]}`,
+        `- ${oneLine(item.question.text)} → ${"answer" in item ? oneLine(item.answer) : BOT_QUESTION_DECLINED}`,
     ),
     JSON.stringify({
       answers: answers.map(({ question, ...response }) => ({ id: question.id, ...response })),
