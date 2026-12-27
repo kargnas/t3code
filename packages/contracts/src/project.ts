@@ -486,6 +486,8 @@ export const ProjectReadFileInput = Schema.Struct({
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
+  // `revision` of an earlier read; when it matches, the server empties `contents` and sets `notModified`.
+  ifRevision: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
 
@@ -498,6 +500,10 @@ export const ProjectReadFileResult = Schema.Struct({
   exists: Schema.optional(Schema.Boolean),
   // True when a link takes a workspace path outside the root, where writes are refused.
   readOnly: Schema.optional(Schema.Boolean),
+  // `fileContentRevision` of the whole text. Omitted by older servers and for a truncated file.
+  revision: Schema.optional(TrimmedNonEmptyString),
+  // True when `ifRevision` matched; the caller keeps the contents it has.
+  notModified: Schema.optional(Schema.Literal(true)),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 

@@ -198,6 +198,19 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "export const answer = 42;\n",
           byteLength: 26,
           truncated: false,
+          revision: fileContentRevision("export const answer = 42;\n"),
+        });
+        const reread = { cwd, relativePath: "src/index.ts", ifRevision: result.revision };
+        expect(yield* workspaceFileSystem.readFile(reread)).toEqual({
+          ...result,
+          contents: "",
+          notModified: true,
+        });
+        yield* writeTextFile(cwd, "src/index.ts", "export const answer = 43;\n");
+        expect(yield* workspaceFileSystem.readFile(reread)).toEqual({
+          ...result,
+          contents: "export const answer = 43;\n",
+          revision: fileContentRevision("export const answer = 43;\n"),
         });
 
         const bomContents = "\uFEFFexport const answer = 42;\n";
@@ -241,6 +254,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "# Report\n",
           byteLength: 9,
           truncated: false,
+          revision: fileContentRevision("# Report\n"),
         });
 
         for (const relativePath of whitespaceFilePaths) {
@@ -271,6 +285,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "# Notes\n",
           byteLength: 8,
           truncated: false,
+          revision: fileContentRevision("# Notes\n"),
         });
       }),
     );
