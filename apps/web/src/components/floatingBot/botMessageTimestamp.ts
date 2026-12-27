@@ -7,11 +7,18 @@ import {
 
 export { is24HourFromTimestampFormat, type BotMessageTimestampParts };
 
-// Read once: the desktop bridge asks the main process and blocks the page until it answers.
-const hostLocale =
-  typeof window === "undefined"
-    ? undefined
-    : resolveBotLocale(window.desktopBridge?.getSystemLocale());
+// The desktop bridge blocks the page until the main process answers, so a bubble never asks itself.
+const HOST_LOCALE_AGE_MS = 60_000;
+let hostLocale: { readonly value: string | undefined; readonly readAt: number } | null = null;
+
+function readHostLocale(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const now = performance.now();
+  if (hostLocale === null || now - hostLocale.readAt > HOST_LOCALE_AGE_MS) {
+    hostLocale = { value: resolveBotLocale(window.desktopBridge?.getSystemLocale()), readAt: now };
+  }
+  return hostLocale.value;
+}
 
 /**
  * Formats a bot bubble's send timestamp following the device locale and 12h/24h preference:
@@ -28,6 +35,6 @@ export function formatBotMessageTimestamp(
 ): BotMessageTimestampParts | null {
   return formatSharedBotMessageTimestamp(input, {
     ...options,
-    locale: options?.locale ?? hostLocale,
+    locale: options?.locale ?? readHostLocale(),
   });
 }
