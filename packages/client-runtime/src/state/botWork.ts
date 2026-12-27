@@ -1016,12 +1016,12 @@ export function botAnswersAwaitRecord(groups: BotQuestionGroups | null, drafts: 
 }
 
 /**
- * The revision the question list is read under. The bot's hook records a sent answer in the middle
- * of a turn and nothing announces that write, so while one waits the list is read again at each
- * step the bot takes (`steps`, its thread's item count), not only when its run ends. A change the
- * server makes outside a run comes with a revision of its own (`changed`).
+ * The revision one of the bot's lists is read under. The bot's hook records a sent answer in the
+ * middle of a turn unannounced, so while one waits the question list is read again at each step the
+ * bot takes (`steps`, its thread's item count). `changed` counts what the server changed outside a
+ * run of the bot there, such as what a sync brought.
  */
-export function botQuestionsFileRevision(
+export function botListRevision(
   runEndedAt: string | null,
   steps: number | null,
   changed: number | null,
@@ -1249,18 +1249,23 @@ export async function sendBotQuestionAnswers(input: {
   }
 }
 
-const isBotIgnoreQuestionError = Schema.is(BotIgnoreQuestionError);
-const IGNORE_FAILURE_REASONS: Readonly<Record<BotIgnoreQuestionError["reason"], Marked>> = {
-  already_closed: msg("This question was already answered or closed."),
-  bot_folder_unavailable: msg("The bot folder is not available."),
-  question_list_unreadable: msg("Could not read the questions."),
-  write_failed: msg("Could not save the question list."),
+/** Why a change of the bot's lists did not reach the machine that runs the bot. */
+const RUNNING_MACHINE_REASONS = {
   running_machine_unreachable: msg(
     "The machine that runs the bot did not answer. Check that it is on and up to date, and that both machines are linked to each other.",
   ),
   running_machine_unknown: msg(
     "Still finding out which machine runs the bot. Try again in a minute.",
   ),
+};
+
+const isBotIgnoreQuestionError = Schema.is(BotIgnoreQuestionError);
+const IGNORE_FAILURE_REASONS: Readonly<Record<BotIgnoreQuestionError["reason"], Marked>> = {
+  ...RUNNING_MACHINE_REASONS,
+  already_closed: msg("This question was already answered or closed."),
+  bot_folder_unavailable: msg("The bot folder is not available."),
+  question_list_unreadable: msg("Could not read the questions."),
+  write_failed: msg("Could not save the question list."),
 };
 
 /** What a question says when the ignore that should have taken it away failed. */
@@ -1303,7 +1308,7 @@ export function createBotQuestionIgnore(options: BotQuestionIgnoreOptions) {
           isServed(get, environmentId) && get(options.ignoreQuestion.permissionAtom(environmentId)),
       ),
     ),
-    /** The server's last change to the question list outside a run of the bot. */
+    /** The server's last change to the bot's lists outside a run of the bot there. */
     changedAtom: Atom.family((environmentId: EnvironmentId) =>
       Atom.make((get) =>
         isServed(get, environmentId)
@@ -1506,6 +1511,7 @@ export const botTodoCloseErrorsAtom = Atom.family((_environmentId: EnvironmentId
 
 const isBotCloseTodosError = Schema.is(BotCloseTodosError);
 const CLOSE_FAILURE_REASONS: Readonly<Record<BotCloseTodosError["reason"], Marked>> = {
+  ...RUNNING_MACHINE_REASONS,
   bot_folder_unavailable: msg("The bot folder is not available."),
   todo_store_missing: msg("The bot folder has no to-do list."),
   todo_store_invalid: msg("Could not read the to-do list."),
