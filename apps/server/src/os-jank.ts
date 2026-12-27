@@ -35,6 +35,50 @@ const readWindowsPath = makeWindowsPathReader(
   async () => requireForKoffi("koffi") as typeof import("koffi"),
 );
 
+const SCHED_OTHER = 1;
+const SERVER_PRIORITY = 37;
+
+/**
+ * macOS runs a busy thread after every thread that used less CPU, and all ordinary processes start
+ * from the same 31. While other work fills the CPU, the server would run last, and clients would
+ * fall further behind for as long as that lasts. 37 is above that work and below the apps on
+ * screen (46), and child processes do not inherit it.
+ */
+export const raiseServerPriority = Effect.gen(function* () {
+  if ((yield* HostProcess.Platform) !== "darwin") return;
+  yield* Effect.sync(() => {
+    const koffi = requireForKoffi("koffi") as typeof import("koffi");
+    const libSystem = koffi.load("/usr/lib/libSystem.B.dylib");
+    const currentTask = libSystem.func("uint32_t mach_task_self()");
+    const listThreads = libSystem.func(
+      "int task_threads(uint32_t task, _Out_ void **ports, _Out_ uint32_t *count)",
+    );
+    const threadOfPort = libSystem.func("void *pthread_from_mach_thread_np(uint32_t port)");
+    const setSchedulingParameters = libSystem.func(
+      "int pthread_setschedparam(void *thread, int policy, void *param)",
+    );
+    const param = Buffer.alloc(8);
+    param.writeInt32LE(SERVER_PRIORITY);
+    const raiseEveryThread = () => {
+      const list: [unknown] = [null];
+      const count: [number] = [0];
+      if (listThreads(currentTask(), list, count) !== 0) return false;
+      const ports: ArrayLike<number> = koffi.decode(list[0], "uint32_t", count[0]);
+      // The threads of macOS's own queues refuse this.
+      return Array.from(ports, (port) =>
+        setSchedulingParameters(threadOfPort(port), SCHED_OTHER, param),
+      ).includes(0);
+    };
+    if (!raiseEveryThread()) throw new Error("macOS refused the priority for every thread");
+    // A thread that starts later, such as one that reads the database, starts from 31 again.
+    process.on("worker", raiseEveryThread);
+  }).pipe(
+    Effect.catchDefect((defect) =>
+      Effect.logWarning("The server keeps the default CPU priority.", defect),
+    ),
+  );
+});
+
 function logPathHydrationWarning(message: string, error?: unknown): void {
   process.stderr.write(
     `[server] ${message} ${error instanceof Error ? error.message : (error ?? "")}\n`,

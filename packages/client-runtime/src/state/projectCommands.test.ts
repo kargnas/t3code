@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectWriteFileInput } from "@t3tools/contracts/project";
+import type { ProjectReadFileInput, ProjectWriteFileInput } from "@t3tools/contracts/project";
 import type { ReviewDiffPreviewInput } from "@t3tools/contracts/review";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -32,6 +32,48 @@ const TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://project-commands.example.test",
 });
 
+const makeRuntime = Effect.fn("test.makeRuntime")(function* (rpcSession: RpcSession.RpcSession) {
+  const state: SupervisorConnectionState = {
+    ...AVAILABLE_CONNECTION_STATE,
+    desired: true,
+    network: "online",
+    phase: "connected",
+    attempt: 1,
+    generation: 1,
+  };
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target: TARGET,
+    state: yield* SubscriptionRef.make(state),
+    session: yield* SubscriptionRef.make(Option.some(rpcSession)),
+    prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
+  } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+  const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
+    Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+  const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+    _environmentId,
+    stream,
+  ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+  return Atom.runtime(
+    Layer.mergeAll(
+      Layer.succeed(
+        EnvironmentRegistry.EnvironmentRegistry,
+        EnvironmentRegistry.EnvironmentRegistry.of({
+          run,
+          followStream,
+          stateChanges: () => SubscriptionRef.changes(supervisor.state),
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+      ),
+      Layer.succeed(
+        SecureRandom.SecureRandom,
+        SecureRandom.make((size) => new Uint8Array(size)),
+      ),
+    ),
+  );
+});
+
 it.effect("saving a file refreshes uncommitted diffs of the repositories that contain it", () =>
   Effect.gen(function* () {
     const reads = new Map<string, number>();
@@ -47,47 +89,7 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
           Effect.succeed({ relativePath: input.relativePath }),
       },
     } as unknown as RpcSession.RpcSession;
-    const state: SupervisorConnectionState = {
-      ...AVAILABLE_CONNECTION_STATE,
-      desired: true,
-      network: "online",
-      phase: "connected",
-      attempt: 1,
-      generation: 1,
-    };
-    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-      target: TARGET,
-      state: yield* SubscriptionRef.make(state),
-      session: yield* SubscriptionRef.make(Option.some(rpcSession)),
-      prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
-      connect: Effect.void,
-      disconnect: Effect.void,
-      retryNow: Effect.void,
-    } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-    const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
-      _environmentId,
-      effect,
-    ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-    const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
-      _environmentId,
-      stream,
-    ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-    const runtime = Atom.runtime(
-      Layer.mergeAll(
-        Layer.succeed(
-          EnvironmentRegistry.EnvironmentRegistry,
-          EnvironmentRegistry.EnvironmentRegistry.of({
-            run,
-            followStream,
-            stateChanges: () => SubscriptionRef.changes(supervisor.state),
-          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-        ),
-        Layer.succeed(
-          SecureRandom.SecureRandom,
-          SecureRandom.make((size) => new Uint8Array(size)),
-        ),
-      ),
-    );
+    const runtime = yield* makeRuntime(rpcSession);
     const projects = createProjectEnvironmentAtoms(runtime, { projectAtom: () => Atom.make(null) });
     const review = createReviewEnvironmentAtoms(runtime);
     const registry = AtomRegistry.make();
@@ -118,4 +120,46 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
       "/elsewhere@working-tree": 1,
     });
   }),
+);
+
+it.effect.each([{ server: "answers by revision" }, { server: "predates revisions" }])(
+  "reading an unchanged file again keeps the same object ($server)",
+  ({ server }) =>
+    Effect.gen(function* () {
+      let text = "first";
+      const runtime = yield* makeRuntime({
+        client: {
+          [WS_METHODS.projectsReadFile]: ({ relativePath, ifRevision }: ProjectReadFileInput) =>
+            Effect.sync(() => {
+              const file = { relativePath, contents: text, byteLength: 5, truncated: false };
+              if (server === "predates revisions") return file;
+              const revision = `revision of ${text}`;
+              return ifRevision === revision
+                ? { ...file, contents: "", revision, notModified: true as const }
+                : { ...file, revision };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession);
+      const projects = createProjectEnvironmentAtoms(runtime, {
+        projectAtom: () => Atom.make(null),
+      });
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const list = projects.readFile({
+        environmentId: TARGET.environmentId,
+        input: { cwd: "/bot", relativePath: "TODO.json" },
+      });
+      registry.mount(list);
+      const read = AtomRegistry.getResult(registry, list, { suspendOnWaiting: true }).pipe(
+        Effect.tap(() => Effect.yieldNow),
+      );
+
+      const first = yield* read;
+      registry.refresh(list);
+      expect(yield* read).toBe(first);
+
+      text = "other";
+      registry.refresh(list);
+      expect((yield* read).contents).toBe("other");
+    }),
 );

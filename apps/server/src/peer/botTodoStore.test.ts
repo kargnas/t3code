@@ -6,9 +6,8 @@ import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as TestClock from "effect/testing/TestClock";
 
-import * as BotTodoService from "./BotTodoService.ts";
+import * as TodoStore from "./botTodoStore.ts";
 
 const SCHEMA_SQL = `
 CREATE TABLE todos (
@@ -53,12 +52,14 @@ const makeTempBotDir = Effect.acquireRelease(
   (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
 );
 
-describe("BotTodoService", () => {
+const closeTodos = (dir: string, ...todoIds: ReadonlyArray<string>) =>
+  Effect.promise(() => TodoStore.closeTodos(dir, todoIds, FIXED_NOW));
+
+describe("closeTodos", () => {
   it.effect(
     "closes single items, 3-level nested reviewGroups, bubbles auto-close, cancels linked questions, and mirrors TODO.json in SQLite mode",
     () =>
       Effect.gen(function* () {
-        yield* TestClock.setTime(DateTime.toEpochMillis(FIXED_NOW));
         const dir = yield* makeTempBotDir;
         const workspaceDir = NodePath.join(dir, "workspace");
         yield* Effect.promise(() => NodeFSP.mkdir(workspaceDir, { recursive: true, mode: 0o700 }));
@@ -212,14 +213,12 @@ describe("BotTodoService", () => {
           db.close();
         }
 
-        const service = BotTodoService.makeForBotFolder(Effect.succeedSome(dir));
         const readJson = (file: string) =>
           Effect.promise(async () =>
             JSON.parse(await NodeFSP.readFile(NodePath.join(dir, file), "utf8")),
           );
 
-        const r1 = yield* service.closeTodos({ todoIds: ["todo-solo"] });
-        expect(r1.closedIds).toEqual(["todo-solo"]);
+        expect(yield* closeTodos(dir, "todo-solo")).toEqual(["todo-solo"]);
 
         const todosAfter1 = (yield* readJson("TODO.json")) as Array<Record<string, unknown>>;
         const soloRecord = todosAfter1.find((item) => item.id === "todo-solo");
@@ -236,33 +235,32 @@ describe("BotTodoService", () => {
         expect(questionsAfter1.version).toBe(1);
         expect(questionsAfter1.questions[0]?.status).toBe("cancelled");
 
-        const r2 = yield* service.closeTodos({ todoIds: ["item-3a-1"] });
-        expect(r2.closedIds).toEqual(["item-3a-1"]);
+        expect(yield* closeTodos(dir, "item-3a-1")).toEqual(["item-3a-1"]);
 
-        const r3 = yield* service.closeTodos({ todoIds: ["item-3a-2"] });
-        expect(new Set(r3.closedIds)).toEqual(new Set(["item-3a-2", "rg-l3-a", "rg-l2-a"]));
+        expect(new Set(yield* closeTodos(dir, "item-3a-2"))).toEqual(
+          new Set(["item-3a-2", "rg-l3-a", "rg-l2-a"]),
+        );
 
         const todosAfter3 = (yield* readJson("TODO.json")) as Array<Record<string, unknown>>;
         expect(todosAfter3.find((item) => item.id === "rg-l3-a")?.status).toBe("done");
         expect(todosAfter3.find((item) => item.id === "rg-l2-a")?.status).toBe("done");
         expect(todosAfter3.find((item) => item.id === "rg-l1")?.status).toBe("review");
 
-        const r4 = yield* service.closeTodos({ todoIds: ["rg-l2-b"] });
-        expect(new Set(r4.closedIds)).toEqual(new Set(["rg-l2-b", "item-2b-1", "rg-l1"]));
+        expect(new Set(yield* closeTodos(dir, "rg-l2-b"))).toEqual(
+          new Set(["rg-l2-b", "item-2b-1", "rg-l1"]),
+        );
 
         const todosAfter4 = (yield* readJson("TODO.json")) as Array<Record<string, unknown>>;
         for (const id of ["rg-l1", "rg-l2-b", "item-2b-1"]) {
           expect(todosAfter4.find((item) => item.id === id)?.status).toBe("done");
         }
 
-        const r5 = yield* service.closeTodos({ todoIds: ["rg-l1", "todo-solo"] });
-        expect(r5.closedIds).toEqual([]);
+        expect(yield* closeTodos(dir, "rg-l1", "todo-solo")).toEqual([]);
       }),
   );
 
   it.effect("mirrors when a to-do was added and last worked on once the store keeps them", () =>
     Effect.gen(function* () {
-      yield* TestClock.setTime(DateTime.toEpochMillis(FIXED_NOW));
       const dir = yield* makeTempBotDir;
       const workspaceDir = NodePath.join(dir, "workspace");
       yield* Effect.promise(() => NodeFSP.mkdir(workspaceDir, { recursive: true, mode: 0o700 }));
@@ -281,8 +279,7 @@ describe("BotTodoService", () => {
         db.close();
       }
 
-      const service = BotTodoService.makeForBotFolder(Effect.succeedSome(dir));
-      yield* service.closeTodos({ todoIds: ["todo-review"] });
+      yield* closeTodos(dir, "todo-review");
 
       const todos = (yield* Effect.promise(async () =>
         JSON.parse(await NodeFSP.readFile(NodePath.join(dir, "TODO.json"), "utf8")),
@@ -301,7 +298,6 @@ describe("BotTodoService", () => {
     "closes nested reviewGroups atomically in JSON-only mode when bot.sqlite is absent",
     () =>
       Effect.gen(function* () {
-        yield* TestClock.setTime(DateTime.toEpochMillis(FIXED_NOW));
         const dir = yield* makeTempBotDir;
         const todoPath = NodePath.join(dir, "TODO.json");
         yield* Effect.promise(() =>
@@ -352,11 +348,10 @@ describe("BotTodoService", () => {
           ),
         );
 
-        const service = BotTodoService.makeForBotFolder(Effect.succeedSome(dir));
-        const first = yield* service.closeTodos({ todoIds: ["leaf-1"] });
-        expect(first.closedIds).toEqual(["leaf-1"]);
-        const second = yield* service.closeTodos({ todoIds: ["leaf-2"] });
-        expect(new Set(second.closedIds)).toEqual(new Set(["leaf-2", "rg-2", "rg-1"]));
+        expect(yield* closeTodos(dir, "leaf-1")).toEqual(["leaf-1"]);
+        expect(new Set(yield* closeTodos(dir, "leaf-2"))).toEqual(
+          new Set(["leaf-2", "rg-2", "rg-1"]),
+        );
 
         const updated = (yield* Effect.promise(async () =>
           JSON.parse(await NodeFSP.readFile(todoPath, "utf8")),
@@ -369,11 +364,8 @@ describe("BotTodoService", () => {
       }),
   );
 
-  it.effect("returns typed BotCloseTodosError when the bot folder is unavailable", () =>
-    Effect.gen(function* () {
-      const service = BotTodoService.makeForBotFolder(Effect.succeedNone);
-      const exit = yield* Effect.exit(service.closeTodos({ todoIds: ["todo-1"] }));
-      expect(exit._tag).toBe("Failure");
-    }),
-  );
+  it("fails with its reason when the bot folder is missing", () =>
+    expect(
+      TodoStore.closeTodos(NodePath.join(NodeOS.tmpdir(), "t3-no-bot"), ["todo-1"], FIXED_NOW),
+    ).rejects.toMatchObject({ reason: "bot_folder_unavailable" }));
 });

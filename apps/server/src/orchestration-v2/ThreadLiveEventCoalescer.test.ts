@@ -15,6 +15,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
@@ -368,38 +369,49 @@ describe("ThreadLiveEventCoalescer", () => {
   );
 
   it.effect(
-    "flushes growing text on the fixed window and charges only unacknowledged survivors",
+    "sends text after a pause at once, merges what grows within the window, and charges only unacknowledged survivors",
     () =>
       Effect.gen(function* () {
         const coalescer = yield* makeThreadLiveEventCoalescer();
-        const first = [makeStreamingMessage(1, { text: "é" }), makeTextItem(2, { text: "é" })];
-        const latest = [makeStreamingMessage(3, { text: "éé" }), makeTextItem(4, { text: "éé" })];
-        const serializedBytes = (events: ReadonlyArray<ThreadEvent>) =>
-          events.reduce((sum, event) => sum + Buffer.byteLength(encodeEvent(event)), 0);
-        yield* coalescer.offerAll(first);
-        yield* TestClock.adjust("40 millis");
-        yield* coalescer.offerAll(latest);
-        expect(yield* coalescer.usage).toEqual({
-          retainedItems: 2,
-          retainedSerializedBytes: serializedBytes(latest),
+        const text = (sequence: number, value: string) => [
+          makeStreamingMessage(sequence, { text: value }),
+          makeTextItem(sequence + 1, { text: value }),
+        ];
+        const [first, replaced, latest, next] = [
+          text(1, "é"),
+          text(3, "éé"),
+          text(5, "ééé"),
+          text(7, "éééé"),
+        ];
+        const usageOf = (events: ReadonlyArray<ThreadEvent>) => ({
+          retainedItems: events.length,
+          retainedSerializedBytes: events.reduce(
+            (sum, event) => sum + Buffer.byteLength(encodeEvent(event)),
+            0,
+          ),
         });
-        yield* TestClock.adjust("10 millis");
-        const expectedUsage = {
-          retainedItems: 2,
-          retainedSerializedBytes: serializedBytes(latest),
-        };
-        expect(yield* coalescer.usage).toEqual(expectedUsage);
         const pull = yield* Stream.toPull(coalescer.stream);
-        expect(yield* pull).toEqual(latest);
-        expect(yield* coalescer.usage).toEqual(expectedUsage);
+        yield* coalescer.offerAll(first);
+        expect(yield* pull).toEqual(first);
 
-        const next = [makeStreamingMessage(5), makeTextItem(6)];
-        yield* coalescer.offerAll(next);
+        yield* TestClock.adjust("20 millis");
+        yield* coalescer.offerAll(replaced);
+        yield* TestClock.adjust("20 millis");
+        yield* coalescer.offerAll(latest);
+        expect(yield* coalescer.usage).toEqual(usageOf([...first, ...latest]));
+        const waiting = yield* Effect.forkChild(pull);
+        yield* TestClock.adjust("9 millis");
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Fiber.join(waiting)).toEqual(latest);
+        expect(yield* coalescer.usage).toEqual(usageOf(latest));
+
         yield* TestClock.adjust("50 millis");
+        yield* coalescer.offerAll(next);
         expect(yield* pull).toEqual(next);
         yield* coalescer.end;
         yield* pull.pipe(Effect.result);
-        expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
+        expect(yield* coalescer.usage).toEqual(usageOf([]));
       }),
   );
 

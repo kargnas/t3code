@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -44,6 +45,10 @@ const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
+
+/** `fileContentRevision` of a text, by the native digest: a large file takes the script one 4 ms. */
+const nativeContentRevision = (contents: string) =>
+  `${contents.length}:${NodeCrypto.createHash("sha256").update(contents).digest("hex")}`;
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {
@@ -590,7 +595,16 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.readFile",
   )(function* (input) {
     const target = yield* resolveReadTarget(input);
-    return yield* readTarget(input, target, PROJECT_READ_FILE_MAX_BYTES);
+    const file: ProjectReadFileResult = yield* readTarget(
+      input,
+      target,
+      PROJECT_READ_FILE_MAX_BYTES,
+    );
+    if (file.exists === false || file.truncated) return file;
+    const revision = nativeContentRevision(file.contents);
+    return input.ifRevision === revision
+      ? { ...file, contents: "", revision, notModified: true }
+      : { ...file, revision };
   });
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.

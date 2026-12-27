@@ -1,13 +1,19 @@
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group";
+import { useId } from "react";
 
 import { cn } from "~/lib/utils";
 
-function RadioGroup({ className, ...props }: RadioGroupPrimitive.Props) {
+function RadioGroup({ className, name, ...props }: RadioGroupPrimitive.Props) {
+  const generatedName = useId();
   return (
     <RadioGroupPrimitive
-      className={cn("flex flex-col gap-3", className)}
+      // A press on a label focuses the radio's hidden input, and the browser scrolls to it. Base UI
+      // keeps that input beside its radio only in a group with a name, and `relative` makes it
+      // scroll along.
+      className={cn("relative flex flex-col gap-3", className)}
       data-slot="radio-group"
+      name={name ?? generatedName}
       {...props}
     />
   );
