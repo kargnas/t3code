@@ -49,8 +49,6 @@ export interface BotReviewActions {
   /** The rows' width on the page, for how far a full swipe goes. */
   readonly width: number;
   readonly surfaceClassName: string;
-  /** Whether rows may take their swipe gesture yet, which is slow to mount. */
-  readonly swipeReady: boolean;
   readonly canClose: boolean;
   /** Whether the user may mention or delete to-dos. */
   readonly canOperate: boolean;
@@ -344,8 +342,7 @@ export function BotReviewTodo({
   const { todo } = node;
   const failure = review.closeErrors.get(node.key);
   const row = node.branch ? <BranchHeader node={node} /> : <LeafRow node={node} />;
-  const swipeable =
-    review.swipeReady && review.canClose && canCloseBotTodo(todo) && node.closeIds.length > 0;
+  const swipeable = review.canClose && canCloseBotTodo(todo) && node.closeIds.length > 0;
   return (
     <View
       className={cn(

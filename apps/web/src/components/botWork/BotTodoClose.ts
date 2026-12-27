@@ -64,8 +64,10 @@ export function useBotTodos(botRef: ScopedThreadRef) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the closer, which outlives this view, what the list file has now
   useEffect(() => {
-    if (rawTodos !== null) botTodoCloserFor(registry).read(botRef.environmentId, rawTodos);
-  }, [botRef.environmentId, rawTodos, registry]);
+    if (file !== null && rawTodos !== null) {
+      botTodoCloserFor(registry).read(botRef.environmentId, rawTodos);
+    }
+  }, [botRef.environmentId, file, rawTodos, registry]);
 
   const { todos, todosWithHeld } = applyPendingBotTodoChanges(rawTodos, {
     deletedIds,

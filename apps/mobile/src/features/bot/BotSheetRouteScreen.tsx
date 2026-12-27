@@ -58,7 +58,7 @@ import {
 import { botSync } from "../../state/botSync";
 import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { saveMobilePreferences } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -92,11 +92,14 @@ import {
 } from "./BotVerticalRail";
 import { BotSyncSheet } from "./BotSyncSheet";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
+import {
+  botWorkPanelPreferencesAtom,
+  saveBotWorkPanelPreferences,
+} from "./botWorkPanelPreferences";
 import type { BotSheetParams } from "./bot-navigation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   Easing,
   Extrapolation,
@@ -152,7 +155,6 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const threadId = ThreadId.make(props.route.params.threadId);
   const liveBotTarget = useAtomValue(botTargetAtom);
   const [syncSheetOpen, setSyncSheetOpen] = useState(false);
-  const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const servesTokens = useAtomValue(pairedBotTokensSupportedAtom({ environmentId, threadId }));
 
@@ -194,9 +196,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     enabled: !botLayout.dockedWorkPanel,
   });
 
-  const savedTab = AsyncResult.isSuccess(preferences)
-    ? preferences.value.botWorkLastTab
-    : undefined;
+  const { botWorkLastTab: savedTab } = useAtomValue(botWorkPanelPreferencesAtom);
   const activeTab: BotWorkTab =
     savedTab !== undefined && (savedTab !== "tokens" || servesTokens) ? savedTab : "coding";
 
@@ -282,7 +282,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
 
   const handleSelectRailTab = (tab: BotWorkTab) => {
     Keyboard.dismiss();
-    void savePreferences({ botWorkLastTab: tab });
+    saveBotWorkPanelPreferences({ botWorkLastTab: tab });
     if (botLayout.dockedWorkPanel) {
       setDockedOpen(true);
       return;
