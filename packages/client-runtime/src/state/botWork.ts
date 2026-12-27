@@ -1249,18 +1249,23 @@ export async function sendBotQuestionAnswers(input: {
   }
 }
 
-const isBotIgnoreQuestionError = Schema.is(BotIgnoreQuestionError);
-const IGNORE_FAILURE_REASONS: Readonly<Record<BotIgnoreQuestionError["reason"], Marked>> = {
-  already_closed: msg("This question was already answered or closed."),
-  bot_folder_unavailable: msg("The bot folder is not available."),
-  question_list_unreadable: msg("Could not read the questions."),
-  write_failed: msg("Could not save the question list."),
+/** Why a change of the bot's lists did not reach the machine that runs the bot. */
+const RUNNING_MACHINE_REASONS = {
   running_machine_unreachable: msg(
     "The machine that runs the bot did not answer. Check that it is on and up to date, and that both machines are linked to each other.",
   ),
   running_machine_unknown: msg(
     "Still finding out which machine runs the bot. Try again in a minute.",
   ),
+};
+
+const isBotIgnoreQuestionError = Schema.is(BotIgnoreQuestionError);
+const IGNORE_FAILURE_REASONS: Readonly<Record<BotIgnoreQuestionError["reason"], Marked>> = {
+  ...RUNNING_MACHINE_REASONS,
+  already_closed: msg("This question was already answered or closed."),
+  bot_folder_unavailable: msg("The bot folder is not available."),
+  question_list_unreadable: msg("Could not read the questions."),
+  write_failed: msg("Could not save the question list."),
 };
 
 /** What a question says when the ignore that should have taken it away failed. */
@@ -1506,6 +1511,7 @@ export const botTodoCloseErrorsAtom = Atom.family((_environmentId: EnvironmentId
 
 const isBotCloseTodosError = Schema.is(BotCloseTodosError);
 const CLOSE_FAILURE_REASONS: Readonly<Record<BotCloseTodosError["reason"], Marked>> = {
+  ...RUNNING_MACHINE_REASONS,
   bot_folder_unavailable: msg("The bot folder is not available."),
   todo_store_missing: msg("The bot folder has no to-do list."),
   todo_store_invalid: msg("Could not read the to-do list."),

@@ -674,6 +674,7 @@ const openPair = Effect.fn("test.openPair")(function* (
       syncNow: call((current) => current.syncNow()),
       ignore: (questionId: BotQuestionId) =>
         call((current) => current.ignoreQuestion({ questionId })),
+      closeTodo: (todoId: string) => call((current) => current.closeTodos({ todoIds: [todoId] })),
       /** The next change of the question list that clients of the machine hear of. */
       questionsChange: Effect.suspend(() => Stream.runHead(service.questionChanges)),
       unpair: call((current) => current.unpair()),
@@ -2174,7 +2175,7 @@ it.live("a backup without a link to the main machine can end the pair too", () =
   }).pipe(Effect.provide(layerPair)),
 );
 
-type QuestionHost = { readonly bot: { readonly file: (name: string) => string } };
+type StoreHost = { readonly bot: { readonly file: (name: string) => string } };
 const listedQuestion = (id: BotQuestionId, over: Record<string, unknown> = {}) => ({
   id,
   text: `Question ${id}`,
@@ -2192,7 +2193,7 @@ const IGNORED = { stored: "cancelled: 무시함", listed: "cancelled: 무시함"
 const PENDING = { stored: "pending", listed: "pending" };
 
 /** The bot's store with three open questions, and the list that clients read. */
-const askQuestions = Effect.fn("test.askQuestions")(function* ({ bot }: QuestionHost) {
+const askQuestions = Effect.fn("test.askQuestions")(function* ({ bot }: StoreHost) {
   yield* Effect.promise(async () => {
     await NodeFSP.mkdir(bot.file("workspace"), { recursive: true });
     const db = new NodeSqlite.DatabaseSync(bot.file(BOT_SQLITE_PATH));
@@ -2214,14 +2215,14 @@ const askQuestions = Effect.fn("test.askQuestions")(function* ({ bot }: Question
   });
 });
 
-const changeStore = ({ bot }: QuestionHost, sql: string) =>
+const changeStore = ({ bot }: StoreHost, sql: string) =>
   Effect.sync(() => {
     const db = new NodeSqlite.DatabaseSync(bot.file(BOT_SQLITE_PATH));
     db.exec(sql);
     db.close();
   });
 
-const storedQuestion = ({ bot }: QuestionHost, id: number) =>
+const storedQuestion = ({ bot }: StoreHost, id: number) =>
   Effect.sync(() => {
     const db = new NodeSqlite.DatabaseSync(bot.file(BOT_SQLITE_PATH), { readOnly: true });
     const row = db.prepare("SELECT * FROM questions WHERE id = ?").get(id)!;
@@ -2230,7 +2231,7 @@ const storedQuestion = ({ bot }: QuestionHost, id: number) =>
     return row.answer === null ? "pending" : `answered: ${row.answer}`;
   });
 
-const questionOn = Effect.fn("test.questionOn")(function* (host: QuestionHost, id: number) {
+const questionOn = Effect.fn("test.questionOn")(function* (host: StoreHost, id: number) {
   const list = decodeJson(
     yield* Effect.promise(() => NodeFSP.readFile(host.bot.file("QUESTIONS.json"), "utf8")),
   ) as { readonly questions: ReadonlyArray<ReturnType<typeof listedQuestion>> };
@@ -2240,6 +2241,42 @@ const questionOn = Effect.fn("test.questionOn")(function* (host: QuestionHost, i
     listed: status === "pending" ? status : `${status}: ${closeReason ?? answer}`,
   };
 });
+
+/** The bot's store with a to-do and one under it in review, and the list that clients read. */
+const keepTodos = Effect.fn("test.keepTodos")(function* ({ bot }: StoreHost) {
+  yield* Effect.promise(async () => {
+    await NodeFSP.mkdir(bot.file("workspace"), { recursive: true });
+    const db = new NodeSqlite.DatabaseSync(bot.file(BOT_SQLITE_PATH));
+    db.exec(`PRAGMA journal_mode = WAL;
+      CREATE TABLE todos (
+        id TEXT PRIMARY KEY, parent_id TEXT, text TEXT NOT NULL, status TEXT NOT NULL,
+        due_at TEXT, status_at TEXT, closed_at TEXT
+      ) STRICT;
+      INSERT INTO todos (id, parent_id, text, status) VALUES
+        ('trip', NULL, 'Plan the trip', 'review'), ('hotel', 'trip', 'Book a hotel', 'review');`);
+    db.close();
+    const listed = [
+      { id: "trip", parentId: null, text: "Plan the trip", status: "review", dueAt: null },
+      { id: "hotel", parentId: "trip", text: "Book a hotel", status: "review", dueAt: null },
+    ];
+    await NodeFSP.writeFile(bot.file("TODO.json"), JSON.stringify(listed));
+  });
+});
+
+const todosOn = Effect.fn("test.todosOn")(function* ({ bot }: StoreHost) {
+  type Todos = ReadonlyArray<{ readonly id: string; readonly status: string }>;
+  const listed = decodeJson(
+    yield* Effect.promise(() => NodeFSP.readFile(bot.file("TODO.json"), "utf8")),
+  ) as Todos;
+  const db = new NodeSqlite.DatabaseSync(bot.file(BOT_SQLITE_PATH), { readOnly: true });
+  const stored = db.prepare("SELECT id, status FROM todos").all() as unknown as Todos;
+  db.close();
+  const show = (todos: Todos) => todos.map(({ id, status }) => `${id}: ${status}`);
+  return { stored: show(stored), listed: show(listed) };
+});
+const inBoth = (...todos: ReadonlyArray<string>) => ({ stored: todos, listed: todos });
+const IN_REVIEW = inBoth("trip: review", "hotel: review");
+const CLOSED = inBoth("trip: done", "hotel: done");
 
 it.live.each([
   { on: "main", links: "both" },
@@ -2374,10 +2411,11 @@ it.live("a machine that starts asks who runs the bot before it closes a question
   }).pipe(Effect.provide(layerPair)),
 );
 
-it.live("a question ignored while the bot moves closes on the machine that then runs it", () =>
+it.live("what is closed while the bot moves closes on the machine that then runs it", () =>
   Effect.gen(function* () {
     const { a: old, b: next, roles, settle } = yield* openPair();
     yield* askQuestions(old);
+    yield* keepTodos(old);
     yield* settle(1);
     const lastSync = yield* Deferred.make<void>();
     const goOn = yield* Deferred.make<void>();
@@ -2389,24 +2427,87 @@ it.live("a question ignored while the bot moves closes on the machine that then 
     yield* Deferred.await(lastSync);
     const asked = yield* Deferred.make<void>();
     next.before.heartbeat = Effect.asVoid(Deferred.succeed(asked, undefined));
-    const ignoring = yield* Effect.forEach([next.ignore(1), old.ignore(2)], (ignore) =>
-      Effect.forkChild(ignore, { startImmediately: true }),
+    const closing = yield* Effect.forEach(
+      [
+        next.ignore(1),
+        old.ignore(2),
+        Effect.asVoid(next.closeTodo("hotel")),
+        Effect.asVoid(old.closeTodo("trip")),
+      ],
+      (close) => Effect.forkChild(close, { startImmediately: true }),
     );
     yield* Deferred.await(asked);
     yield* Deferred.succeed(goOn, undefined);
     yield* Fiber.join(move);
-    yield* Effect.forEach(ignoring, Fiber.join);
+    yield* Effect.forEach(closing, Fiber.join);
     expect(yield* roles).toEqual(["standby", "primary"]);
     yield* settle(1);
     for (const host of [old, next]) {
       expect(yield* questionOn(host, 1)).toEqual(IGNORED);
       expect(yield* questionOn(host, 2)).toEqual(IGNORED);
+      expect(yield* todosOn(host)).toEqual(CLOSED);
     }
 
     // The machine that was asked gives the bot away before it gets to the question.
     next.before["ignore-question"] = next.move(moveToBackup).pipe(Effect.asVoid);
     expect((yield* Effect.flip(old.ignore(3))).reason).toBe("running_machine_unreachable");
     expect(yield* questionOn(old, 3)).toEqual(PENDING);
+  }).pipe(Effect.provide(layerPair)),
+);
+
+it.live.each([
+  { on: "main", links: "both" },
+  { on: "backup", links: "both" },
+  { on: "backup", links: "b-to-a" },
+] as const)(
+  "a to-do closed on the $on machine stays closed on both, with no message, links $links",
+  ({ on, links }) =>
+    Effect.gen(function* () {
+      const { a: main, b: backup, settle } = yield* openPair({ links });
+      yield* keepTodos(main);
+      yield* settle(1);
+      const { closedIds } = yield* (on === "main" ? main : backup).closeTodo("trip");
+      expect(closedIds).toEqual(["trip", "hotel"]);
+      expect(yield* todosOn(main)).toEqual(CLOSED);
+      yield* settle(1);
+      for (const host of [main, backup]) {
+        expect(yield* todosOn(host)).toEqual(CLOSED);
+        expect(yield* host.turns).toEqual([]);
+      }
+    }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("a to-do stays open when its close does not reach the store of the bot", () =>
+  Effect.gen(function* () {
+    const { a: main, b: backup, roles, time, settle } = yield* openPair();
+    const reasonOf = (host: typeof main) =>
+      Effect.map(Effect.flip(host.closeTodo("trip")), ({ reason }) => reason);
+    yield* keepTodos(main);
+    yield* settle(1);
+
+    yield* main.setPluggedIn(false);
+    expect(yield* reasonOf(backup)).toBe("running_machine_unreachable");
+    yield* main.setPluggedIn(true);
+    yield* changeStore(main, "ALTER TABLE todos RENAME TO tasks;");
+    expect(yield* reasonOf(backup)).toBe("todo_store_invalid");
+    yield* changeStore(main, "ALTER TABLE tasks RENAME TO todos;");
+
+    // Nobody tells a machine that starts who runs the bot. After a minute it goes on as before.
+    yield* backup.setPluggedIn(false);
+    yield* main.restart;
+    expect(yield* reasonOf(main)).toBe("running_machine_unknown");
+    for (const host of [main, backup]) expect(yield* todosOn(host)).toEqual(IN_REVIEW);
+    yield* time.advance(60_000);
+    yield* main.closeTodo("hotel");
+    expect(yield* todosOn(main)).toEqual(inBoth("trip: review", "hotel: done"));
+
+    // One that took the bot over meanwhile does.
+    yield* backup.move(takeOver);
+    yield* backup.setPluggedIn(true);
+    yield* main.restart;
+    yield* main.closeTodo("trip");
+    expect(yield* roles).toEqual(["standby", "primary"]);
+    expect((yield* todosOn(backup)).stored).toContain("trip: done");
   }).pipe(Effect.provide(layerPair)),
 );
 
@@ -2601,6 +2702,7 @@ it.live(
           failover: (input) => serviceA.failover(input),
           syncNow: () => serviceA.syncNow(),
           ignoreQuestion: (input) => serviceA.ignoreQuestion(input),
+          closeTodos: (input) => serviceA.closeTodos(input),
           questionChanges: serviceA.questionChanges,
           runMonitorTick: () => serviceA.runMonitorTick(),
         }),

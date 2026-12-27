@@ -47,6 +47,7 @@ import * as GitSync from "./botGitSync.ts";
 import * as QuestionStore from "./botQuestionStore.ts";
 import * as ScheduledSync from "./botScheduledSync.ts";
 import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
+import * as TodoStore from "./botTodoStore.ts";
 import * as WorkSync from "./botWorkSync.ts";
 import {
   AuthAccessReadScope,
@@ -65,6 +66,7 @@ import {
   BOT_SYNC_STATUS_ROUTE,
   BOT_SYNC_SYNC_NOW_ROUTE,
   BOT_SYNC_UNPAIR_ROUTE,
+  BotCloseTodosError,
   BotIgnoreQuestionError,
   BotSyncCandidatesResult,
   BotSyncFailoverInput,
@@ -74,6 +76,8 @@ import {
   BotSyncResult,
   BotSyncStatus,
   type BotChange,
+  type BotCloseTodosInput,
+  type BotCloseTodosResult,
   type BotHaSummary,
   type BotIgnoreQuestionInput,
   type BotMessage,
@@ -145,6 +149,10 @@ export class BotSync extends Context.Service<
     readonly ignoreQuestion: (
       input: BotIgnoreQuestionInput,
     ) => Effect.Effect<void, BotIgnoreQuestionError>;
+    /** Closes to-dos on the machine that runs the bot, without a message to the bot. */
+    readonly closeTodos: (
+      input: BotCloseTodosInput,
+    ) => Effect.Effect<BotCloseTodosResult, BotCloseTodosError>;
     /** Later changes of this machine's question list that no turn of the bot made. */
     readonly questionChanges: Stream.Stream<BotQuestionsChange>;
     readonly runMonitorTick: () => Effect.Effect<void>;
@@ -171,6 +179,9 @@ const notIgnored = (cause: unknown): BotIgnoreQuestionError =>
   isIgnoreQuestionError(cause)
     ? cause
     : new BotIgnoreQuestionError({ reason: "write_failed", cause });
+const isCloseTodosError = Schema.is(BotCloseTodosError);
+const notClosed = (cause: unknown): BotCloseTodosError =>
+  isCloseTodosError(cause) ? cause : new BotCloseTodosError({ reason: "write_failed", cause });
 
 const failureKind = (error: unknown): string => {
   if (isLinkError(error)) return error.reason;
@@ -1056,7 +1067,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   /** Held while the saved state is read and written back. */
   const stateLock = yield* Semaphore.make(1);
   const moves = yield* Semaphore.make(1);
-  /** Held while this machine gives the bot away, and while it closes a question. */
+  /** Held while this machine gives the bot away, and while it closes a question or to-dos. */
   const handingOver = yield* Semaphore.make(1);
   const reviewing = yield* Semaphore.make(1);
   const settling = yield* Semaphore.make(1);
@@ -1686,7 +1697,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       ),
     );
 
-  /** Brings a closed question to the other machine in the background, before the next round. */
+  /** Brings what was closed to the other machine in the background, before the next round. */
   const syncSoon = Effect.gen(function* () {
     const pairing = yield* readPairing;
     if (pairing === null) return;
@@ -1695,6 +1706,16 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     if (state.lastSyncError !== null || !(yield* beginsSyncs(pairing, state))) return;
     yield* syncWithPeer(pairing);
   }).pipe(lock.withPermit, logged, Effect.forkIn(scope));
+
+  /**
+   * The machine that runs the bot, or null while this one does not know. Only that machine changes
+   * the bot's lists, because a sync overwrites the copy on the other one.
+   */
+  const runningMachine = Effect.gen(function* () {
+    const pairing = yield* readPairing;
+    if (pairing !== null && (yield* readState(pairing)).role === "standby") return pairing.peer;
+    return (yield* lease.isOver(threadId)) ? null : id;
+  });
 
   /** Whether an answer waits in the queue or in the running turn, where the bot may not have read it. */
   const hasAnswerOnItsWay = Effect.fn("BotSync.hasAnswerOnItsWay")(function* (
@@ -1748,25 +1769,23 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       ) {
         yield* logged(checkPeer());
       }
-      const runsBot = yield* Effect.gen(function* () {
-        const pairing = yield* readPairing;
-        if (pairing === null || (yield* readState(pairing)).role !== "standby") {
-          if (yield* lease.isOver(threadId)) {
-            return yield* new BotIgnoreQuestionError({ reason: "running_machine_unknown" });
-          }
-          yield* closeQuestion(questionId);
-          return null;
+      const machine = yield* Effect.gen(function* () {
+        const runsBot = yield* runningMachine;
+        if (runsBot === null) {
+          return yield* new BotIgnoreQuestionError({ reason: "running_machine_unknown" });
         }
-        // An answer sent to this machine waits here until the other one takes it over.
-        if (yield* hasAnswerOnItsWay(questionId)) {
+        if (runsBot === id) {
+          yield* closeQuestion(questionId);
+        } else if (yield* hasAnswerOnItsWay(questionId)) {
+          // An answer sent to this machine waits here until the other one takes it over.
           return yield* new BotIgnoreQuestionError({ reason: "already_closed" });
         }
-        return pairing.peer;
+        return runsBot;
       }).pipe(onceMoved);
-      if (runsBot === null) return;
+      if (machine === id) return;
       const { ignoreFailure } = yield* postToPeer(
-        runsBot,
-        { type: "ignore-question", from: id, to: runsBot, questionId },
+        machine,
+        { type: "ignore-question", from: id, to: machine, questionId },
         30,
       ).pipe(
         Effect.mapError(
@@ -1780,6 +1799,60 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     },
     toTheEnd,
     Effect.mapError(notIgnored),
+  );
+
+  /** Closes to-dos in this machine's store. The caller waited for moves and has checked the role. */
+  const closeTodosHere = Effect.fn("BotSync.closeTodosHere")(function* (
+    todoIds: ReadonlyArray<string>,
+  ) {
+    const root = yield* input.botFolder;
+    if (Option.isNone(root)) {
+      return yield* new BotCloseTodosError({ reason: "bot_folder_unavailable" });
+    }
+    const now = yield* DateTime.now;
+    const closedIds = yield* commands.withLock(
+      threadId,
+      Effect.tryPromise({
+        try: () => TodoStore.closeTodos(root.value, todoIds, now),
+        catch: notClosed,
+      }),
+    );
+    yield* syncSoon;
+    return closedIds;
+  });
+
+  const closeTodos = Effect.fn("BotSync.closeTodos")(
+    function* ({ todoIds }: BotCloseTodosInput) {
+      // After a start or a sleep, only the peer can tell whether it has taken the bot over.
+      if ((yield* runningMachine) === null) yield* logged(checkPeer());
+      const { machine, closedIds } = yield* Effect.gen(function* () {
+        const runsBot = yield* runningMachine;
+        if (runsBot === null) {
+          return yield* new BotCloseTodosError({ reason: "running_machine_unknown" });
+        }
+        return {
+          machine: runsBot,
+          closedIds: runsBot === id ? yield* closeTodosHere(todoIds) : null,
+        };
+      }).pipe(onceMoved);
+      if (closedIds !== null) return { closedIds };
+      const reply = yield* postToPeer(
+        machine,
+        { type: "close-todos", from: id, to: machine, todoIds },
+        30,
+      ).pipe(
+        Effect.mapError(
+          (cause) => new BotCloseTodosError({ reason: "running_machine_unreachable", cause }),
+        ),
+      );
+      yield* syncSoon;
+      if (reply.closedTodoIds !== undefined) return { closedIds: reply.closedTodoIds };
+      return yield* new BotCloseTodosError({
+        reason: reply.closeFailure ?? "running_machine_unreachable",
+      });
+    },
+    toTheEnd,
+    Effect.mapError(notClosed),
   );
 
   const emptyReply = (to: EnvironmentId, folder: string): BotSyncResult => ({
@@ -1880,9 +1953,17 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         return { ...reply, ...(yield* report(state)) };
       }
 
-      if (request.type === "ignore-question") {
+      if (request.type === "ignore-question" || request.type === "close-todos") {
         if ((yield* readState(pairing)).role === "standby") {
           return yield* new Refused({ cause: 409 });
+        }
+        if (request.type === "close-todos") {
+          return yield* closeTodosHere(request.todoIds).pipe(
+            Effect.match({
+              onSuccess: (closedTodoIds) => ({ ...reply, closedTodoIds }),
+              onFailure: ({ reason }) => ({ ...reply, closeFailure: reason }),
+            }),
+          );
         }
         return yield* closeQuestion(request.questionId).pipe(
           Effect.match({
@@ -1935,6 +2016,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         case "handover":
           return toTheEnd(lock.withPermit(effect));
         case "ignore-question":
+        case "close-todos":
           return toTheEnd(onceMoved(effect));
         case "pair-setup":
         case "pair-remove":
@@ -2351,6 +2433,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     failover,
     syncNow,
     ignoreQuestion,
+    closeTodos,
     questionChanges: Stream.fromPubSub(questionChanges),
     runMonitorTick,
   });

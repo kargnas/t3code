@@ -319,7 +319,6 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as BotSync from "./peer/BotSync.ts";
-import * as BotTodoService from "./peer/BotTodoService.ts";
 import * as BotMessageReactions from "./orchestration-v2/BotMessageReactions.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
@@ -3528,7 +3527,6 @@ const layerWsRpc = (
         const projectService = yield* ProjectService.ProjectService;
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const botSync = yield* BotSync.BotSync;
-        const botTodos = yield* BotTodoService.BotTodoService;
         const botReactions = yield* BotMessageReactions.BotMessageReactions;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
@@ -4863,7 +4861,7 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [WS_METHODS.botCloseTodos]: (input) => botTodos.closeTodos(input),
+          [WS_METHODS.botCloseTodos]: (input) => botSync.closeTodos(input),
           [WS_METHODS.botIgnoreQuestion]: (input) => botSync.ignoreQuestion(input),
           [WS_METHODS.botSubscribeQuestions]: (_input) => botSync.questionChanges,
           [WS_METHODS.botSetMessageReaction]: (input) => botReactions.set({ ...input, by: "user" }),
@@ -5435,7 +5433,6 @@ export const layer = Layer.unwrap(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
               Layer.provide(OtlpEndpointCheck.layer),
-              Layer.provide(BotTodoService.layer),
               Layer.provide(
                 Layer.succeed(
                   PullRequestReviewGuideService.PullRequestReviewGuideService,

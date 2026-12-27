@@ -98,6 +98,15 @@ const BotIgnoreQuestionFailure = Schema.Literals([
   "running_machine_unknown",
 ]);
 
+const BotCloseTodosFailure = Schema.Literals([
+  "bot_folder_unavailable",
+  "todo_store_missing",
+  "todo_store_invalid",
+  "write_failed",
+  "running_machine_unreachable",
+  "running_machine_unknown",
+]);
+
 export const BotSqliteSnapshot = Schema.Struct({
   path: Schema.Literal(BOT_SQLITE_PATH),
   hash: BotDigest,
@@ -313,6 +322,11 @@ export const BotSyncRequest = Schema.Union([
   }),
   Schema.Struct({
     ...botAddresses,
+    type: Schema.Literal("close-todos"),
+    todoIds: Schema.Array(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    ...botAddresses,
     type: Schema.Literal("review"),
     folderId: BotDigest,
     key: BotDigest,
@@ -368,6 +382,10 @@ export const BotSyncResult = Schema.Struct({
   bidirectional: Schema.optionalKey(Schema.Boolean),
   /** Why an `ignore-question` request left the question as it was. */
   ignoreFailure: Schema.optionalKey(BotIgnoreQuestionFailure),
+  /** What a `close-todos` request closed. */
+  closedTodoIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Why a `close-todos` request closed nothing. */
+  closeFailure: Schema.optionalKey(BotCloseTodosFailure),
 });
 export type BotSyncResult = typeof BotSyncResult.Type;
 
@@ -443,15 +461,7 @@ export type BotCloseTodosResult = typeof BotCloseTodosResult.Type;
 
 export class BotCloseTodosError extends Schema.TaggedError<BotCloseTodosError>()(
   "BotCloseTodosError",
-  {
-    reason: Schema.Literals([
-      "bot_folder_unavailable",
-      "todo_store_missing",
-      "todo_store_invalid",
-      "write_failed",
-    ]),
-    cause: Schema.optional(Schema.Defect()),
-  },
+  { reason: BotCloseTodosFailure, cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
     switch (this.reason) {
@@ -463,6 +473,10 @@ export class BotCloseTodosError extends Schema.TaggedError<BotCloseTodosError>()
         return "Bot to-do list could not be read.";
       case "write_failed":
         return "Failed to update the bot to-do list.";
+      case "running_machine_unreachable":
+        return "The machine that runs the bot did not take the change.";
+      case "running_machine_unknown":
+        return "It is not known yet which machine runs the bot.";
     }
   }
 }
