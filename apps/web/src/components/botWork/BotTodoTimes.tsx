@@ -9,7 +9,7 @@ import { useGT, useMessages } from "gt-react";
 import { CalendarPlusIcon, HammerIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { useNowMinute } from "../../hooks/useNowMinute";
+import { useMinuteText } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
@@ -69,7 +69,9 @@ function TodoTime(props: {
   readonly children: ReactNode;
 }) {
   const m = useMessages();
-  const nowMinute = useNowMinute();
+  const text = useMinuteText((nowMs) =>
+    formatRelativeTimeSentence(props.at, props.sentence, m, nowMs),
+  );
   return (
     <SharedTooltipTrigger
       label={props.label}
@@ -78,7 +80,7 @@ function TodoTime(props: {
       }
     >
       {props.children}
-      {formatRelativeTimeSentence(props.at, props.sentence, m, Date.parse(`${nowMinute}:00.000Z`))}
+      {text}
     </SharedTooltipTrigger>
   );
 }
