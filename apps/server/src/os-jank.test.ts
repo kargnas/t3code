@@ -1,4 +1,6 @@
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
+import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -12,7 +14,13 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { fixPath, PosixAccountShell, PosixShellProbe, refreshWindowsPath } from "./os-jank.ts";
+import {
+  fixPath,
+  PosixAccountShell,
+  PosixShellProbe,
+  raiseServerPriority,
+  refreshWindowsPath,
+} from "./os-jank.ts";
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "keeps the event loop free while the login shell runs",
@@ -47,6 +55,48 @@ eval "$2"
 
       assert.equal(env.PATH?.split(":")[0], "/opt/tools/bin");
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.runIf(HostProcess.Platform.defaultValue() === "darwin")(
+  "puts the server's threads above other work that fills the CPU on macOS, also those that start later",
+  () =>
+    Effect.gen(function* () {
+      const defaultPriority = 31;
+      // Also runs in the worker, from its source text.
+      const readOwnPriority = (requireFrom: NodeJS.Require): number => {
+        const koffi: typeof import("koffi") = requireFrom("koffi");
+        const libSystem = koffi.load("/usr/lib/libSystem.B.dylib");
+        const param = Buffer.alloc(8);
+        libSystem.func("int pthread_getschedparam(void *thread, void *policy, void *param)")(
+          libSystem.func("void *pthread_self()")(),
+          Buffer.alloc(4),
+          param,
+        );
+        return param.readInt32LE();
+      };
+
+      yield* raiseServerPriority;
+      const worker = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new NodeWorkerThreads.Worker(
+              `const { parentPort, workerData } = require("node:worker_threads");
+              const requireFrom = require("node:module").createRequire(workerData);
+              parentPort.once("message", () => parentPort.postMessage((${readOwnPriority})(requireFrom)));`,
+              { eval: true, workerData: import.meta.url },
+            ),
+        ),
+        (started) => Effect.promise(() => started.terminate()),
+      );
+      const laterPriority = yield* Effect.callback<number>((resume) => {
+        worker.once("message", (priority: number) => resume(Effect.succeed(priority)));
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+        worker.postMessage("read");
+      });
+
+      assert.isAbove(readOwnPriority(NodeModule.createRequire(import.meta.url)), defaultPriority);
+      assert.isAbove(laterPriority, defaultPriority);
+    }),
 );
 
 it.effect("hydrates PATH when the desktop handoff is absent", () =>

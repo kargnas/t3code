@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import packageJson from "../package.json" with { type: "json" };
 import { pointServicePathAtRuntime, resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
 import * as ServerConfig from "./config.ts";
-import { fixPath } from "./os-jank.ts";
+import { fixPath, raiseServerPriority } from "./os-jank.ts";
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as ProcessRunner from "./processRunner.ts";
@@ -19,6 +19,7 @@ const layerServer = Layer.unwrap(
     // Before anything opens the database: one server per T3 home.
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
     yield* ServerOwnership.claimServerOwnerMachine(config.serverRuntimeStatePath);
+    yield* raiseServerPriority;
 
     // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
     const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
