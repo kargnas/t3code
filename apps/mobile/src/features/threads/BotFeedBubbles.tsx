@@ -119,7 +119,8 @@ export interface BotTimestampRevealConfig {
   readonly safeLeft: number;
   readonly safeRight: number;
   readonly drawerEdge: "left" | "right" | null;
-  readonly drawerOpen: boolean;
+  /** How far the drawer over the conversation is open. No boolean, because a new context value makes React look through every row. */
+  readonly drawerProgress: SharedValue<number>;
 }
 
 export const BotTimestampRevealConfigContext = createContext<BotTimestampRevealConfig | null>(null);
@@ -232,7 +233,6 @@ function BotTimestampSwipeHostActive(props: {
   const activationX = useSharedValue(0);
   const touchGuarded = useSharedValue(false);
   const settled = useSharedValue(true);
-  const enabledSV = useSharedValue(true);
   const paneWidthSV = useSharedValue(config?.paneWidth ?? 0);
   const windowWidthSV = useSharedValue(config?.windowWidth ?? 0);
   const safeLeftSV = useSharedValue(config?.safeLeft ?? 0);
@@ -242,7 +242,6 @@ function BotTimestampSwipeHostActive(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors layout geometry and drawer state onto UI-thread shared values without rebuilding the gesture
   useEffect(() => {
-    enabledSV.set(!(config?.drawerOpen ?? false));
     paneWidthSV.set(config?.paneWidth ?? 0);
     windowWidthSV.set(config?.windowWidth ?? 0);
     safeLeftSV.set(config?.safeLeft ?? 0);
@@ -252,7 +251,6 @@ function BotTimestampSwipeHostActive(props: {
   }, [
     config,
     reduceMotion,
-    enabledSV,
     paneWidthSV,
     windowWidthSV,
     safeLeftSV,
@@ -261,6 +259,7 @@ function BotTimestampSwipeHostActive(props: {
     reduceMotionSV,
   ]);
 
+  const drawerProgress = config?.drawerProgress;
   const [panGesture] = useState(() =>
     Gesture.Pan()
       .maxPointers(1)
@@ -270,7 +269,7 @@ function BotTimestampSwipeHostActive(props: {
       .onTouchesDown((event, stateManager) => {
         "worklet";
         if (event.state === State.ACTIVE) return;
-        if (!enabledSV.value || event.numberOfTouches !== 1) {
+        if ((drawerProgress?.value ?? 0) > 0 || event.numberOfTouches !== 1) {
           touchGuarded.value = true;
           stateManager.fail();
           return;

@@ -49,12 +49,7 @@ import {
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { WindowHingeContext } from "../../native/window-hinge-context";
-import {
-  botMachineChoiceAtom,
-  botMachinesAtom,
-  botTargetAtom,
-  pairedBotTokensSupportedAtom,
-} from "../../state/bot";
+import { botMachineChoiceAtom, botMachinesAtom, botTargetAtom } from "../../state/bot";
 import { botSync } from "../../state/botSync";
 import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -92,10 +87,7 @@ import {
 } from "./BotVerticalRail";
 import { BotSyncSheet } from "./BotSyncSheet";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
-import {
-  botWorkPanelPreferencesAtom,
-  saveBotWorkPanelPreferences,
-} from "./botWorkPanelPreferences";
+import { saveBotWorkPanelPreferences } from "./botWorkPanelPreferences";
 import type { BotSheetParams } from "./bot-navigation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
@@ -153,10 +145,10 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const leaving = useRef(false);
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
+  const botRef = scopeThreadRef(environmentId, threadId);
   const liveBotTarget = useAtomValue(botTargetAtom);
   const [syncSheetOpen, setSyncSheetOpen] = useState(false);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const servesTokens = useAtomValue(pairedBotTokensSupportedAtom({ environmentId, threadId }));
 
   const followsBotTarget = props.route.params.followsBotTarget === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows this device's bot to another machine in this open route's navigation params
@@ -195,10 +187,6 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     edge: botLayout.railEdge === "left" ? "left" : "right",
     enabled: !botLayout.dockedWorkPanel,
   });
-
-  const { botWorkLastTab: savedTab } = useAtomValue(botWorkPanelPreferencesAtom);
-  const activeTab: BotWorkTab =
-    savedTab !== undefined && (savedTab !== "tokens" || servesTokens) ? savedTab : "coding";
 
   const closingSheet = useRef(false);
   const close = () => {
@@ -282,14 +270,9 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
 
   const handleSelectRailTab = (tab: BotWorkTab) => {
     Keyboard.dismiss();
+    if (botLayout.dockedWorkPanel) setDockedOpen(true);
+    else if (!workDrawer.shown) workDrawer.open();
     saveBotWorkPanelPreferences({ botWorkLastTab: tab });
-    if (botLayout.dockedWorkPanel) {
-      setDockedOpen(true);
-      return;
-    }
-    if (!workDrawer.shown) {
-      workDrawer.open();
-    }
   };
 
   const dockedVisible = botLayout.dockedWorkPanel && dockedOpen;
@@ -356,7 +339,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     safeRight: Math.round(insets.right),
     drawerEdge:
       !botLayout.dockedWorkPanel && botLayout.railEdge === null ? ("right" as const) : null,
-    drawerOpen: !botLayout.dockedWorkPanel && workDrawer.shown,
+    drawerProgress: workDrawer.progress,
   };
 
   const chatPane = (
@@ -376,9 +359,9 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         <BotTimestampRevealConfigContext value={timestampRevealConfig}>
           <ComposerAutoFocusContext value>
             <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
-              <BotQuestionsInTimeline botRef={scopeThreadRef(environmentId, threadId)}>
-                <BotMessageReplies botRef={scopeThreadRef(environmentId, threadId)}>
-                  <BotMessageReactions botRef={scopeThreadRef(environmentId, threadId)}>
+              <BotQuestionsInTimeline botRef={botRef}>
+                <BotMessageReplies botRef={botRef}>
+                  <BotMessageReactions botRef={botRef}>
                     <ThreadFeedPositionMemoryContext value>
                       <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
                     </ThreadFeedPositionMemoryContext>
@@ -474,8 +457,6 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
           usesNativeVerticalBar={botLayout.usesNativeVerticalBar}
           docked={botLayout.dockedWorkPanel}
           workOpen={botLayout.dockedWorkPanel ? dockedOpen : workDrawer.shown}
-          activeTab={activeTab}
-          servesTokens={servesTokens}
           environmentId={environmentId}
           onClose={close}
           onToggleWork={handleToggleWork}

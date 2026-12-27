@@ -1,9 +1,12 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Equal from "effect/Equal";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { updatePreferences, type Preferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { pairedBotTokensSupportedAtom } from "../../state/bot";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 type BotWorkPanelPreferences = Pick<
@@ -26,6 +29,14 @@ export const botWorkPanelPreferencesAtom = Atom.make((get): BotWorkPanelPreferen
   ...get(savedAtom),
   ...get(changedAtom),
 })).pipe(Atom.withLabel("mobile-bot-work-panel-preferences"));
+
+/** The tab that shows, and whether the panel has the tokens tab. */
+export function useBotWorkTab(bot: ScopedThreadRef) {
+  const servesTokens = useAtomValue(pairedBotTokensSupportedAtom(bot));
+  const saved = useAtomValue(botWorkPanelPreferencesAtom, ({ botWorkLastTab }) => botWorkLastTab);
+  const tab = saved === undefined || (saved === "tokens" && !servesTokens) ? "coding" : saved;
+  return { servesTokens, tab };
+}
 
 /**
  * Saves past `mobilePreferencesAtom`: most of the app's screens read that atom, and each of them

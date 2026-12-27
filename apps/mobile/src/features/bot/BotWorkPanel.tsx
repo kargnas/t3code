@@ -133,11 +133,7 @@ import { MOBILE_MOTION } from "../../lib/designTokens";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  botCleanViewAtom,
-  pairedBotTokensSupportedAtom,
-  pairedBotWorkSourcesAtom,
-} from "../../state/bot";
+import { botCleanViewAtom, pairedBotWorkSourcesAtom } from "../../state/bot";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedThreadReach } from "../../state/linkedThread";
@@ -195,6 +191,7 @@ import { mentionMobileBotTodo, useBotTodos, useMobileBotTodoClose } from "./botT
 import {
   botWorkPanelPreferencesAtom,
   saveBotWorkPanelPreferences,
+  useBotWorkTab,
 } from "./botWorkPanelPreferences";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -232,7 +229,6 @@ const CLOSED_LIST_LIMIT = 20;
 const TODO_INDENT = 16;
 // Deeper to-dos keep the indent of this level, so a deep tree still fits the drawer.
 const TODO_INDENT_LEVELS = 5;
-const TAB_ORDER: ReadonlyArray<BotWorkTab> = ["coding", "questions", "todos"];
 const TODO_TAB_ORDER: ReadonlyArray<BotTodoTab> = ["review", "open"];
 type TodoSection = "open" | "review" | "ungrouped" | "closed";
 const SCRIM_COLOR = {
@@ -301,6 +297,11 @@ export function useBotWorkDrawer(options?: {
     setShown(true);
   };
   const hide = () => setShown(false);
+  // The slide starts first: it runs on the UI thread, so it need not wait until the content is drawn.
+  const open = () => {
+    settleDrawer(progress, true, hide);
+    show();
+  };
   const [gestures] = useState(() => {
     // Both pans move the drawer from where it is, so one that starts on an open or moving
     // drawer does not make it jump. Outside a `Gesture` chain the Babel plugin does not see
@@ -356,17 +357,8 @@ export function useBotWorkDrawer(options?: {
       close: edge === "left" ? gestures.closeLeft : gestures.closeRight,
       dismiss: gestures.dismiss,
     },
-    open: () => {
-      show();
-      settleDrawer(progress, true, hide);
-    },
-    toggle: () => {
-      if (shown) settleDrawer(progress, false, hide);
-      else {
-        show();
-        settleDrawer(progress, true, hide);
-      }
-    },
+    open,
+    toggle: () => (shown ? settleDrawer(progress, false, hide) : open()),
     close: () => settleDrawer(progress, false, hide),
   };
 }
@@ -552,29 +544,10 @@ export function BotWorkContent(props: {
       agent.kind === "task" && agent.row.subagent !== null ? [agent.row.subagent] : [],
     ),
   );
-  const panelPreferences = useAtomValue(botWorkPanelPreferencesAtom);
-  const servesTokens = useAtomValue(
-    pairedBotTokensSupportedAtom({ environmentId: props.environmentId, threadId: props.threadId }),
-  );
-  const tabs: ReadonlyArray<BotWorkTab> = servesTokens ? [...TAB_ORDER, "tokens"] : TAB_ORDER;
-  const savedTab = panelPreferences.botWorkLastTab;
-  const tab: BotWorkTab = savedTab !== undefined && tabs.includes(savedTab) ? savedTab : "coding";
-  const pageIndex = tabs.indexOf(tab);
-  const page = useDerivedValue(() => withTiming(pageIndex, PAGE_TIMING));
-  const pagerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -page.value * width }],
-  }));
-  const todoTab: BotTodoTab = panelPreferences.botTodoTab ?? "review";
-  const todoPageIndex = TODO_TAB_ORDER.indexOf(todoTab);
-  const todoPage = useDerivedValue(() => withTiming(todoPageIndex, PAGE_TIMING));
-  const todoPagerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -todoPage.value * width }],
-  }));
-  const pageMounted = useMountedPages(
-    servesTokens ? [...PAGE_ORDER, "tokens"] : PAGE_ORDER,
-    tab === "todos" ? todoTab : tab,
-  );
-  const toggledTodoSections = panelPreferences.botTodoToggledSections ?? [];
+  const toggledTodoSections =
+    useAtomValue(botWorkPanelPreferencesAtom, (saved) => saved.botTodoToggledSections) ?? [];
+  const collapsedKeys =
+    useAtomValue(botWorkPanelPreferencesAtom, (saved) => saved.botCollapsedTodos) ?? [];
   // Closed to-dos only grow, so that section starts collapsed and the others start open.
   const todoSectionExpanded = (section: TodoSection) =>
     (section !== "closed") !== toggledTodoSections.includes(section);
@@ -630,7 +603,7 @@ export function BotWorkContent(props: {
       return next;
     });
   };
-  const nowMs = useNowMinuteMs(tab === "coding" || tab === "todos");
+  const nowMs = useNowMinuteMs();
   const formatTimestamp = useBotDeviceTimestampPartsFormatter();
   const projectsByKey = new Map<string, EnvironmentProject>();
   const projectsByTitle = new Map<string, EnvironmentProject>();
@@ -692,7 +665,6 @@ export function BotWorkContent(props: {
     props.onCloseDrawer?.();
     mentionMobileBotTodo(botRef, targetTodo);
   };
-  const collapsedKeys = panelPreferences.botCollapsedTodos ?? [];
   const collapsedPrefix = `${props.environmentId}:`;
   const collapsedTodos = new Set(
     collapsedKeys.flatMap((key) =>
@@ -1151,52 +1123,13 @@ export function BotWorkContent(props: {
         onCloseSheet={props.onCloseSheet}
       />
       {props.hideTabs ? null : (
-        <View className="min-h-12 justify-center px-4">
-          <SegmentedControl
-            role="tab"
-            selected={tab}
-            onSelect={(next) => saveBotWorkPanelPreferences({ botWorkLastTab: next })}
-            options={[
-              {
-                value: "coding",
-                label:
-                  needsYou.length > 0
-                    ? gt({
-                        context:
-                          "tab, the threads and tasks the bot started, with how many wait on the user",
-                      })`Coding · ${{ count: needsYou.length }}`
-                    : gt({ context: "tab, the threads and tasks the bot started" })`Coding`,
-              },
-              {
-                value: "questions",
-                label:
-                  questions.waiting > 0
-                    ? gt({
-                        context:
-                          "tab, the bot's questions for the user, with how many wait on the user",
-                      })`Questions · ${{ count: questions.waiting }}`
-                    : gt({ context: "tab, the bot's questions for the user" })`Questions`,
-              },
-              {
-                value: "todos",
-                label:
-                  reviewCount > 0
-                    ? gt({
-                        context: "tab, the bot's to-do list, with how many wait for review",
-                      })`To-dos · ${{ count: reviewCount }}`
-                    : gt({ context: "tab, the bot's to-do list" })`To-dos`,
-              },
-              ...(servesTokens
-                ? [
-                    {
-                      value: "tokens" as const,
-                      label: gt({ context: "tab, the bot's token usage" })`Tokens`,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </View>
+        <BotWorkTabs
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          needsYou={needsYou.length}
+          questions={questions.waiting}
+          review={reviewCount}
+        />
       )}
       <BotLiveStatusSection
         environmentId={props.environmentId}
@@ -1205,19 +1138,44 @@ export function BotWorkContent(props: {
         botShell={botShell}
         spacedTop={props.hideTabs === true}
       />
-      <View className="flex-1 overflow-hidden">
-        <Animated.View
-          className="flex-1 flex-row"
-          style={[{ width: width * tabs.length }, pagerStyle]}
-        >
-          {pageMounted("coding") ? (
-            <BotWorkList shown={tab === "coding"} width={width} rows={agentRows} />
-          ) : (
-            <View style={{ width }} />
+      <BotReviewProvider
+        value={{
+          environmentId: props.environmentId,
+          scrollRef: todoListRef,
+          width: width - 2 * pagePaddingOf(width),
+          surfaceClassName,
+          canClose: canCloseTodos,
+          canOperate: canOperateTodos,
+          closeErrors,
+          onHold: holdClose,
+          onUndo: undoClose,
+          onSwipeClose: handleSwipeCloseTodo,
+          onToggle: toggleTodo,
+          openTexts,
+          onToggleText: toggleText,
+          onToggleCompleted: toggleExpandedClosedTodos,
+          onMention: handleMentionTodo,
+          onDelete: (todo) => requestMobileBotTodoDelete({ botRef, todo, rawTodos }),
+          renderClosed: (trees) => {
+            const rows: ReactElement[] = [];
+            addTodoTrees(rows, trees);
+            return rows;
+          },
+        }}
+      >
+        <BotWorkPages
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          width={width}
+          reviewCount={reviewCount}
+          openCount={openCount}
+          launchedThreads={agents.some(
+            (agent) =>
+              agent.kind === "thread" || (agent.kind === "synced" && agent.agent.kind === "thread"),
           )}
-          {pageMounted("questions") ? (
+          coding={<BotWorkList width={width} rows={agentRows} />}
+          questions={
             <BotQuestionsPage
-              shown={tab === "questions"}
               width={width}
               surfaceClassName={surfaceClassName}
               environmentId={props.environmentId}
@@ -1226,118 +1184,203 @@ export function BotWorkContent(props: {
               botShell={botShell}
               questions={questions}
             />
-          ) : (
-            <View style={{ width }} />
-          )}
-          <BotReviewProvider
-            value={{
-              environmentId: props.environmentId,
-              scrollRef: todoListRef,
-              width: width - 2 * pagePaddingOf(width),
-              surfaceClassName,
-              canClose: canCloseTodos,
-              canOperate: canOperateTodos,
-              closeErrors,
-              onHold: holdClose,
-              onUndo: undoClose,
-              onSwipeClose: handleSwipeCloseTodo,
-              onToggle: toggleTodo,
-              openTexts,
-              onToggleText: toggleText,
-              onToggleCompleted: toggleExpandedClosedTodos,
-              onMention: handleMentionTodo,
-              onDelete: (todo) => requestMobileBotTodoDelete({ botRef, todo, rawTodos }),
-              renderClosed: (trees) => {
-                const rows: ReactElement[] = [];
-                addTodoTrees(rows, trees);
-                return rows;
+          }
+          review={
+            <BotWorkList
+              width={width}
+              rows={reviewRows}
+              stickyFirstRow={showsReview}
+              scrollRef={todoListRef}
+            />
+          }
+          open={<BotWorkList width={width} rows={openRows} />}
+        />
+      </BotReviewProvider>
+    </View>
+  );
+}
+
+/** The panel's tabs, each with how much there waits on the user. */
+function BotWorkTabs(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly needsYou: number;
+  readonly questions: number;
+  readonly review: number;
+}) {
+  const gt = useGT();
+  const { servesTokens, tab } = useBotWorkTab(scopeThreadRef(props.environmentId, props.threadId));
+  return (
+    <View className="min-h-12 justify-center px-4">
+      <SegmentedControl
+        role="tab"
+        selected={tab}
+        onSelect={(next) => saveBotWorkPanelPreferences({ botWorkLastTab: next })}
+        options={[
+          {
+            value: "coding",
+            label:
+              props.needsYou > 0
+                ? gt({
+                    context:
+                      "tab, the threads and tasks the bot started, with how many wait on the user",
+                  })`Coding · ${{ count: props.needsYou }}`
+                : gt({ context: "tab, the threads and tasks the bot started" })`Coding`,
+          },
+          {
+            value: "questions",
+            label:
+              props.questions > 0
+                ? gt({
+                    context:
+                      "tab, the bot's questions for the user, with how many wait on the user",
+                  })`Questions · ${{ count: props.questions }}`
+                : gt({ context: "tab, the bot's questions for the user" })`Questions`,
+          },
+          {
+            value: "todos",
+            label:
+              props.review > 0
+                ? gt({
+                    context: "tab, the bot's to-do list, with how many wait for review",
+                  })`To-dos · ${{ count: props.review }}`
+                : gt({ context: "tab, the bot's to-do list" })`To-dos`,
+          },
+          ...(servesTokens
+            ? [
+                {
+                  value: "tokens" as const,
+                  label: gt({ context: "tab, the bot's token usage" })`Tokens`,
+                },
+              ]
+            : []),
+        ]}
+      />
+    </View>
+  );
+}
+
+/**
+ * The page of each tab, side by side. Only this follows the chosen tab: the rows of the pages come
+ * from the caller, so none of them is drawn again by a switch.
+ */
+function BotWorkPages(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly width: number;
+  readonly reviewCount: number;
+  readonly openCount: number;
+  readonly launchedThreads: boolean;
+  readonly coding: ReactNode;
+  readonly questions: ReactNode;
+  readonly review: ReactNode;
+  readonly open: ReactNode;
+}) {
+  const { width } = props;
+  const gt = useGT();
+  const { servesTokens, tab } = useBotWorkTab(scopeThreadRef(props.environmentId, props.threadId));
+  const todoTab =
+    useAtomValue(botWorkPanelPreferencesAtom, (saved) => saved.botTodoTab) ?? "review";
+  const pageMounted = useMountedPages(
+    servesTokens ? [...PAGE_ORDER, "tokens"] : PAGE_ORDER,
+    tab === "todos" ? todoTab : tab,
+  );
+  const pages: Array<readonly [BotWorkTab, ReactNode]> = [
+    ["coding", pageMounted("coding") ? props.coding : null],
+    ["questions", pageMounted("questions") ? props.questions : null],
+    [
+      "todos",
+      <>
+        <View className="pb-1 pt-2" style={{ paddingHorizontal: pagePaddingOf(width) }}>
+          <SegmentedControl
+            role="tab"
+            selected={todoTab}
+            onSelect={(next) => saveBotWorkPanelPreferences({ botTodoTab: next })}
+            options={[
+              {
+                value: "review",
+                label:
+                  props.reviewCount > 0
+                    ? gt({
+                        context:
+                          "tab in the bot's to-do list, the to-dos that wait for the user's review and the closed ones, with how many wait for review",
+                      })`Review · ${{ count: props.reviewCount }}`
+                    : gt({
+                        context:
+                          "tab in the bot's to-do list, the to-dos that wait for the user's review and the closed ones",
+                      })`Review`,
               },
-            }}
+              {
+                value: "open",
+                label:
+                  props.openCount > 0
+                    ? gt({
+                        context:
+                          "tab in the bot's to-do list, the to-dos not done yet, with their count",
+                      })`Open · ${{ count: props.openCount }}`
+                    : gt({
+                        context: "tab in the bot's to-do list, the to-dos not done yet",
+                      })`Open`,
+              },
+            ]}
+          />
+        </View>
+        <Pager
+          width={width}
+          shown={todoTab}
+          pages={[
+            ["review", pageMounted("review") ? props.review : null],
+            ["open", pageMounted("open") ? props.open : null],
+          ]}
+        />
+      </>,
+    ],
+  ];
+  if (servesTokens) {
+    pages.push([
+      "tokens",
+      pageMounted("tokens") ? (
+        <BotWorkPage width={width}>
+          <BotTokenUsagePage
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            shown={tab === "tokens"}
+            launchedThreads={props.launchedThreads}
+          />
+        </BotWorkPage>
+      ) : null,
+    ]);
+  }
+  return <Pager width={width} shown={tab} pages={pages} />;
+}
+
+/** Pages in a row, which slides until the shown one is in view. */
+function Pager<Key extends string>({
+  width,
+  shown,
+  pages,
+}: {
+  readonly width: number;
+  readonly shown: Key;
+  readonly pages: ReadonlyArray<readonly [Key, ReactNode]>;
+}) {
+  const index = pages.findIndex(([key]) => key === shown);
+  const place = useDerivedValue(() => withTiming(index, PAGE_TIMING));
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: -place.value * width }] }));
+  return (
+    <View className="flex-1 overflow-hidden">
+      <Animated.View className="flex-1 flex-row" style={[{ width: width * pages.length }, slide]}>
+        {pages.map(([key, page]) => (
+          <View
+            key={key}
+            style={{ width }}
+            accessibilityElementsHidden={key !== shown}
+            importantForAccessibility={key === shown ? "auto" : "no-hide-descendants"}
           >
-            <View
-              style={{ width }}
-              accessibilityElementsHidden={tab !== "todos"}
-              importantForAccessibility={tab === "todos" ? "auto" : "no-hide-descendants"}
-            >
-              <View className="pb-1 pt-2" style={{ paddingHorizontal: pagePaddingOf(width) }}>
-                <SegmentedControl
-                  role="tab"
-                  selected={todoTab}
-                  onSelect={(next) => saveBotWorkPanelPreferences({ botTodoTab: next })}
-                  options={[
-                    {
-                      value: "review",
-                      label:
-                        reviewCount > 0
-                          ? gt({
-                              context:
-                                "tab in the bot's to-do list, the to-dos that wait for the user's review and the closed ones, with how many wait for review",
-                            })`Review · ${{ count: reviewCount }}`
-                          : gt({
-                              context:
-                                "tab in the bot's to-do list, the to-dos that wait for the user's review and the closed ones",
-                            })`Review`,
-                    },
-                    {
-                      value: "open",
-                      label:
-                        openCount > 0
-                          ? gt({
-                              context:
-                                "tab in the bot's to-do list, the to-dos not done yet, with their count",
-                            })`Open · ${{ count: openCount }}`
-                          : gt({
-                              context: "tab in the bot's to-do list, the to-dos not done yet",
-                            })`Open`,
-                    },
-                  ]}
-                />
-              </View>
-              <View className="flex-1 overflow-hidden">
-                <Animated.View
-                  className="flex-1 flex-row"
-                  style={[{ width: width * TODO_TAB_ORDER.length }, todoPagerStyle]}
-                >
-                  {pageMounted("review") ? (
-                    <BotWorkList
-                      shown={tab === "todos" && todoTab === "review"}
-                      width={width}
-                      rows={reviewRows}
-                      stickyFirstRow={showsReview}
-                      scrollRef={todoListRef}
-                    />
-                  ) : (
-                    <View style={{ width }} />
-                  )}
-                  {pageMounted("open") ? (
-                    <BotWorkList
-                      shown={tab === "todos" && todoTab === "open"}
-                      width={width}
-                      rows={openRows}
-                    />
-                  ) : (
-                    <View style={{ width }} />
-                  )}
-                </Animated.View>
-              </View>
-            </View>
-          </BotReviewProvider>
-          {servesTokens && pageMounted("tokens") ? (
-            <BotWorkPage shown={tab === "tokens"} width={width}>
-              <BotTokenUsagePage
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-                shown={tab === "tokens"}
-                launchedThreads={agents.some(
-                  (agent) =>
-                    agent.kind === "thread" ||
-                    (agent.kind === "synced" && agent.agent.kind === "thread"),
-                )}
-              />
-            </BotWorkPage>
-          ) : null}
-        </Animated.View>
-      </View>
+            {page}
+          </View>
+        ))}
+      </Animated.View>
     </View>
   );
 }
@@ -1369,12 +1412,10 @@ function useMountedPages(pages: ReadonlyArray<Page>, shown: Page) {
 
 /** One tab's list. All tabs stay mounted, so each keeps its scroll and its open sections. */
 function BotWorkPage({
-  shown,
   width,
   footer,
   children,
 }: {
-  readonly shown: boolean;
   readonly width: number;
   readonly footer?: ReactNode;
   readonly children: ReactNode;
@@ -1382,11 +1423,7 @@ function BotWorkPage({
   const insets = useSafeAreaInsets();
   const horizontalPadding = pagePaddingOf(width);
   return (
-    <View
-      style={{ width }}
-      accessibilityElementsHidden={!shown}
-      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
-    >
+    <>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -1407,19 +1444,17 @@ function BotWorkPage({
           {footer}
         </View>
       ) : null}
-    </View>
+    </>
   );
 }
 
 /** A page of many rows, of which only those near the screen are mounted. */
 function BotWorkList({
-  shown,
   width,
   rows,
   stickyFirstRow = false,
   scrollRef,
 }: {
-  readonly shown: boolean;
   readonly width: number;
   readonly rows: ReadonlyArray<ReactElement>;
   /** Whether the first row stays at the top while the others scroll. */
@@ -1428,11 +1463,7 @@ function BotWorkList({
 }) {
   const insets = useSafeAreaInsets();
   return (
-    <View
-      style={{ width }}
-      accessibilityElementsHidden={!shown}
-      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
-    >
+    <>
       {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- the panel sits in the bot sheet, which draws its own header */}
       <AnimatedLegendList
         refScrollView={scrollRef}
@@ -1449,7 +1480,7 @@ function BotWorkList({
           paddingBottom: Math.max(insets.bottom, 16) + 8,
         }}
       />
-    </View>
+    </>
   );
 }
 
@@ -2554,7 +2585,6 @@ function TaskAgentRow(props: {
 }
 
 function BotQuestionsPage(props: {
-  readonly shown: boolean;
   readonly width: number;
   readonly surfaceClassName: "bg-sheet-solid" | "bg-drawer";
   readonly environmentId: EnvironmentId;
@@ -2680,7 +2710,6 @@ function BotQuestionsPage(props: {
 
   return (
     <BotWorkPage
-      shown={props.shown}
       width={props.width}
       footer={
         waiting === 0 ? null : (
