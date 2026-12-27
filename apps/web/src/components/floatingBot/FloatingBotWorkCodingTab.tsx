@@ -38,14 +38,13 @@ import { pairedBotWorkSourcesAtom } from "../../state/bot";
 import {
   useDescendantSubagentShells,
   useProjects,
-  useQuietThreadProjection,
   useQuietThreadShells,
   useReopenedRemoteTasks,
   useSubagentChildShellsComplete,
 } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
-import { threadFamilies } from "../../state/threads";
+import { environmentThreadDetails, threadFamilies } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { AgentElapsed } from "../chat/AgentElapsed";
@@ -77,7 +76,7 @@ export function useFloatingBotWorkAgents(botRef: ScopedThreadRef) {
   const messages = useMessages();
   useAtomMount(threadFamilies.mountAtom(botRef.environmentId, botRef.threadId, "floating-bot"));
   const shells = useQuietThreadShells(true);
-  const projection = useQuietThreadProjection(botRef)?.projection ?? null;
+  const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
   const subagentShells = useDescendantSubagentShells(botRef);
   const reopenedRemoteTasks = useReopenedRemoteTasks(botRef);
   const childShellsComplete = useSubagentChildShellsComplete(botRef);
