@@ -29,6 +29,10 @@ function collapsedRangeRect(range: Range, scroller: HTMLElement): DOMRect | null
   return box && box.height > 0 ? box : null;
 }
 
+// Finding the text at the reader's place takes a good part of a frame, so of a run of scroll events
+// only the first and the last look for it.
+const SCROLL_REST_MS = 100;
+
 /** Native anchoring keeps a paragraph's start fixed, losing the visible line in a long paragraph. */
 export function preserveReadingPosition(
   scroller: HTMLElement,
@@ -39,10 +43,14 @@ export function preserveReadingPosition(
   let width: number | null = null;
   let anchor: { range: Range; top: number; container: Node } | null = null;
   let frame: number | null = null;
+  let scrolling: number | null = null;
 
-  const capture = () => {
+  const resizing = () => {
     width ??= scroller.clientWidth;
-    if (frame !== null || scroller.clientWidth !== width) return;
+    return frame !== null || scroller.clientWidth !== width;
+  };
+  const capture = () => {
+    if (resizing()) return;
     anchor = null;
     if (!enabled() || scroller.scrollTop === 0) return;
     const box = scroller.getBoundingClientRect();
@@ -83,6 +91,18 @@ export function preserveReadingPosition(
       }
     }
   };
+  const captureScroll = () => {
+    if (scrolling === null) {
+      capture();
+    } else {
+      window.clearTimeout(scrolling);
+      if (!resizing()) anchor = null;
+    }
+    scrolling = window.setTimeout(() => {
+      scrolling = null;
+      capture();
+    }, SCROLL_REST_MS);
+  };
   const restore = () => {
     // Replacing an anchored node relocates a live Range onto its parent element.
     if (
@@ -114,7 +134,7 @@ export function preserveReadingPosition(
       capture();
     });
   });
-  scroller.addEventListener("scroll", capture, { passive: true });
+  scroller.addEventListener("scroll", captureScroll, { passive: true });
   scroller.addEventListener("input", capture);
   const captureSelection = () => {
     if (document.activeElement === scroller) capture();
@@ -127,7 +147,7 @@ export function preserveReadingPosition(
     frame = requestAnimationFrame(() => {
       frame = null;
       width = scroller.clientWidth;
-      capture();
+      captureScroll();
     });
   };
   scroller.addEventListener("wheel", interrupt, { passive: true });
@@ -135,7 +155,8 @@ export function preserveReadingPosition(
   return () => {
     stop();
     if (frame !== null) cancelAnimationFrame(frame);
-    scroller.removeEventListener("scroll", capture);
+    if (scrolling !== null) window.clearTimeout(scrolling);
+    scroller.removeEventListener("scroll", captureScroll);
     scroller.removeEventListener("input", capture);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);
