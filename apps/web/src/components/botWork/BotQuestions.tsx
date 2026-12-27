@@ -607,7 +607,7 @@ export function PendingQuestionRow({
   const state = sentAnswer !== undefined ? "sent" : draft?.skipped ? "skipped" : "open";
   const line = compact ? "h-4" : "h-5";
   return (
-    <li className="flex list-none items-start gap-2 px-2 py-1.5">
+    <li className="flex list-none items-start gap-2 px-2 py-1.5 whitespace-pre-line">
       <span className={cn("flex shrink-0 items-center", line)}>
         {state === "sent" ? (
           <SendIcon aria-hidden className="size-3.5 text-info-foreground" />
@@ -775,7 +775,7 @@ export function ClosedQuestionRow({
   const dismissal = botQuestionDismissal(question);
   const Icon = dismissal === "ignored" ? EyeOffIcon : cancelled ? CircleXIcon : CircleCheckIcon;
   return (
-    <li className="flex list-none items-start gap-2 px-2 py-1.5">
+    <li className="flex list-none items-start gap-2 px-2 py-1.5 whitespace-pre-line">
       <span className={cn("flex shrink-0 items-center", compact ? "h-4" : "h-5")}>
         <Icon aria-hidden className="size-3.5 text-muted-foreground/60" />
       </span>
