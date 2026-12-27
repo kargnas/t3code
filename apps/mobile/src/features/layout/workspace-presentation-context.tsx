@@ -1,4 +1,5 @@
 import { createContext, type ReactElement, type ReactNode } from "react";
+import { makeMutable } from "react-native-reanimated";
 
 /** Android's native presentation stack surrounds all workspace columns. */
 export const WorkspacePresentationHostContext = createContext(false);
@@ -11,3 +12,5 @@ export const WorkspaceColumnsRendererContext = createContext<
  * this route, so the workspace columns beside it keep their layout under the overlay.
  */
 export const WorkspaceVisibleRouteContext = createContext<string | null>(null);
+/** Whether a sheet at rest hides the whole workspace, which Android then need not draw. */
+export const workspaceCovered = makeMutable(false);

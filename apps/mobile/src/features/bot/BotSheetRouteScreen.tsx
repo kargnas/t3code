@@ -67,6 +67,7 @@ import {
   WorkspaceContentWidthContext,
   WorkspaceSettledContentWidthContext,
 } from "../layout/workspace-content-width";
+import { workspaceCovered } from "../layout/workspace-presentation-context";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { openSettings } from "../settings/settings-navigation";
 import { BotTimestampRevealConfigContext } from "../threads/BotFeedBubbles";
@@ -101,6 +102,7 @@ import {
   Extrapolation,
   interpolate,
   runOnJS,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -254,6 +256,15 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     opacity: interpolate(offset.value, [0, viewportHeight], [1, 0], Extrapolation.CLAMP),
   }));
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
+  const { fullScreenSheet } = botLayout;
+  useAnimatedReaction(
+    () => fullScreenSheet && offset.value === 0,
+    (covered) => {
+      workspaceCovered.value = covered;
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a route reset removes the sheet without sliding it away
+  useEffect(() => () => workspaceCovered.set(false), []);
 
   const chooseMachine = (choice: BotMachinePreferences) => {
     void savePreferences(choice);
