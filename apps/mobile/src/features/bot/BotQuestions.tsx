@@ -49,6 +49,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RowButton } from "../../components/ui/RowButton";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { cn } from "../../lib/cn";
@@ -390,24 +391,26 @@ export function SendBotAnswersButton(props: { readonly answers: BotQuestionAnswe
     botQuestionDraftsAtom(answers.environmentId),
     (drafts) => botQuestionAnswers(answers.open, drafts).length,
   );
-  return (
-    <Button
+  const label =
+    count === 0
+      ? gt`Send answers`
+      : gt`${plural(
+          { count },
+          {
+            one: part`Send ${{ count }} answer`,
+            other: part`Send ${{ count }} answers`,
+          },
+        )}`;
+  const send = () => void answers.send();
+  return answers.sendingHere ? (
+    <Button tone="primary" fullWidth loading label={label} onPress={send} />
+  ) : (
+    <RowButton
       tone="primary"
       fullWidth
-      loading={answers.sendingHere}
-      disabled={(answers.disabled || count === 0) && !answers.sendingHere}
-      label={
-        count === 0
-          ? gt`Send answers`
-          : gt`${plural(
-              { count },
-              {
-                one: part`Send ${{ count }} answer`,
-                other: part`Send ${{ count }} answers`,
-              },
-            )}`
-      }
-      onPress={() => void answers.send()}
+      disabled={answers.disabled || count === 0}
+      label={label}
+      onPress={send}
     />
   );
 }
@@ -607,7 +610,7 @@ export function PendingBotQuestionRow(props: {
               <Text textRole="label" className="mr-auto tabular-nums text-foreground-muted">
                 <RelativeTime timestamp={question.askedAt} />
               </Text>
-              <Button
+              <RowButton
                 tone="text"
                 label={gt`Answer later`}
                 accessibilityHint={gt`Keeps the question open and leaves it out of the next send.`}
@@ -616,7 +619,7 @@ export function PendingBotQuestionRow(props: {
               />
               <View className="max-w-full flex-row flex-wrap justify-end gap-y-1">
                 {answers.canIgnore ? (
-                  <Button
+                  <RowButton
                     tone="text"
                     label={gt({ context: "ignore a bot question" })`Ignore`}
                     accessibilityLabel={gt`Ignore question #${{ id: key }}`}
@@ -625,7 +628,7 @@ export function PendingBotQuestionRow(props: {
                     onPress={() => answers.ignore(question)}
                   />
                 ) : null}
-                <Button
+                <RowButton
                   tone="text"
                   label={gt({ context: "decline a bot question" })`Decline`}
                   accessibilityLabel={gt`Decline question #${{ id: key }}`}
