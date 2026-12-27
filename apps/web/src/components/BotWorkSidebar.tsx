@@ -82,7 +82,14 @@ import {
   PanelRightIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { startTransition, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  startTransition,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { create } from "zustand";
 
 import { jumpToBotMessage } from "../botMessageJump";
@@ -91,7 +98,7 @@ import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenu
 import { isElectron } from "../env";
 import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { usePrebuiltPanel } from "../hooks/usePrebuiltPanel";
+import { useAnimationsHeldWhileClosed, usePrebuiltPanel } from "../hooks/usePrebuiltPanel";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
@@ -870,8 +877,11 @@ function BoardTab({
     if (turn < 2) startTransition(() => setTurn(turn + 1));
   }, [turn]);
   const built = turn > (shown ? 0 : 1);
+  const tabRef = useRef<HTMLDivElement>(null);
+  useAnimationsHeldWhileClosed(shown, tabRef);
   return (
     <div
+      ref={tabRef}
       aria-hidden={!shown}
       className={cn(
         "flex h-full w-1/4 flex-col transition-[content-visibility] duration-300 transition-discrete motion-reduce:transition-none",

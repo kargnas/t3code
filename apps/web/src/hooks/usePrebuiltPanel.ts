@@ -19,6 +19,28 @@ const PREBUILD_DELAY_MS = 1000;
 export const CLOSED_PANEL_CLASS_NAME = "[clip-path:inset(50%)] [content-visibility:hidden]";
 
 /**
+ * Holds the animations in a panel while it is closed. None starts in contents the browser skips,
+ * but Chromium draws a frame in every refresh for one that was running before.
+ */
+export function useAnimationsHeldWhileClosed(
+  open: boolean,
+  contentRef: RefObject<HTMLElement | null>,
+) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser runs the animations, so it has to be told to hold them
+  useEffect(() => {
+    if (open) return;
+    // Not the transitions: one of them can be what hides the panel.
+    const held = (contentRef.current?.getAnimations({ subtree: true }) ?? []).filter(
+      (animation) => "animationName" in animation && animation.playState === "running",
+    );
+    for (const animation of held) animation.pause();
+    return () => {
+      for (const animation of held) if (animation.playState === "paused") animation.play();
+    };
+  }, [open, contentRef]);
+}
+
+/**
  * Builds a panel ahead of its first opening and keeps it, so opening one only shows it. The caller
  * renders the contents once `built`, inside the element that takes `contentRef` and that has
  * `CLOSED_PANEL_CLASS_NAME` while closed.
@@ -46,5 +68,6 @@ export function usePrebuiltPanel(open: boolean): {
     });
     return () => window.clearTimeout(timer);
   }, [built]);
+  useAnimationsHeldWhileClosed(open, contentRef);
   return { built, contentRef };
 }

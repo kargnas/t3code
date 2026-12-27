@@ -26,7 +26,7 @@ import {
 import { ComposerHandleContext } from "../composerHandleContext";
 import { isElectron } from "../env";
 import { openFloatingBot } from "../floatingBotStore";
-import { CLOSED_PANEL_CLASS_NAME } from "../hooks/usePrebuiltPanel";
+import { CLOSED_PANEL_CLASS_NAME, useAnimationsHeldWhileClosed } from "../hooks/usePrebuiltPanel";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -161,6 +161,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const [presence, setPresence] = useState<"never" | "shown" | "hidden">("never");
   if (open && presence !== "shown") setPresence("shown");
   const shown = presence === "shown";
+  useAnimationsHeldWhileClosed(shown, popupRef);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the search visits the whole chat, so it waits until the frame that closed the pane is drawn
   useEffect(() => {
     if (presence !== "hidden" || container === null) return;
