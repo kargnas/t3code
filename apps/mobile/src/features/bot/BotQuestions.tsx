@@ -196,14 +196,17 @@ export function useBotQuestionsByMessage(botRef: ScopedThreadRef | null) {
       setDrafts((current) => withoutBotAnswersSent(current, dropped.split("\n")));
     }
   }, [dropped, setDrafts]);
-  const byMessage = useMemo(() => {
-    if (groups === null) return NO_QUESTIONS_BY_MESSAGE;
-    return botQuestionsByMessage({
-      questions: orderBotQuestionsForTimeline(groups),
-      rows,
-      history,
-    });
-  }, [groups, rows, history]);
+  const questions = useMemo(
+    () => (groups === null ? null : orderBotQuestionsForTimeline(groups)),
+    [groups],
+  );
+  const byMessage = useMemo(
+    () =>
+      questions === null
+        ? NO_QUESTIONS_BY_MESSAGE
+        : botQuestionsByMessage({ questions, rows, history }),
+    [questions, rows, history],
+  );
   return { byMessage, pending: groups?.pending ?? NO_QUESTIONS };
 }
 

@@ -1,6 +1,7 @@
 import { requireNativeModule } from "expo";
 import { useEffect, useMemo, useState } from "react";
 import { AppState, Platform } from "react-native";
+import { formatBotMessageTimestamp } from "@t3tools/client-runtime/bot-message-timestamp";
 import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 
@@ -35,17 +36,10 @@ export function useClockTimeFormatter() {
     });
     return () => subscription.remove();
   }, []);
-  return useMemo(() => {
-    return (input: string): string => {
-      const ms = Date.parse(input);
-      if (Number.isNaN(ms)) return "";
-      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      return new Intl.DateTimeFormat(locale, {
-        hour: "numeric",
-        minute: "2-digit",
-        timeZone,
-        ...(is24Hour === undefined ? {} : { hourCycle: is24Hour ? "h23" : "h12" }),
-      }).format(ms);
-    };
-  }, [is24Hour, locale]);
+  return useMemo(
+    () =>
+      (input: string): string =>
+        formatBotMessageTimestamp(input, { locale, is24Hour })?.time ?? "",
+    [is24Hour, locale],
+  );
 }
