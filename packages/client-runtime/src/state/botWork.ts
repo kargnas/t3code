@@ -1,6 +1,7 @@
 import { todoContextReference } from "@t3tools/shared/composerContextReferences";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
 import * as Schema from "effect/Schema";
@@ -971,17 +972,28 @@ export function parseBotQuestionGroups(contents: string): BotQuestionGroups | nu
   };
 }
 
+const NO_BOT_QUESTIONS: BotQuestionGroups = { pending: [], closed: [] };
+let lastParsedQuestions: {
+  readonly contents: string;
+  readonly groups: BotQuestionGroups | null;
+} | null = null;
+
 /**
  * The question list in a read of the bot folder's file: empty while the bot has asked nothing,
- * since it writes the file with its first question, and null when the format is unknown.
+ * since it writes the file with its first question, and null when the format is unknown. Several
+ * views read it, and the file is read again after each run, so a list that did not change is parsed
+ * once and keeps its questions.
  */
 export function botQuestionGroupsOf(file: {
   readonly contents: string;
   readonly exists?: boolean | undefined;
 }): BotQuestionGroups | null {
-  return file.exists === false
-    ? { pending: [], closed: [] }
-    : parseBotQuestionGroups(file.contents);
+  if (file.exists === false) return NO_BOT_QUESTIONS;
+  const { contents } = file;
+  if (lastParsedQuestions?.contents !== contents) {
+    lastParsedQuestions = { contents, groups: parseBotQuestionGroups(contents) };
+  }
+  return lastParsedQuestions.groups;
 }
 
 export const botQuestionKey = (question: BotQuestion) => String(question.id);
@@ -1004,12 +1016,12 @@ export function botAnswersAwaitRecord(groups: BotQuestionGroups | null, drafts: 
 }
 
 /**
- * The revision the question list is read under. The bot's hook records a sent answer in the middle
- * of a turn and nothing announces that write, so while one waits the list is read again at each
- * step the bot takes (`steps`, its thread's item count), not only when its run ends. A change the
- * server makes outside a run comes with a revision of its own (`changed`).
+ * The revision one of the bot's lists is read under. The bot's hook records a sent answer in the
+ * middle of a turn unannounced, so while one waits the question list is read again at each step the
+ * bot takes (`steps`, its thread's item count). `changed` counts what the server changed outside a
+ * run of the bot there, such as what a sync brought.
  */
-export function botQuestionsFileRevision(
+export function botListRevision(
   runEndedAt: string | null,
   steps: number | null,
   changed: number | null,
@@ -1131,6 +1143,21 @@ export const botQuestionDraftsAtom = Atom.family((_environmentId: EnvironmentId)
 );
 
 /**
+ * The drafts already sent, declined or ignored. A key typed into an answer changes the drafts but
+ * not these, so whatever shows many questions reads these, and only a question's own row its draft.
+ */
+export const botSentQuestionDraftsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get): BotQuestionDrafts =>
+      new Map(
+        [...get(botQuestionDraftsAtom(environmentId))].filter(
+          ([, draft]) => draft.sent !== undefined,
+        ),
+      ),
+  ).pipe(Atom.withEquality<BotQuestionDrafts>(Equal.equals)),
+);
+
+/**
  * A send of answers in flight from any view of the questions. Every view waits for it, since an
  * answer unlocked elsewhere meanwhile could be sent again, or relocked and then unlocked by the
  * first send's failure.
@@ -1161,8 +1188,9 @@ export function botQuestionDismissal(question: BotQuestion): "declined" | "ignor
   return reason?.includes(BOT_QUESTION_IGNORED) ? "ignored" : null;
 }
 
-export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, drafts: BotQuestionDrafts) {
-  const draft = (question: BotQuestion) => drafts.get(botQuestionKey(question));
+/** What a view shows of its questions, from the sent drafts alone. */
+export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, sentDrafts: BotQuestionDrafts) {
+  const draft = (question: BotQuestion) => sentDrafts.get(botQuestionKey(question));
   const visible = shown.filter((question) =>
     question.status === "pending"
       ? draft(question)?.sent !== null
@@ -1171,11 +1199,18 @@ export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, drafts: BotQu
   const pending = visible.filter((question) => question.status === "pending");
   const open = pending.filter((question) => draft(question)?.sent === undefined);
   const sent = pending.filter((question) => draft(question)?.sent !== undefined);
-  const answers = open.flatMap((question) => {
-    const answer = botQuestionAnswer(question, draft(question));
+  return { visible, open, sent };
+}
+
+/** The answers the next send of `questions` carries. */
+export function botQuestionAnswers(
+  questions: ReadonlyArray<BotQuestion>,
+  drafts: BotQuestionDrafts,
+) {
+  return questions.flatMap((question) => {
+    const answer = botQuestionAnswer(question, drafts.get(botQuestionKey(question)));
     return answer === null ? [] : [{ question, answer }];
   });
-  return { visible, open, sent, answers };
 }
 
 export async function sendBotQuestionAnswers(input: {
@@ -1214,18 +1249,23 @@ export async function sendBotQuestionAnswers(input: {
   }
 }
 
-const isBotIgnoreQuestionError = Schema.is(BotIgnoreQuestionError);
-const IGNORE_FAILURE_REASONS: Readonly<Record<BotIgnoreQuestionError["reason"], Marked>> = {
-  already_closed: msg("This question was already answered or closed."),
-  bot_folder_unavailable: msg("The bot folder is not available."),
-  question_list_unreadable: msg("Could not read the questions."),
-  write_failed: msg("Could not save the question list."),
+/** Why a change of the bot's lists did not reach the machine that runs the bot. */
+const RUNNING_MACHINE_REASONS = {
   running_machine_unreachable: msg(
     "The machine that runs the bot did not answer. Check that it is on and up to date, and that both machines are linked to each other.",
   ),
   running_machine_unknown: msg(
     "Still finding out which machine runs the bot. Try again in a minute.",
   ),
+};
+
+const isBotIgnoreQuestionError = Schema.is(BotIgnoreQuestionError);
+const IGNORE_FAILURE_REASONS: Readonly<Record<BotIgnoreQuestionError["reason"], Marked>> = {
+  ...RUNNING_MACHINE_REASONS,
+  already_closed: msg("This question was already answered or closed."),
+  bot_folder_unavailable: msg("The bot folder is not available."),
+  question_list_unreadable: msg("Could not read the questions."),
+  write_failed: msg("Could not save the question list."),
 };
 
 /** What a question says when the ignore that should have taken it away failed. */
@@ -1268,7 +1308,7 @@ export function createBotQuestionIgnore(options: BotQuestionIgnoreOptions) {
           isServed(get, environmentId) && get(options.ignoreQuestion.permissionAtom(environmentId)),
       ),
     ),
-    /** The server's last change to the question list outside a run of the bot. */
+    /** The server's last change to the bot's lists outside a run of the bot there. */
     changedAtom: Atom.family((environmentId: EnvironmentId) =>
       Atom.make((get) =>
         isServed(get, environmentId)
@@ -1471,6 +1511,7 @@ export const botTodoCloseErrorsAtom = Atom.family((_environmentId: EnvironmentId
 
 const isBotCloseTodosError = Schema.is(BotCloseTodosError);
 const CLOSE_FAILURE_REASONS: Readonly<Record<BotCloseTodosError["reason"], Marked>> = {
+  ...RUNNING_MACHINE_REASONS,
   bot_folder_unavailable: msg("The bot folder is not available."),
   todo_store_missing: msg("The bot folder has no to-do list."),
   todo_store_invalid: msg("Could not read the to-do list."),
@@ -1907,6 +1948,48 @@ const sentMessageText = (item: OrchestrationV2TurnItem) =>
 
 const isSentMessage = (item: OrchestrationV2TurnItem) => sentMessageText(item) !== undefined;
 
+interface BotMessageTimes {
+  /** The earliest time from each row on. It never falls, so the last row by a time can be bisected. */
+  readonly earliestFrom: ReadonlyArray<number>;
+  readonly messages: ReadonlyArray<{
+    readonly item: OrchestrationV2TurnItem;
+    readonly at: number;
+    readonly text: string;
+  }>;
+}
+
+const messageTimesByRows = new WeakMap<BotRows, BotMessageTimes>();
+
+/** Read from the rows once, since hundreds of questions look for their message in the same rows. */
+function messageTimesOf(rows: BotRows): BotMessageTimes {
+  let known = messageTimesByRows.get(rows);
+  if (known === undefined) {
+    const messages = rows.flatMap(({ item }) => {
+      const text = sentMessageText(item);
+      return text === undefined ? [] : [{ item, at: itemTime(item), text }];
+    });
+    const earliestFrom = rows.map(({ item }) => itemTime(item));
+    for (let index = earliestFrom.length - 2; index >= 0; index -= 1) {
+      earliestFrom[index] = Math.min(earliestFrom[index]!, earliestFrom[index + 1]!);
+    }
+    known = { earliestFrom, messages };
+    messageTimesByRows.set(rows, known);
+  }
+  return known;
+}
+
+/** The index of the last row at or before `time`, or -1. */
+function lastRowBy(earliestFrom: ReadonlyArray<number>, time: number): number {
+  let low = 0;
+  let high = earliestFrom.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (earliestFrom[middle]! <= time) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
 /** The sent message a record of the bot folder names by its `tool_use_id`. */
 const namedSentMessage = (rows: BotRows, toolUseId: string | null | undefined) =>
   toolUseId == null
@@ -1934,25 +2017,22 @@ export function botQuestionMessageStep(input: {
   const { question, rows } = input;
   const askedAt = Date.parse(question.askedAt);
   const closedAt = question.resolvedAt === null ? Infinity : Date.parse(question.resolvedAt);
+  const { earliestFrom, messages } = messageTimesOf(rows);
   const named = namedSentMessage(rows, question.messageToolUseId);
-  const askedIndex = rows.findLastIndex(({ item }) => itemTime(item) <= askedAt);
+  const askedIndex = lastRowBy(earliestFrom, askedAt);
   const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || askedIndex !== -1;
   if (named === undefined && !reached) return { _tag: "load" };
   // Only a gap that opens right after the last row before the ask can hold an earlier pick.
   const asked = rows[askedIndex]?.item;
   const hiding = asked && botHistoryGapBetween(input.history, asked, rows[askedIndex + 1]?.item);
-  const asking = rows.find(({ item }) => {
-    if (item.type !== "dynamic_tool" || !isSentMessage(item)) return false;
-    const at = itemTime(item);
-    return (
+  const asking = messages.find(
+    ({ at, text }) =>
       at >= askedAt &&
       at <= closedAt &&
-      (at - askedAt <= ASKING_MESSAGE_WINDOW_MS ||
-        citesQuestion(sentMessageFromToolItem(item) ?? "", question))
-    );
-  })?.item;
-  const before = rows.findLast(({ item }) => isSentMessage(item) && itemTime(item) <= askedAt);
-  const sent = named ?? (hiding ? undefined : (asking ?? before?.item));
+      (at - askedAt <= ASKING_MESSAGE_WINDOW_MS || citesQuestion(text, question)),
+  );
+  const before = messages.findLast(({ at }) => at <= askedAt);
+  const sent = named ?? (hiding ? undefined : (asking ?? before)?.item);
   if (sent === undefined) {
     const gap = hiding ?? input.history.gaps?.[0];
     return gap === undefined

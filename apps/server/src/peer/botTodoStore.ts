@@ -3,25 +3,15 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { checkDirectory, checkFile, writeAtomicallySync } from "./botDocuments.ts";
 import { exportQuestions, QUESTIONS_FILE } from "./botQuestionStore.ts";
 import { findSqlite } from "./botSqliteSnapshot.ts";
-import {
-  BotCloseTodosError,
-  type BotCloseTodosInput,
-  type BotCloseTodosResult,
-} from "@t3tools/contracts/botSync";
+import { BotCloseTodosError } from "@t3tools/contracts/botSync";
 
+export const TODO_FILE = "TODO.json";
 const TODO_CLOSED_QUESTION_REASON = "연결된 할 일이 닫혔습니다.";
-const isBotCloseTodosError = Schema.is(BotCloseTodosError);
 
 const isOpenStatus = (status: string): boolean => status !== "done" && status !== "cancelled";
 
@@ -246,7 +236,7 @@ function closeTodosInSqlite(
         })
         .map(shownSqliteTodo);
       writeAtomicallySync(
-        NodePath.join(root, "TODO.json"),
+        NodePath.join(root, TODO_FILE),
         `${JSON.stringify(exportedTodos, null, 2)}\n`,
         0o600,
       );
@@ -320,7 +310,8 @@ function closeTodosInJsonFile(
   return [...changes.keys()];
 }
 
-async function closeTodosInBotFolder(
+/** Closes to-dos, what is open under them and the groups this empties, and returns their ids. */
+export async function closeTodos(
   root: string,
   todoIds: ReadonlyArray<string>,
   now: DateTime.Utc,
@@ -338,48 +329,9 @@ async function closeTodosInBotFolder(
   const sqlitePath = await findSqlite(root).catch(invalid);
   if (sqlitePath !== null) return closeTodosInSqlite(root, sqlitePath, uniqueIds, now);
 
-  const todoJsonPath = NodePath.join(root, "TODO.json");
+  const todoJsonPath = NodePath.join(root, TODO_FILE);
   if (!(await checkFile(todoJsonPath).catch(invalid))) {
     throw new BotCloseTodosError({ reason: "todo_store_missing" });
   }
   return closeTodosInJsonFile(todoJsonPath, uniqueIds, now);
 }
-
-export class BotTodoService extends Context.Service<
-  BotTodoService,
-  {
-    readonly closeTodos: (
-      input: BotCloseTodosInput,
-    ) => Effect.Effect<BotCloseTodosResult, BotCloseTodosError>;
-  }
->()("t3/peer/BotTodoService") {}
-
-export function makeForBotFolder(
-  botFolder: Effect.Effect<Option.Option<string>>,
-): BotTodoService["Service"] {
-  const closeTodos = Effect.fn("BotTodoService.closeTodos")(function* (input: BotCloseTodosInput) {
-    const folderOption = yield* botFolder;
-    if (Option.isNone(folderOption)) {
-      return yield* new BotCloseTodosError({ reason: "bot_folder_unavailable" });
-    }
-    const now = yield* DateTime.now;
-    const closedIds = yield* Effect.tryPromise({
-      try: () => closeTodosInBotFolder(folderOption.value, input.todoIds, now),
-      catch: (cause) =>
-        isBotCloseTodosError(cause)
-          ? cause
-          : new BotCloseTodosError({ reason: "write_failed", cause }),
-    });
-    return { closedIds: [...closedIds] };
-  });
-
-  return BotTodoService.of({ closeTodos });
-}
-
-export const layer = Layer.effect(
-  BotTodoService,
-  Effect.gen(function* () {
-    const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
-    return makeForBotFolder(managedFolders.botFolder);
-  }),
-);

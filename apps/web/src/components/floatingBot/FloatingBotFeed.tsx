@@ -1142,7 +1142,8 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   readonly onOpenFile: (file: ChatFileAttachment) => void;
   readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
 }) {
-  const questionsByMessage = useBotQuestionsByMessage(threadRef);
+  const { byMessage: questionsByMessage, pending: pendingQuestions } =
+    useBotQuestionsByMessage(threadRef);
   const reactToMessage = useReactToBotMessage(threadRef);
   return bubbles.map((bubble, index) => {
     // The settled text takes a final message's place when its turn ends, so that takes the reaction.
@@ -1192,6 +1193,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
           <BotQuestionCard
             botRef={threadRef}
             questions={questions}
+            pending={pendingQuestions}
             surface={pane ? "pane" : "floating"}
           />
         )}

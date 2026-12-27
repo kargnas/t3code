@@ -104,7 +104,6 @@ import {
 import {
   useDescendantSubagentShells,
   useProjects,
-  useQuietThreadProjection,
   useQuietThreadShell,
   useQuietThreadShells,
   useReopenedRemoteTasks,
@@ -114,7 +113,7 @@ import { useLinkedThreadOpener } from "../state/linkedThreadView";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQueryData } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
-import { threadFamilies } from "../state/threads";
+import { environmentThreadDetails, threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -330,7 +329,7 @@ function useBotAgents(target: BotTarget) {
   const botRef = scopeThreadRef(target.environmentId, target.threadId);
   const botShell = useQuietThreadShell(botRef);
   const shells = useQuietThreadShells();
-  const projection = useQuietThreadProjection(botRef)?.projection ?? null;
+  const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
   const subagentShells = useDescendantSubagentShells(botRef);
   const reopenedRemoteTasks = useReopenedRemoteTasks(botRef);
   const pairedWork = useAtomValue(pairedBotWorkSourcesAtom(target));

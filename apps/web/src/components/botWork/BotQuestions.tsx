@@ -4,6 +4,8 @@ import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-
 import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
+  botListRevision,
+  botQuestionAnswers,
   botQuestionAnswersSendingAtom,
   botQuestionDismissal,
   botQuestionDraftsAtom,
@@ -12,8 +14,8 @@ import {
   botQuestionKey,
   botQuestionRows,
   botQuestionsByMessage,
-  botQuestionsFileRevision,
   botQuestionsWaiting,
+  botSentQuestionDraftsAtom,
   botTodoFileRevisionAtom,
   droppedBotAnswerKeys,
   findBotQuestionMessage,
@@ -25,6 +27,7 @@ import {
   type BotQuestionDraft,
   type BotQuestionDrafts,
 } from "@t3tools/client-runtime/state/bot-work";
+import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
@@ -44,7 +47,15 @@ import {
   MessageSquareTextIcon,
   SendIcon,
 } from "lucide-react";
-import { useContext, useEffect, useId, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useId,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
 import { jumpToBotMessage } from "../../botMessageJump";
 import { cn, newMessageId } from "../../lib/utils";
@@ -131,8 +142,8 @@ export function useBotFolderFile(
 function useBotQuestionGroups(botRef: ScopedThreadRef | null) {
   const environmentId = botRef?.environmentId ?? null;
   const runEndedAt = useBotFileRevision(useQuietThreadShell(botRef));
-  const drafts = useAtomValue(
-    environmentId === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(environmentId),
+  const sentDrafts = useAtomValue(
+    environmentId === null ? NO_BOT_QUESTION_DRAFTS : botSentQuestionDraftsAtom(environmentId),
   );
   const [awaitsRecord, setAwaitsRecord] = useState(false);
   const steps = useThreadItemCount(awaitsRecord ? botRef : null);
@@ -142,43 +153,42 @@ function useBotQuestionGroups(botRef: ScopedThreadRef | null) {
   const file = useBotFolderFile(
     environmentId,
     BOT_QUESTIONS_FILE,
-    botQuestionsFileRevision(runEndedAt, steps, changed),
+    botListRevision(runEndedAt, steps, changed),
   );
   const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
-  const awaits = botAnswersAwaitRecord(groups, drafts);
+  const awaits = botAnswersAwaitRecord(groups, sentDrafts);
   if (awaits !== awaitsRecord) setAwaitsRecord(awaits);
-  return { file, groups, drafts };
+  return { file, groups, sentDrafts };
 }
 
 export function useBotQuestions(botRef: ScopedThreadRef) {
-  const { file, groups } = useBotQuestionGroups(botRef);
-  const drafts = useAtomValue(botQuestionDraftsAtom(botRef.environmentId));
-  return { file, groups, waiting: botQuestionsWaiting(groups, drafts) };
+  const { file, groups, sentDrafts } = useBotQuestionGroups(botRef);
+  return { file, groups, waiting: botQuestionsWaiting(groups, sentDrafts) };
 }
 
-/** The bot's questions, open and closed, by the turn item of the message each one shows under. */
-export function useBotQuestionsByMessage(
-  botRef: ScopedThreadRef | null,
-): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
-  const { groups, drafts } = useBotQuestionGroups(botRef);
+/**
+ * The bot's questions, open and closed, by the turn item of the message each one shows under, and
+ * every one the bot still waits on.
+ */
+export function useBotQuestionsByMessage(botRef: ScopedThreadRef | null) {
+  const { groups, sentDrafts } = useBotQuestionGroups(botRef);
   const rows = useTimelineVisibleTurnItems(botRef);
   const history = useThreadHistory(botRef);
   const setDrafts = useAtomSet(
     botRef === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(botRef.environmentId),
   );
-  const dropped = droppedBotAnswerKeys(drafts, rows).join("\n");
+  const dropped = droppedBotAnswerKeys(sentDrafts, rows).join("\n");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop makes the server cancel an answer the bot had not read; the drafts every view shares follow the thread.
   useEffect(() => {
     if (dropped !== "") {
       setDrafts((current) => withoutBotAnswersSent(current, dropped.split("\n")));
     }
   }, [dropped, setDrafts]);
-  if (groups === null) return NO_QUESTIONS_BY_MESSAGE;
-  return botQuestionsByMessage({
-    questions: orderBotQuestionsForTimeline(groups),
-    rows,
-    history,
-  });
+  const byMessage =
+    groups === null
+      ? NO_QUESTIONS_BY_MESSAGE
+      : botQuestionsByMessage({ questions: orderBotQuestionsForTimeline(groups), rows, history });
+  return { byMessage, pending: groups?.pending ?? NO_QUESTIONS };
 }
 
 /**
@@ -200,13 +210,13 @@ export function useBotQuestionAnswers(input: {
   const m = useMessages();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canIgnore = useAtomValue(botQuestionIgnore.canIgnoreAtom(environmentId));
-  const drafts = useAtomValue(botQuestionDraftsAtom(environmentId));
+  const sentDrafts = useAtomValue(botSentQuestionDraftsAtom(environmentId));
   const registry = useContext(RegistryContext);
   const setDrafts = useAtomSet(botQuestionDraftsAtom(environmentId));
   const sending = useAtomValue(botQuestionAnswersSendingAtom(environmentId));
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [failure, setFailure] = useState<string | null>(null);
-  const { visible, open, sent, answers } = botQuestionRows(shown, drafts);
+  const { visible, open, sent } = botQuestionRows(shown, sentDrafts);
 
   const unlock = (keys: ReadonlyArray<string>) =>
     setDrafts((current) => withoutBotAnswersSent(current, keys));
@@ -230,20 +240,18 @@ export function useBotQuestionAnswers(input: {
   };
 
   return {
-    drafts,
+    environmentId,
     open,
     visible,
     sent,
-    count: answers.length,
     sending,
     failure,
     /** For every question's controls: a send in flight anywhere holds them all. */
     disabled: !canOperate || botShell === null || sending,
-    canSend: canOperate && botShell !== null && answers.length > 0 && !sending,
     editDraft: (question: BotQuestion, change: BotQuestionDraft) =>
       setDrafts((current) => withBotQuestionDraft(current, pending, question, change)),
     unlock,
-    send: () => send(answers),
+    send: () => send(botQuestionAnswers(open, registry.get(botQuestionDraftsAtom(environmentId)))),
     decline: (question: BotQuestion) => send([{ question, declined: true }]),
     canIgnore,
     ignore: async (question: BotQuestion) => {
@@ -301,24 +309,21 @@ export function useBotQuestionMessageLinks(botRef: ScopedThreadRef, beforeJump?:
  * over the same picks and sent answers. A card sends only its own questions, and a closed one stays,
  * answered, for as long as the bot's list keeps it.
  */
-export function BotQuestionCard({
+function QuestionCard({
   botRef,
   questions,
+  pending,
   surface,
 }: {
   readonly botRef: ScopedThreadRef;
   readonly questions: ReadonlyArray<BotQuestion>;
+  /** Every question the bot still waits on, with those of the other cards. */
+  readonly pending: ReadonlyArray<BotQuestion>;
   /** Under a timeline row, as a bubble of the messages-only view, or on the floating bot's glass. */
   readonly surface: "timeline" | "pane" | "floating";
 }) {
   const botShell = useQuietThreadShell(botRef);
-  const { groups } = useBotQuestionGroups(botRef);
-  const answers = useBotQuestionAnswers({
-    botRef,
-    botShell,
-    pending: groups?.pending ?? NO_QUESTIONS,
-    shown: questions,
-  });
+  const answers = useBotQuestionAnswers({ botRef, botShell, pending, shown: questions });
   if (answers.visible.length === 0) return null;
   const compact = surface === "floating";
   const content = (
@@ -371,6 +376,16 @@ export function BotQuestionCard({
   );
 }
 
+/** Every new row of the conversation finds the cards their questions again, nearly always the same. */
+export const BotQuestionCard = memo(
+  QuestionCard,
+  (previous, next) =>
+    previous.botRef === next.botRef &&
+    previous.pending === next.pending &&
+    previous.surface === next.surface &&
+    arrayElementsEqual(previous.questions, next.questions),
+);
+
 /** Lets the timeline's rows show the bot's questions under the messages that asked them. */
 export function BotQuestionsInTimeline({
   botRef,
@@ -379,14 +394,19 @@ export function BotQuestionsInTimeline({
   readonly botRef: ScopedThreadRef | null;
   readonly children: ReactNode;
 }) {
-  const byMessage = useBotQuestionsByMessage(botRef);
+  const { byMessage, pending } = useBotQuestionsByMessage(botRef);
   const render =
     botRef === null
       ? null
       : (itemId: string) => {
           const questions = byMessage.get(itemId);
           return questions === undefined ? null : (
-            <BotQuestionCard botRef={botRef} questions={questions} surface="timeline" />
+            <BotQuestionCard
+              botRef={botRef}
+              questions={questions}
+              pending={pending}
+              surface="timeline"
+            />
           );
         };
   return <BotQuestionsUnderRowContext value={render}>{children}</BotQuestionsUnderRowContext>;
@@ -402,12 +422,15 @@ export function SendAnswersButton({
   readonly className?: string;
 }) {
   const gt = useGT();
-  const { count } = answers;
+  const count = useAtomValue(
+    botQuestionDraftsAtom(answers.environmentId),
+    (drafts) => botQuestionAnswers(answers.open, drafts).length,
+  );
   return (
     <Button
       size={size}
       className={className}
-      disabled={!answers.canSend}
+      disabled={answers.disabled || count === 0}
       onClick={() => void answers.send()}
     >
       {answers.sending ? <Spinner size="xs" /> : <SendIcon />}
@@ -526,6 +549,34 @@ const ignoreKeysOffRadios: ComponentProps<typeof RadioGroup>["onKeyDown"] = (eve
   if ((event.target as Element).closest("[role='radio']") === null) event.preventBaseUIHandler();
 };
 
+/** Apart from its row, so that a typed key draws only the input again and none of the options. */
+function OwnAnswerInput({
+  question,
+  answers,
+  compact,
+}: {
+  readonly question: BotQuestion;
+  readonly answers: BotQuestionAnswers;
+  readonly compact: boolean;
+}) {
+  const gt = useGT();
+  const key = botQuestionKey(question);
+  const custom = useAtomValue(
+    botQuestionDraftsAtom(answers.environmentId),
+    (drafts) => drafts.get(key)?.custom ?? "",
+  );
+  return (
+    <Input
+      size={compact ? "compact" : "sm"}
+      value={custom}
+      disabled={answers.disabled}
+      placeholder={gt`Your own answer`}
+      aria-label={gt`Your own answer`}
+      onChange={(event) => answers.editDraft(question, { custom: event.currentTarget.value })}
+    />
+  );
+}
+
 export function PendingQuestionRow({
   botRef,
   question,
@@ -544,12 +595,15 @@ export function PendingQuestionRow({
   const m = useMessages();
   const textId = useId();
   const key = botQuestionKey(question);
-  const draft = answers.drafts.get(key);
+  const draft = useAtomValue(botQuestionDraftsAtom(answers.environmentId), (drafts) =>
+    drafts.get(key),
+  );
   const { disabled } = answers;
   const onChange = (change: BotQuestionDraft) => answers.editDraft(question, change);
-  const custom = draft?.custom ?? "";
-  const picked = custom.trim().length > 0 ? null : (draft?.choice ?? null);
-  const state = draft?.sent !== undefined ? "sent" : draft?.skipped ? "skipped" : "open";
+  const picked = draft?.custom?.trim() ? null : (draft?.choice ?? null);
+  const sentAnswer = draft?.sent;
+  const ignoreFailure = draft?.ignoreFailure;
+  const state = sentAnswer !== undefined ? "sent" : draft?.skipped ? "skipped" : "open";
   const line = compact ? "h-4" : "h-5";
   return (
     <li className="flex list-none items-start gap-2 px-2 py-1.5">
@@ -585,7 +639,7 @@ export function PendingQuestionRow({
           <span className="flex items-start gap-1.5 text-2xs text-muted-foreground">
             <span className="min-w-0 flex-1 wrap-anywhere">
               <LinkedText
-                text={gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
+                text={gt`Sent “${{ answer: sentAnswer }}”, waiting for the bot to record it`}
                 botRef={botRef}
               />
             </span>
@@ -647,14 +701,7 @@ export function PendingQuestionRow({
                 </label>
               ))}
             </RadioGroup>
-            <Input
-              size={compact ? "compact" : "sm"}
-              value={custom}
-              disabled={disabled}
-              placeholder={gt`Your own answer`}
-              aria-label={gt`Your own answer`}
-              onChange={(event) => onChange({ custom: event.currentTarget.value })}
-            />
+            <OwnAnswerInput question={question} answers={answers} compact={compact} />
             <span className="flex flex-wrap items-center justify-end gap-1.5">
               <span className="me-auto text-2xs text-muted-foreground tabular-nums">
                 <RelativeTimeLabel timestamp={question.askedAt} />
@@ -685,7 +732,7 @@ export function PendingQuestionRow({
                 />
               </span>
             </span>
-            {draft?.ignoreFailure === undefined ? null : (
+            {ignoreFailure === undefined ? null : (
               <p
                 role="alert"
                 className={cn(
@@ -697,7 +744,7 @@ export function PendingQuestionRow({
                   <CircleAlertIcon aria-hidden className="size-3.5" />
                 </span>
                 <span className="min-w-0 break-keep wrap-anywhere">
-                  {botQuestionIgnoreErrorText(draft.ignoreFailure, m)}
+                  {botQuestionIgnoreErrorText(ignoreFailure, m)}
                 </span>
               </p>
             )}
