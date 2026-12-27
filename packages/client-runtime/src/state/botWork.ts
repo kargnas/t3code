@@ -320,6 +320,16 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
   return partitionBotTodoRoots(roots);
 }
 
+let lastParsedTodos: { readonly contents: string; readonly tree: BotTodoTree | null } | null = null;
+
+/** The bot folder's to-do list, parsed once for all the views that show it. */
+export function botTodoTreeOf(contents: string): BotTodoTree | null {
+  if (lastParsedTodos?.contents !== contents) {
+    lastParsedTodos = { contents, tree: parseBotTodoTree(contents) };
+  }
+  return lastParsedTodos.tree;
+}
+
 export interface BotDeletedTodo {
   readonly id: string;
   readonly title: string;

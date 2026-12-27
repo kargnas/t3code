@@ -8,10 +8,10 @@ import {
   botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
   botTodoRowKey,
+  botTodoTreeOf,
   collectBotTodosToClose,
   countReviewBotTodos,
   createBotTodoCloser,
-  parseBotTodoTree,
   type BotTodo,
   type BotTodoRowClose,
 } from "@t3tools/client-runtime/state/bot-work";
@@ -57,7 +57,7 @@ export function useBotTodos(botRef: ScopedThreadRef) {
   const revision = useBotFileRevision(botShell);
   const todoFile = useBotFolderFile(botRef.environmentId, BOT_TODO_FILE, revision);
   const file = todoFile.data;
-  const rawTodos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
+  const rawTodos = file === null || file.exists === false ? null : botTodoTreeOf(file.contents);
   const deletedIds = useAtomValue(botTodoPendingDeletesAtom(botRef.environmentId));
   const closedIds = useAtomValue(botTodoPendingClosesAtom(botRef.environmentId));
   const held = useAtomValue(botTodoHeldClosesAtom(botRef.environmentId));
