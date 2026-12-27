@@ -335,12 +335,20 @@ export const exportLocalBotWorkSnapshot = Effect.fn("BotWorkSync.exportLocal")(f
     )
     .pipe(NodeSqliteClient.readOnly);
 
+  const { threads, archivedThreads } = yield* store.getShellSnapshot({
+    threadIds: [
+      ...launchedRows.map((row) => row.thread_id),
+      ...subagentRows.flatMap((row) => row.child_thread_id ?? []),
+    ],
+  });
+  const shells = new Map([...threads, ...archivedThreads].map((shell) => [shell.id, shell]));
+
   const agents: BotSyncedCodingAgent[] = [];
   const seenAgentKeys = new Set<string>();
 
   for (const row of launchedRows) {
-    const shell = yield* store.getThreadShell(row.thread_id);
-    if (!shell || shell.deletedAt !== null || shell.archivedAt !== null) continue;
+    const shell = shells.get(row.thread_id);
+    if (!shell || shell.archivedAt !== null) continue;
     const classified = classifyShellAgent(shell);
     if (classified.group === "settled" && classified.activityAt < cutoffIso) continue;
     const key = `thread:${input.id}:${shell.id}`.slice(0, 160);
@@ -378,10 +386,8 @@ export const exportLocalBotWorkSnapshot = Effect.fn("BotWorkSync.exportLocal")(f
     seenSubagentTargetKeys.add(targetKey);
 
     if (row.child_thread_id !== null) {
-      const childShell = yield* store.getThreadShell(row.child_thread_id);
-      if (childShell && (childShell.deletedAt !== null || childShell.archivedAt !== null)) {
-        continue;
-      }
+      const childShell = shells.get(row.child_thread_id);
+      if (childShell && childShell.archivedAt !== null) continue;
       const classified = childShell ? classifyShellAgent(childShell) : null;
       const active = ACTIVE_SUBAGENT_STATUSES.has(row.status) || classified?.group === "running";
       const asksUser =
