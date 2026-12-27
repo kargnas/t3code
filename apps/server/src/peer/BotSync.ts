@@ -44,6 +44,7 @@ import * as Negotiation from "./BotNegotiation.ts";
 import * as Documents from "./botDocuments.ts";
 import * as Failover from "./botFailover.ts";
 import * as GitSync from "./botGitSync.ts";
+import * as Messages from "./botMessages.ts";
 import * as QuestionStore from "./botQuestionStore.ts";
 import * as ScheduledSync from "./botScheduledSync.ts";
 import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
@@ -90,7 +91,6 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   RUN_STOPPED_ON_STANDBY_REASON,
-  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -254,9 +254,6 @@ const ensureBotThread = Effect.fn("BotSync.ensureThread")(function* (input: {
 
 const fileOperation = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });
 
-/** The stored item of each message `readMessages` returned, which holds the message's reactions. */
-const messageItems = new WeakMap<BotMessage, OrchestrationV2TurnItem>();
-
 /** The hashes of a machine's documents and of its to-do store, by path. */
 const hashesOf = (files: BotSyncResult["files"], sqliteHash: string | null | undefined) => {
   const hashes = new Map(files.map((file) => [file.path, file.hash]));
@@ -311,12 +308,14 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   reconcileMode?: Documents.ReconcileMode;
   skippedFiles?: Ref.Ref<readonly BotSyncSkippedFile[]>;
   announceQuestions?: Effect.Effect<void>;
+  messageReader?: Effect.Success<ReturnType<typeof Messages.makeReader>>;
 }) {
   const { id, dir, root } = input;
   const localLabel = input.label ?? null;
   const isPrimary = input.isPrimary ?? true;
   const reconcileMode = input.reconcileMode ?? "three-way";
   const threadId = botThreadId(id);
+  const messageReader = input.messageReader ?? (yield* Messages.makeReader(threadId));
   const negotiation = yield* Negotiation.make(dir, id, input.negotiate);
   const folderId = Documents.digest(root);
   const scan = fileOperation(() => Documents.scan(root)).pipe(
@@ -331,7 +330,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const replicaScheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const replicaFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
-  const replicaSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const replicaSql = yield* SqlClient.SqlClient;
   const replicaUsage = yield* Effect.serviceOption(UsageService.UsageService);
 
   const provideReplicaCore = <A, E>(
@@ -345,6 +344,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       Effect.provideService(ProjectionStore.ProjectionStoreV2, store),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(SqlClient.SqlClient, replicaSql),
     );
     if (Option.isSome(replicaScheduled)) {
       out = out.pipe(
@@ -355,9 +355,6 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       out = out.pipe(
         Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, replicaFolders.value),
       );
-    }
-    if (Option.isSome(replicaSql)) {
-      out = out.pipe(Effect.provideService(SqlClient.SqlClient, replicaSql.value));
     }
     if (Option.isSome(replicaUsage)) {
       out = out.pipe(Effect.provideService(UsageService.UsageService, replicaUsage.value));
@@ -387,59 +384,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   const readMessages = Effect.fn("BotSync.messages")(function* (requireIdle: boolean) {
     const present = requireIdle ? yield* idle() : yield* checkFolder();
     if (!present) return [];
-    const { turnItems, runs } = yield* store.getThreadRecords(threadId, ["turnItems", "runs"], {
-      turnItemTypes: ["user_message", "assistant_message"],
-    });
-    const excluded = new Set(
-      runs
-        .filter(
-          (run) =>
-            run.status !== "completed" && run.status !== "interrupted" && run.status !== "failed",
-        )
-        .map((run) => run.id),
-    );
-    for (const item of turnItems) {
-      if (
-        item.type === "user_message" &&
-        item.runId &&
-        (item.scheduledTaskId || item.createdBy !== "user")
-      ) {
-        excluded.add(item.runId);
-      }
-    }
-    return turnItems.flatMap((item): BotMessage[] => {
-      if (
-        (item.type !== "user_message" && item.type !== "assistant_message") ||
-        item.status !== "completed" ||
-        (item.runId && excluded.has(item.runId)) ||
-        (item.type === "assistant_message" &&
-          (item.streaming || /(?:%3A|:)thinking(?:%3A|:)/i.test(item.id))) ||
-        !item.text
-      ) {
-        return [];
-      }
-      const sendable = Documents.sendableMessage(
-        item.type === "user_message" ? item : { text: item.text },
-      );
-      if (sendable === null) return [];
-      const role = item.type === "user_message" ? "user" : "assistant";
-      const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
-      const sourceId = item.messageId.startsWith(threadId + ":")
-        ? item.messageId.slice(threadId.length + 1)
-        : item.messageId;
-      const key = item.id.startsWith("bot-sync:")
-        ? item.id.slice(-64)
-        : Documents.digest(JSON.stringify([sourceId, role, createdAt, item.text]));
-      const message: BotMessage = {
-        key,
-        role,
-        createdAt,
-        ...sendable,
-        ...(item.id.startsWith("bot-sync:handoff:") ? { handoff: true as const } : {}),
-      };
-      messageItems.set(message, item);
-      return [message];
-    });
+    return yield* messageReader;
   });
 
   const recentReactions = Effect.fn("BotSync.recentReactions")(function* (
@@ -449,7 +394,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       DateTime.subtract(yield* DateTime.now, { days: REACTION_SYNC_WINDOW_DAYS }),
     );
     return rows.flatMap((row): BotSyncedMessageReactions[] => {
-      const reactions = messageItems.get(row)?.reactions?.filter(({ at }) => at >= since);
+      const reactions = Messages.storedItemOf(row)?.reactions?.filter(({ at }) => at >= since);
       return reactions?.length ? [{ key: row.key, reactions }] : [];
     });
   });
@@ -460,7 +405,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     incoming: readonly BotSyncedMessageReactions[] | undefined,
   ) {
     if (!incoming?.length) return;
-    const items = new Map(rows.map((row) => [row.key, messageItems.get(row)]));
+    const items = new Map(rows.map((row) => [row.key, Messages.storedItemOf(row)]));
     yield* BotMessageReactions.mergeIntoMessages(
       { store, sink, commands },
       {
@@ -1074,6 +1019,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   // Runtime monitor state (not persisted; reinitialized cleanly on boot).
   const startedAtMs = yield* Clock.currentTimeMillis;
   const lastFullSyncAttemptMs = yield* Ref.make(0);
+  const messageReader = yield* Messages.makeReader(threadId);
   const skippedFiles = yield* Ref.make<readonly BotSyncSkippedFile[]>([]);
   const questionsRevision = yield* Ref.make(startedAtMs);
   // Each change makes a client read the whole list again, so a slow one needs only the newest.
@@ -1096,6 +1042,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     | ThreadCommandExecutor.ThreadCommandExecutor
     | FileSystem.FileSystem
     | Path.Path
+    | SqlClient.SqlClient
   >();
   const store = Context.get(services, ProjectionStore.ProjectionStoreV2);
   const commands = Context.get(services, ThreadCommandExecutor.ThreadCommandExecutor);
@@ -1103,7 +1050,6 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const optionalFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
   const optionalRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
   const optionalThreads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
-  const optionalSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const optionalUsage = yield* Effect.serviceOption(UsageService.UsageService);
   const ensureThread =
     input.ensureThread ??
@@ -1127,6 +1073,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       | ThreadCommandExecutor.ThreadCommandExecutor
       | FileSystem.FileSystem
       | Path.Path
+      | SqlClient.SqlClient
     >,
   ): Effect.Effect<A, E> => {
     let out: Effect.Effect<A, E> = effect.pipe(Effect.provide(services));
@@ -1147,9 +1094,6 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       out = out.pipe(
         Effect.provideService(ThreadManagement.ThreadManagementService, optionalThreads.value),
       );
-    }
-    if (Option.isSome(optionalSql)) {
-      out = out.pipe(Effect.provideService(SqlClient.SqlClient, optionalSql.value));
     }
     if (Option.isSome(optionalUsage)) {
       out = out.pipe(Effect.provideService(UsageService.UsageService, optionalUsage.value));
@@ -1274,6 +1218,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         reconcileMode: Failover.reconcileModeForHa(role, diverged),
         skippedFiles,
         announceQuestions,
+        messageReader,
       }),
     );
   }, Effect.mapError(refused));

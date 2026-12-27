@@ -597,8 +597,8 @@ const openPair = Effect.fn("test.openPair")(function* (
     ).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.succeedContext(bot.context),
           Layer.succeedContext(linkContext),
+          Layer.succeedContext(bot.context),
           layerSchedules,
           makeScratchFoldersLayer(projectId, bot.root),
           Layer.succeed(
@@ -833,11 +833,11 @@ it.live(
                   ).pipe(
                     Layer.provide(
                       Layer.mergeAll(
-                        Layer.succeedContext(right.context),
                         schedulesB.layer,
                         makeScratchFoldersLayer(scratchB, right.root),
                         layerLinkingEnvironment(b),
                         FetchHttpClient.layer,
+                        Layer.succeedContext(right.context),
                       ),
                     ),
                   ),
@@ -2539,8 +2539,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostA.context),
             Layer.succeedContext(linksCtxA),
+            Layer.succeedContext(hostA.context),
             schedulesA.layer,
             makeScratchFoldersLayer(scratchA, hostA.root),
             FetchHttpClient.layer,
@@ -2575,8 +2575,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostB.context),
             Layer.succeedContext(linksCtxB),
+            Layer.succeedContext(hostB.context),
             schedulesB.layer,
             makeScratchFoldersLayer(scratchB, hostB.root),
             mockThreadsB,
@@ -2852,8 +2852,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostA.context),
             Layer.succeedContext(linksCtxA),
+            Layer.succeedContext(hostA.context),
             schedulesA.layer,
             makeScratchFoldersLayer(scratchA, hostA.root),
             FetchHttpClient.layer,
@@ -3411,8 +3411,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostA.context),
             Layer.succeedContext(linksCtxA),
+            Layer.succeedContext(hostA.context),
             makeInMemoryScheduledTasks().layer,
             makeScratchFoldersLayer(scratchA, hostA.root),
             FetchHttpClient.layer,
@@ -3429,8 +3429,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostB.context),
             Layer.succeedContext(linksCtxB),
+            Layer.succeedContext(hostB.context),
             makeInMemoryScheduledTasks().layer,
             makeScratchFoldersLayer(scratchB, hostB.root),
             FetchHttpClient.layer,
@@ -3464,8 +3464,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostC.context),
             Layer.succeedContext(linksCtxC),
+            Layer.succeedContext(hostC.context),
             makeInMemoryScheduledTasks().layer,
             makeScratchFoldersLayer(ProjectId.make("scratch-cand-c"), hostC.root),
             FetchHttpClient.layer,
@@ -3616,8 +3616,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostA.context),
             Layer.succeedContext(linksCtxA),
+            Layer.succeedContext(hostA.context),
             schedulesA.layer,
             makeScratchFoldersLayer(scratchA, hostA.root),
             threadsA.layer,
@@ -3634,8 +3634,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostB.context),
             Layer.succeedContext(linksCtxB),
+            Layer.succeedContext(hostB.context),
             schedulesB.layer,
             makeScratchFoldersLayer(scratchB, hostB.root),
             threadsB.layer,
@@ -3754,8 +3754,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostA.context),
             Layer.succeedContext(linksCtxA),
+            Layer.succeedContext(hostA.context),
             schedulesA.layer,
             makeScratchFoldersLayer(scratchA, hostA.root),
             FetchHttpClient.layer,
@@ -3782,8 +3782,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostB.context),
             Layer.succeedContext(linksCtxB),
+            Layer.succeedContext(hostB.context),
             schedulesB.layer,
             makeScratchFoldersLayer(scratchB, hostB.root),
             FetchHttpClient.layer,
