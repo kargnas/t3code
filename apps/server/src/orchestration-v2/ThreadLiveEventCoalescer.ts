@@ -118,21 +118,27 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
     yield* Queue.offerAll(output, items);
   }, Effect.uninterruptible);
 
-  const flushWindow = (generation: number) =>
+  const endWindow = (generation: number): Effect.Effect<void> =>
     Effect.sleep(COALESCE_WINDOW).pipe(
       Effect.andThen(
         mutex.withPermits(1)(
-          Effect.suspend(() => (generation === windowGeneration ? flushPending() : Effect.void)),
+          Effect.suspend(() => {
+            if (generation !== windowGeneration) return Effect.void;
+            windowFiber = null;
+            return sendPending();
+          }),
         ),
       ),
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (generation === windowGeneration) {
-            windowFiber = null;
-          }
-        }),
-      ),
     );
+
+  // The first update after a quiet window goes out at once; only the ones behind it wait and merge.
+  const sendPending = Effect.fnUntraced(function* () {
+    if (pendingUpdates.size === 0 || windowFiber !== null) {
+      return;
+    }
+    yield* flushPending();
+    windowFiber = yield* Effect.forkIn(endWindow(++windowGeneration), coalescerScope);
+  });
 
   // Keep each source batch together so a synchronization marker cannot pass
   // events already pulled from PubSub but still being coalesced.
@@ -143,7 +149,6 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
         (input) =>
           Effect.gen(function* () {
             yield* budget.check;
-            const startsWindow = pendingUpdates.size === 0;
             const key = input.kind === "event" ? coalescibleUpdateKey(input) : null;
             if (input.kind === "event" && key !== null) {
               const pendingKey = pendingKeys.get(input.event.type);
@@ -160,10 +165,6 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
                 ),
                 Effect.uninterruptible,
               );
-              if (startsWindow) {
-                const generation = ++windowGeneration;
-                windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);
-              }
               if (pendingUpdates.size >= MAX_PENDING_UPDATES) {
                 yield* cancelWindow();
                 windowGeneration += 1;
@@ -189,7 +190,7 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
             }
           }),
         { discard: true },
-      ),
+      ).pipe(Effect.andThen(sendPending())),
     );
   });
 
