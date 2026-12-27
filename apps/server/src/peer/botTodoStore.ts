@@ -10,6 +10,7 @@ import { exportQuestions, QUESTIONS_FILE } from "./botQuestionStore.ts";
 import { findSqlite } from "./botSqliteSnapshot.ts";
 import { BotCloseTodosError } from "@t3tools/contracts/botSync";
 
+export const TODO_FILE = "TODO.json";
 const TODO_CLOSED_QUESTION_REASON = "연결된 할 일이 닫혔습니다.";
 
 const isOpenStatus = (status: string): boolean => status !== "done" && status !== "cancelled";
@@ -235,7 +236,7 @@ function closeTodosInSqlite(
         })
         .map(shownSqliteTodo);
       writeAtomicallySync(
-        NodePath.join(root, "TODO.json"),
+        NodePath.join(root, TODO_FILE),
         `${JSON.stringify(exportedTodos, null, 2)}\n`,
         0o600,
       );
@@ -328,7 +329,7 @@ export async function closeTodos(
   const sqlitePath = await findSqlite(root).catch(invalid);
   if (sqlitePath !== null) return closeTodosInSqlite(root, sqlitePath, uniqueIds, now);
 
-  const todoJsonPath = NodePath.join(root, "TODO.json");
+  const todoJsonPath = NodePath.join(root, TODO_FILE);
   if (!(await checkFile(todoJsonPath).catch(invalid))) {
     throw new BotCloseTodosError({ reason: "todo_store_missing" });
   }

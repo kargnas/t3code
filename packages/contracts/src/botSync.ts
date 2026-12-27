@@ -506,7 +506,7 @@ export class BotIgnoreQuestionError extends Schema.TaggedError<BotIgnoreQuestion
   }
 }
 
-/** The bot's question list changed on the server outside a turn of the bot. */
+/** The bot's question or to-do list changed on the server outside a turn of the bot there. */
 export const BotQuestionsChange = Schema.Struct({
   /** A new number for each change, also after a restart of the server. */
   revision: NonNegativeInt,

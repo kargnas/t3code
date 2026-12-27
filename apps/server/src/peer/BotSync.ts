@@ -153,7 +153,7 @@ export class BotSync extends Context.Service<
     readonly closeTodos: (
       input: BotCloseTodosInput,
     ) => Effect.Effect<BotCloseTodosResult, BotCloseTodosError>;
-    /** Later changes of this machine's question list that no turn of the bot made. */
+    /** Later changes of this machine's question and to-do lists that no turn of the bot made here. */
     readonly questionChanges: Stream.Stream<BotQuestionsChange>;
     readonly runMonitorTick: () => Effect.Effect<void>;
   }
@@ -265,6 +265,9 @@ const ensureBotThread = Effect.fn("BotSync.ensureThread")(function* (input: {
 
 const fileOperation = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });
 
+/** The lists that clients read, and read again when a sync changed them. */
+const listFiles = [QuestionStore.QUESTIONS_FILE, TodoStore.TODO_FILE];
+
 /** The stored item of each message `readMessages` returned, which holds the message's reactions. */
 const messageItems = new WeakMap<BotMessage, OrchestrationV2TurnItem>();
 
@@ -321,7 +324,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   isPrimary?: boolean;
   reconcileMode?: Documents.ReconcileMode;
   skippedFiles?: Ref.Ref<readonly BotSyncSkippedFile[]>;
-  announceQuestions?: Effect.Effect<void>;
+  announceLists?: Effect.Effect<void>;
 }) {
   const { id, dir, root } = input;
   const localLabel = input.label ?? null;
@@ -548,8 +551,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   const writeFiles = (changes: readonly BotChange[], write: () => Promise<void>) =>
     fileOperation(write).pipe(
       Effect.ensuring(
-        changes.some((change) => change.path === QuestionStore.QUESTIONS_FILE)
-          ? (input.announceQuestions ?? Effect.void)
+        changes.some((change) => listFiles.includes(change.path))
+          ? (input.announceLists ?? Effect.void)
           : Effect.void,
       ),
     );
@@ -1086,10 +1089,10 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const startedAtMs = yield* Clock.currentTimeMillis;
   const lastFullSyncAttemptMs = yield* Ref.make(0);
   const skippedFiles = yield* Ref.make<readonly BotSyncSkippedFile[]>([]);
-  const questionsRevision = yield* Ref.make(startedAtMs);
+  const listsRevision = yield* Ref.make(startedAtMs);
   // Each change makes a client read the whole list again, so a slow one needs only the newest.
   const questionChanges = yield* PubSub.sliding<BotQuestionsChange>(1);
-  const announceQuestions = Ref.updateAndGet(questionsRevision, (revision) => revision + 1).pipe(
+  const announceLists = Ref.updateAndGet(listsRevision, (revision) => revision + 1).pipe(
     Effect.flatMap((revision) => PubSub.publish(questionChanges, { revision })),
     Effect.asVoid,
   );
@@ -1284,7 +1287,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         isPrimary: role === "primary",
         reconcileMode: Failover.reconcileModeForHa(role, diverged),
         skippedFiles,
-        announceQuestions,
+        announceLists,
       }),
     );
   }, Effect.mapError(refused));
@@ -1753,7 +1756,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         });
       }),
     );
-    yield* announceQuestions;
+    yield* announceLists;
     yield* syncSoon;
     if (!wasOpen) return yield* new BotIgnoreQuestionError({ reason: "already_closed" });
   }, Effect.mapError(notIgnored));

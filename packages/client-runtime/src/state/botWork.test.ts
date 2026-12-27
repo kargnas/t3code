@@ -17,6 +17,7 @@ import {
   applyPendingBotTodoDeletes,
   botAgentGroup,
   botAnswersAwaitRecord,
+  botListRevision,
   botQuestionAnswer,
   botQuestionAnswers,
   botQuestionDismissal,
@@ -25,7 +26,6 @@ import {
   botQuestionMessageStep,
   botQuestionRows,
   botQuestionsByMessage,
-  botQuestionsFileRevision,
   botQuestionsWaiting,
   botSentQuestionDraftsAtom,
   botTaskAgent,
@@ -1523,7 +1523,7 @@ describe("createBotQuestionIgnore", () => {
     }
     expect(revisions).toEqual([null, 7, 8]);
     const read = revisions.flatMap((changed) =>
-      [null, 3].map((steps) => botQuestionsFileRevision("ended", steps, changed)),
+      [null, 3].map((steps) => botListRevision("ended", steps, changed)),
     );
     expect(read[0]).toBe("ended");
     expect(new Set(read).size).toBe(read.length);

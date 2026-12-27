@@ -675,8 +675,8 @@ const openPair = Effect.fn("test.openPair")(function* (
       ignore: (questionId: BotQuestionId) =>
         call((current) => current.ignoreQuestion({ questionId })),
       closeTodo: (todoId: string) => call((current) => current.closeTodos({ todoIds: [todoId] })),
-      /** The next change of the question list that clients of the machine hear of. */
-      questionsChange: Effect.suspend(() => Stream.runHead(service.questionChanges)),
+      /** The next change of the bot's lists that clients of the machine hear of. */
+      listsChange: Effect.suspend(() => Stream.runHead(service.questionChanges)),
       unpair: call((current) => current.unpair()),
       pairWith: (peerEnvironmentId: EnvironmentId, preferredPrimaryId: EnvironmentId = id) =>
         call((current) => current.pair({ peerEnvironmentId, preferredPrimaryId })),
@@ -2294,7 +2294,7 @@ it.live.each([
       main.before.compare = Deferred.await(synced);
       backup.before.compare = Deferred.await(synced);
       const [mainChange, backupChange] = yield* Effect.forEach([main, backup], (host) =>
-        Effect.forkChild(host.questionsChange, { startImmediately: true }),
+        Effect.forkChild(host.listsChange, { startImmediately: true }),
       );
       const host = on === "main" ? main : backup;
 
@@ -2328,7 +2328,7 @@ it.live("a question that was answered or closed first keeps its result", () =>
       `UPDATE questions SET answer = 'Yes', answered_at = '${DateTime.formatIso(yield* DateTime.now)}' WHERE id = 1;
        UPDATE questions SET close_reason = 'Not needed', cancelled_at = '${DateTime.formatIso(yield* DateTime.now)}' WHERE id = 2;`,
     );
-    const change = yield* Effect.forkChild(main.questionsChange, { startImmediately: true });
+    const change = yield* Effect.forkChild(main.listsChange, { startImmediately: true });
     for (const id of [1, 2]) {
       expect((yield* Effect.flip(main.ignore(id))).reason).toBe("already_closed");
     }
@@ -2466,6 +2466,9 @@ it.live.each([
       const { a: main, b: backup, settle } = yield* openPair({ links });
       yield* keepTodos(main);
       yield* settle(1);
+      const backupChange = yield* Effect.forkChild(backup.listsChange, {
+        startImmediately: true,
+      });
       const { closedIds } = yield* (on === "main" ? main : backup).closeTodo("trip");
       expect(closedIds).toEqual(["trip", "hotel"]);
       expect(yield* todosOn(main)).toEqual(CLOSED);
@@ -2474,6 +2477,7 @@ it.live.each([
         expect(yield* todosOn(host)).toEqual(CLOSED);
         expect(yield* host.turns).toEqual([]);
       }
+      expect(Option.isSome(yield* Fiber.join(backupChange))).toBe(true);
     }).pipe(Effect.provide(layerPair)),
 );
 

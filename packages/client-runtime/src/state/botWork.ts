@@ -1016,12 +1016,12 @@ export function botAnswersAwaitRecord(groups: BotQuestionGroups | null, drafts: 
 }
 
 /**
- * The revision the question list is read under. The bot's hook records a sent answer in the middle
- * of a turn and nothing announces that write, so while one waits the list is read again at each
- * step the bot takes (`steps`, its thread's item count), not only when its run ends. A change the
- * server makes outside a run comes with a revision of its own (`changed`).
+ * The revision one of the bot's lists is read under. The bot's hook records a sent answer in the
+ * middle of a turn unannounced, so while one waits the question list is read again at each step the
+ * bot takes (`steps`, its thread's item count). `changed` counts what the server changed outside a
+ * run of the bot there, such as what a sync brought.
  */
-export function botQuestionsFileRevision(
+export function botListRevision(
   runEndedAt: string | null,
   steps: number | null,
   changed: number | null,
@@ -1308,7 +1308,7 @@ export function createBotQuestionIgnore(options: BotQuestionIgnoreOptions) {
           isServed(get, environmentId) && get(options.ignoreQuestion.permissionAtom(environmentId)),
       ),
     ),
-    /** The server's last change to the question list outside a run of the bot. */
+    /** The server's last change to the bot's lists outside a run of the bot there. */
     changedAtom: Atom.family((environmentId: EnvironmentId) =>
       Atom.make((get) =>
         isServed(get, environmentId)
