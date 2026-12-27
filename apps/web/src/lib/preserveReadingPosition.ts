@@ -44,6 +44,7 @@ export function preserveReadingPosition(
   let anchor: { range: Range; top: number; container: Node } | null = null;
   let frame: number | null = null;
   let scrolling: number | null = null;
+  let resizedAt = Number.NEGATIVE_INFINITY;
 
   const resizing = () => {
     width ??= scroller.clientWidth;
@@ -92,12 +93,10 @@ export function preserveReadingPosition(
     }
   };
   const captureScroll = () => {
-    if (scrolling === null) {
-      capture();
-    } else {
-      window.clearTimeout(scrolling);
-      if (!resizing()) anchor = null;
-    }
+    // Putting the text back after a resize scrolls too, and the next step of a drag needs the place.
+    if (scrolling === null || performance.now() - resizedAt < SCROLL_REST_MS) capture();
+    else if (!resizing()) anchor = null;
+    if (scrolling !== null) window.clearTimeout(scrolling);
     scrolling = window.setTimeout(() => {
       scrolling = null;
       capture();
@@ -125,6 +124,7 @@ export function preserveReadingPosition(
       return;
     }
     width = nextWidth;
+    resizedAt = performance.now();
     restore();
     if (frame !== null) cancelAnimationFrame(frame);
     // Virtualized rows can finish measuring in the next frame. Keep the same text anchor then.
