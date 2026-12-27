@@ -124,14 +124,14 @@ export class DesktopThemeSyncError extends Schema.TaggedError<DesktopThemeSyncEr
 
 const isDesktopThemeSyncError = Schema.is(DesktopThemeSyncError);
 
-let listeners: Array<() => void> = [];
+const listeners = new Set<() => void>();
 let lastSnapshot: ThemeSnapshot | null = null;
 let lastDesktopTheme: "light" | "dark" | "system" | null = null;
 let lastAppliedTheme: ThemeSnapshot | null = null;
 let loggedThemeReadFailure = false;
 
 function emitChange() {
-  for (const listener of listeners) listener();
+  for (const listener of Array.from(listeners)) listener();
 }
 
 function getSystemDark() {
@@ -472,7 +472,7 @@ let removeWindowListeners: (() => void) | null = null;
 
 function subscribe(listener: () => void): () => void {
   if (typeof window === "undefined") return () => {};
-  listeners.push(listener);
+  listeners.add(listener);
 
   if (!removeWindowListeners) {
     const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
@@ -490,8 +490,8 @@ function subscribe(listener: () => void): () => void {
   }
 
   return () => {
-    listeners = listeners.filter((l) => l !== listener);
-    if (listeners.length === 0) {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
       removeWindowListeners?.();
       removeWindowListeners = null;
     }

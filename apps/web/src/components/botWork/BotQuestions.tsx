@@ -66,7 +66,7 @@ import {
   useQuietThreadShell,
   useThreadHistory,
   useThreadItemCount,
-  useTimelineVisibleTurnItems,
+  useTimelineVisibleTurnItemsValue,
 } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
@@ -92,7 +92,6 @@ const NO_BOT_FILE_REVISION = Atom.make(0);
 const NO_BOT_QUESTIONS_CHANGE = Atom.make<number | null>(null);
 const NO_BOT_QUESTION_DRAFTS = Atom.make<BotQuestionDrafts>(new Map());
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];
-const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> = new Map();
 
 /** The bot writes its folder's files in its runs, so they are read again when one of them ends. */
 export function useBotFileRevision(botShell: EnvironmentThreadShell | null) {
@@ -172,22 +171,24 @@ export function useBotQuestions(botRef: ScopedThreadRef) {
  */
 export function useBotQuestionsByMessage(botRef: ScopedThreadRef | null) {
   const { groups, sentDrafts } = useBotQuestionGroups(botRef);
-  const rows = useTimelineVisibleTurnItems(botRef);
   const history = useThreadHistory(botRef);
   const setDrafts = useAtomSet(
     botRef === null ? NO_BOT_QUESTION_DRAFTS : botQuestionDraftsAtom(botRef.environmentId),
   );
-  const dropped = droppedBotAnswerKeys(sentDrafts, rows).join("\n");
+  const dropped = useTimelineVisibleTurnItemsValue(botRef, (rows) =>
+    droppedBotAnswerKeys(sentDrafts, rows).join("\n"),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop makes the server cancel an answer the bot had not read; the drafts every view shares follow the thread.
   useEffect(() => {
     if (dropped !== "") {
       setDrafts((current) => withoutBotAnswersSent(current, dropped.split("\n")));
     }
   }, [dropped, setDrafts]);
-  const byMessage =
-    groups === null
-      ? NO_QUESTIONS_BY_MESSAGE
-      : botQuestionsByMessage({ questions: orderBotQuestionsForTimeline(groups), rows, history });
+  const questions = groups === null ? NO_QUESTIONS : orderBotQuestionsForTimeline(groups);
+  // Held while every question stays where it is: each step of the bot's work replaces the rows.
+  const byMessage = useTimelineVisibleTurnItemsValue(botRef, (rows) =>
+    Object.fromEntries(botQuestionsByMessage({ questions, rows, history })),
+  );
   return { byMessage, pending: groups?.pending ?? NO_QUESTIONS };
 }
 
@@ -399,7 +400,7 @@ export function BotQuestionsInTimeline({
     botRef === null
       ? null
       : (itemId: string) => {
-          const questions = byMessage.get(itemId);
+          const questions = byMessage[itemId];
           return questions === undefined ? null : (
             <BotQuestionCard
               botRef={botRef}
@@ -674,16 +675,18 @@ export function PendingQuestionRow({
               onKeyDownCapture={ignoreKeysOffRadios}
               onKeyDown={ignoreKeysOffRadios}
             >
-              {question.options.map((option) => (
+              {question.options.map((option, index) => (
+                // Without an id, the radio asks the browser for its label, which searches the page.
                 <label
                   key={option}
+                  id={`${textId}-${index}`}
                   className={cn(
                     "flex cursor-pointer items-start gap-2 text-foreground",
                     compact ? "text-xs" : "text-sm",
                   )}
                 >
                   <span className={cn("flex shrink-0 items-center", line)}>
-                    <Radio value={option} />
+                    <Radio value={option} aria-labelledby={`${textId}-${index}`} />
                   </span>
                   <span className="min-w-0 flex-1 wrap-anywhere">
                     <LinkedText text={option} botRef={botRef} />

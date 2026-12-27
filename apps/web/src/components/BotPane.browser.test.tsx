@@ -169,6 +169,24 @@ describe("BotPaneView", () => {
     // The closed pane stays mounted for its next open, and nothing of it covers the page.
     await page.getByRole("button", { name: "Page behind" }).click();
     expect(pagePress).toHaveBeenCalledOnce();
+
+    // An animation that ran on in the closed pane would make the page draw every frame.
+    useBotPaneStore.setState({ open: true });
+    await expect.element(pane).toBeVisible();
+    const spinner = document.createElement("i");
+    spinner.className = "visible-animate-spin";
+    const inView = (state: "running" | "paused") =>
+      spinner.style.setProperty("--visible-animation-state", state);
+    inView("running");
+    pane.element().append(spinner);
+    const spin = () => spinner.getAnimations()[0]?.playState;
+    await expect.poll(spin).toBe("running");
+    useBotPaneStore.setState({ open: false });
+    await expect.poll(spin).toBe("paused");
+    useBotPaneStore.setState({ open: true });
+    await expect.poll(spin).toBe("running");
+    inView("paused");
+    await expect.poll(spin).toBe("paused");
   });
 
   it("lets the desktop window be dragged by the empty parts of the title bar and of its own header", async () => {

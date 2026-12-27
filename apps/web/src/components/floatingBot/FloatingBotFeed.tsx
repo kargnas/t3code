@@ -25,6 +25,7 @@ import {
   type RefObject,
   type WheelEvent as ReactWheelEvent,
   memo,
+  startTransition,
   useEffect,
   useId,
   useImperativeHandle,
@@ -59,6 +60,7 @@ import {
   useQuietThreadShellSelector,
   useThreadHistory,
   useTimelineVisibleTurnItems,
+  useTimelineVisibleTurnItemsValue,
 } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -105,10 +107,16 @@ import {
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
   FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX,
+  floatingBotGroupStage,
+  groupFloatingBotBubbles,
   heldLocalImagePreviews,
   resolveFloatingBotDeliveryStatusBubbleId,
+  selectFloatingBotRows,
   shouldAutoLoadEarlierFloatingBotHistory,
+  takeFloatingBotGroupTurn,
   type FloatingBotBubble,
+  type FloatingBotBubbleGroup,
+  type FloatingBotGroupTurns,
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
 import { useBotBubbleThemeStyle } from "./useBotBubbleThemeStyle";
@@ -126,10 +134,6 @@ const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
 // A run's steps are hidden, so the newest history can hold nothing to show. A feed its messages
 // do not fill keeps loading older turns, one turn a load, up to this many loads per opening.
 const MAX_FILL_LOADS = 8;
-// The newest rows are always laid out: an arrival glides by the height they really have, and a
-// conversation of a few short messages gets its window's height from them. Older rows off screen are
-// skipped, so a sidebar that changes the feed's width does not wrap them all again.
-const ALWAYS_LAID_OUT_ROWS = 16;
 // An arrival glides in on the spring the window opens with, critically damped.
 const GLIDE_RESPONSE_SECONDS = 0.22;
 const GLIDE_RATE = (2 * Math.PI) / GLIDE_RESPONSE_SECONDS;
@@ -146,34 +150,43 @@ interface ScrollAnchorSnapshot {
 // closed panel unmounts its feed, so the place outlives it here, for as long as the page lives.
 const readingPlaces = new Map<string, ScrollAnchorSnapshot>();
 
-// A row's top below the top of the view, in layout pixels. Its rect is scaled while the open
-// spring runs and moved while an arrival glides in. The content box is its offset parent. Reads
-// stay on the row, because one inside a skipped row would lay that row out.
-function rowOffsetInView(scroller: HTMLDivElement, node: HTMLElement): number {
-  return node.offsetTop - scroller.scrollTop;
-}
+const childElements = (parent: Element | null | undefined): ReadonlyArray<HTMLElement> =>
+  Array.from(parent?.children ?? []).filter((child) => child instanceof HTMLElement);
 
-// The rows are the content box's own children. Searching the scroller for them would visit every
-// element of the conversation, in each frame of a resize.
-function feedRows(scroller: HTMLDivElement): ReadonlyArray<HTMLElement> {
-  const content = scroller.querySelector("[data-floating-bot-feed-content]");
-  return Array.from(content?.children ?? []).filter(
-    (child): child is HTMLElement =>
-      child instanceof HTMLElement && child.hasAttribute("data-floating-bot-feed-row"),
+// The groups are the content box's own children, and the rows theirs. Searching the scroller for
+// them would visit every element of the conversation, in each frame of a resize.
+function feedGroups(scroller: HTMLDivElement): ReadonlyArray<HTMLElement> {
+  return childElements(scroller.querySelector("[data-floating-bot-feed-content]")).filter((child) =>
+    child.hasAttribute("data-floating-bot-feed-group"),
   );
 }
 
+const feedRows = (scroller: HTMLDivElement) => feedGroups(scroller).flatMap(childElements);
+
+// A row's top in the content box, in layout pixels. Its rect is scaled while the open spring runs
+// and moved while an arrival glides in. Reads stay on the row, because one inside a skipped box
+// would lay that box out.
+function rowTop(row: HTMLElement): number {
+  return row.offsetTop + (row.parentElement?.offsetTop ?? 0);
+}
+
+function rowOffsetInView(scroller: HTMLDivElement, row: HTMLElement): number {
+  return rowTop(row) - scroller.scrollTop;
+}
+
 function captureTopVisibleBubbleAnchor(scroller: HTMLDivElement): ScrollAnchorSnapshot | null {
-  for (const node of feedRows(scroller)) {
-    const offsetTop = rowOffsetInView(scroller, node);
-    if (offsetTop + node.offsetHeight > 1) {
-      const bubbleId = node.getAttribute("data-floating-bot-feed-row");
-      if (bubbleId) {
+  const { scrollTop } = scroller;
+  const inView = (element: HTMLElement, top: number) => top + element.offsetHeight - scrollTop > 1;
+  for (const group of feedGroups(scroller)) {
+    if (!inView(group, group.offsetTop)) continue;
+    for (const row of childElements(group)) {
+      const bubbleId = row.getAttribute("data-floating-bot-feed-row");
+      if (bubbleId && row.offsetHeight > 0 && inView(row, rowTop(row))) {
         return {
           bubbleId,
-          offsetTop,
+          offsetTop: rowOffsetInView(scroller, row),
           scrollHeight: scroller.scrollHeight,
-          scrollTop: scroller.scrollTop,
+          scrollTop,
         };
       }
     }
@@ -181,41 +194,17 @@ function captureTopVisibleBubbleAnchor(scroller: HTMLDivElement): ScrollAnchorSn
   return null;
 }
 
+/** The index of the lowest group that reaches into the view. */
+function lowestGroupInView(scroller: HTMLDivElement): number {
+  const viewEnd = scroller.scrollTop + scroller.clientHeight;
+  return feedGroups(scroller).findLastIndex((group) => group.offsetTop < viewEnd);
+}
+
 function findRowElement(scroller: HTMLDivElement, bubbleId: string): HTMLElement | null {
   return (
     feedRows(scroller).find(
       (node) => node.getAttribute("data-floating-bot-feed-row") === bubbleId,
     ) ?? null
-  );
-}
-
-/**
- * Gives the rows a view placed at `row` can show their real heights. Until a row was drawn once it
- * stands in with a height of its own, and drawing it would push the place away after the scroll.
- */
-function layOutRowsAround(scroller: HTMLDivElement, row: HTMLElement): void {
-  const rows = feedRows(scroller);
-  const index = rows.indexOf(row);
-  const laidOut: HTMLElement[] = [];
-  const layOut = (next: HTMLElement) => {
-    next.style.contentVisibility = "visible";
-    laidOut.push(next);
-    return next.offsetHeight;
-  };
-  layOut(row);
-  for (const side of [rows.slice(index + 1), rows.slice(0, index).toReversed()]) {
-    let room = scroller.clientHeight;
-    for (const next of side) {
-      if (room <= 0) break;
-      room -= layOut(next);
-    }
-  }
-  // A row remembers its height once a frame has drawn it.
-  const view = scroller.ownerDocument.defaultView ?? window;
-  view.requestAnimationFrame(() =>
-    view.requestAnimationFrame(() => {
-      for (const next of laidOut) next.style.contentVisibility = "";
-    }),
   );
 }
 
@@ -239,10 +228,10 @@ function captureFeedTail(
   content: HTMLDivElement,
   dockInset: number,
 ): FeedTail | null {
-  const last = feedRows(scroller).at(-1);
+  const last = childElements(feedGroups(scroller).at(-1)).at(-1);
   const bubbleId = last?.getAttribute("data-floating-bot-feed-row");
   if (last === undefined || !bubbleId) return null;
-  return { bubbleId, reach: content.offsetHeight - dockInset - last.offsetTop };
+  return { bubbleId, reach: content.offsetHeight - dockInset - rowTop(last) };
 }
 
 /**
@@ -260,7 +249,7 @@ function useFloatingBotBubbles({
   readonly pane: boolean;
 }): ReadonlyArray<FloatingBotBubble> {
   const m = useMessages();
-  const visibleTurnItems = useTimelineVisibleTurnItems(threadRef);
+  const visibleTurnItems = useTimelineVisibleTurnItemsValue(threadRef, selectFloatingBotRows);
   const bubbles = deriveFloatingBotBubbles({ visibleTurnItems, optimisticMessages, resolve: m });
   return pane ? bubbles.filter((bubble) => bubble.kind !== "automation") : bubbles;
 }
@@ -565,7 +554,7 @@ export function FloatingBotFeed({
     if (!arrival || previous === null) return;
     const anchor = findRowElement(scroller, previous.bubbleId);
     if (anchor === null) return;
-    const rise = content.offsetHeight - dockInset - anchor.offsetTop - previous.reach;
+    const rise = content.offsetHeight - dockInset - rowTop(anchor) - previous.reach;
     // Offsets are whole pixels of a layout that is not, so one pixel is rounding.
     if (Math.abs(rise) < 2) return;
     if (ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) return;
@@ -605,7 +594,7 @@ export function FloatingBotFeed({
       const ignoreError = options?.ignoreError === true;
       const allowAtBottom = options?.allowAtBottom === true;
       const scroller = scrollRef.current;
-      if (scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
+      if (!open || scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
       if (!ignoreError && threadHistory.error !== null) return;
       const fill =
         scroller.scrollHeight <= scroller.clientHeight && fillLoadsRef.current < MAX_FILL_LOADS;
@@ -668,8 +657,6 @@ export function FloatingBotFeed({
     const place = pendingPlaceRef.current;
     if (place === null || feedRows(scroller).length === 0) return;
     pendingPlaceRef.current = null;
-    const row = findRowElement(scroller, place.bubbleId);
-    if (row !== null) layOutRowsAround(scroller, row);
     stickToBottomRef.current = !scrollToAnchor(scroller, place);
   });
 
@@ -775,7 +762,9 @@ export function FloatingBotFeed({
     pendingPlaceRef.current = null;
     prependActiveRef.current = false;
     prependAnchorRef.current = null;
-    layOutRowsAround(scroller, row);
+    // While the bubbles glide, the browser does not hold the view's place when groups above it take
+    // their real height.
+    endGlide();
     // Instant: a smooth scroll still sits at the end when the scroll flags run, which stick the
     // feed to its end again and cancel the scroll.
     const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
@@ -783,7 +772,7 @@ export function FloatingBotFeed({
     flashBotMessage(row.querySelector<HTMLElement>("[data-floating-bubble-id]") ?? row);
     onJumped?.(true);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a jump that arrives before its bubble is drawn lands when the bubbles change
-  }, [jump, feedLayoutKey, visibleTurnItems, onJumped]);
+  }, [jump, feedLayoutKey, visibleTurnItems, onJumped, endGlide]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves reader anchor across head prepends, gap loads, and loading-pill layout shifts
   useLayoutEffect(() => {
@@ -841,6 +830,8 @@ export function FloatingBotFeed({
         scroller.scrollTop = scroller.scrollHeight;
       }
       updateScrollFlags(scroller);
+      // Groups that take their real height can leave the view unfilled without moving the sentinel.
+      if (scroller.scrollHeight <= scroller.clientHeight) triggerLoadEarlier();
       // Measured in this frame, after the scroll above: a row that unfolds resizes in every frame,
       // and a frame later the glass would sit one step off its row.
       onGeometryFrame();
@@ -865,6 +856,7 @@ export function FloatingBotFeed({
     hasFooter,
     scrollRef,
     updateScrollFlags,
+    triggerLoadEarlier,
     onGeometryChange,
     onGeometryFrame,
     followTail,
@@ -1054,6 +1046,9 @@ export function FloatingBotFeed({
               ) : (
                 <FloatingBotFeedRows
                   bubbles={bubbles}
+                  placeKey={keepPlace ? threadKey : null}
+                  jumpBubbleId={jump?.itemId ?? null}
+                  scrollRef={scrollRef}
                   deliveryStatus={deliveryStatus}
                   deliveryStatusBubbleId={deliveryStatusBubbleId}
                   threadRef={threadRef}
@@ -1119,6 +1114,71 @@ export function FloatingBotFeed({
 /** Apart from the feed, whose scroll flags and dock change while the rows stay as they are. */
 const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   bubbles,
+  placeKey,
+  jumpBubbleId,
+  scrollRef,
+  threadRef,
+  working,
+  ...rowProps
+}: Omit<
+  ComponentProps<typeof FloatingBotFeedGroup>,
+  "bubbles" | "stage" | "laidOut" | "questionsByMessage" | "pendingQuestions" | "reactToMessage"
+> & {
+  readonly bubbles: ReadonlyArray<FloatingBotBubble>;
+  /** Whose reading place the feed opens on; null opens it on the newest message. */
+  readonly placeKey: string | null;
+  /** A bubble the feed scrolls to as soon as it is in the page. */
+  readonly jumpBubbleId: string | null;
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+}) {
+  const { byMessage: questionsByMessage, pending: pendingQuestions } =
+    useBotQuestionsByMessage(threadRef);
+  const reactToMessage = useReactToBotMessage(threadRef);
+  const [placeBubbleId, setPlaceBubbleId] = useState(() =>
+    placeKey === null ? undefined : readingPlaces.get(placeKey)?.bubbleId,
+  );
+  if (jumpBubbleId !== null && jumpBubbleId !== placeBubbleId) setPlaceBubbleId(jumpBubbleId);
+  const [knownGroups, setGroups] = useState<ReadonlyArray<FloatingBotBubbleGroup>>([]);
+  const groups = groupFloatingBotBubbles(knownGroups, bubbles, placeBubbleId);
+  if (groups !== knownGroups) setGroups(groups);
+  // Not kept with the groups: React forgets what a render stores in a state that has a transition
+  // pending, and would take the rows a jump has just landed on out of the page again.
+  const [turns, setTurns] = useState<FloatingBotGroupTurns>(() => new Map());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the other rows in the page between frames, once the ones the reader sees are drawn
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (
+      scroller === null ||
+      groups.every((group) => floatingBotGroupStage(group, turns) === "built")
+    ) {
+      return;
+    }
+    const viewIndex = lowestGroupInView(scroller);
+    startTransition(() => setTurns((taken) => takeFloatingBotGroupTurn(taken, groups, viewIndex)));
+  }, [groups, turns, scrollRef]);
+  return groups.map((group) => (
+    <FloatingBotFeedGroup
+      key={group.key}
+      {...rowProps}
+      bubbles={group.bubbles}
+      stage={floatingBotGroupStage(group, turns)}
+      laidOut={group.laidOut}
+      threadRef={threadRef}
+      working={working}
+      questionsByMessage={questionsByMessage}
+      pendingQuestions={pendingQuestions}
+      reactToMessage={reactToMessage}
+    />
+  ));
+});
+
+const FloatingBotFeedGroup = memo(function FloatingBotFeedGroup({
+  bubbles,
+  stage,
+  laidOut,
+  questionsByMessage,
+  pendingQuestions,
+  reactToMessage,
   deliveryStatus,
   deliveryStatusBubbleId,
   threadRef,
@@ -1130,8 +1190,13 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   onReply,
   working,
 }: {
-  readonly working: boolean;
   readonly bubbles: ReadonlyArray<FloatingBotBubble>;
+  readonly stage: ReturnType<typeof floatingBotGroupStage>;
+  readonly laidOut: boolean;
+  readonly questionsByMessage: ReturnType<typeof useBotQuestionsByMessage>["byMessage"];
+  readonly pendingQuestions: ReturnType<typeof useBotQuestionsByMessage>["pending"];
+  readonly reactToMessage: ReturnType<typeof useReactToBotMessage>;
+  readonly working: boolean;
   readonly deliveryStatus: ComponentProps<typeof MessageDeliveryStatusLabels>["status"] | null;
   readonly deliveryStatusBubbleId: string | null;
   readonly threadRef: ScopedThreadRef;
@@ -1142,17 +1207,14 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   readonly onOpenFile: (file: ChatFileAttachment) => void;
   readonly onReply: ((reply: ResponseContextRecord) => void) | undefined;
 }) {
-  const { byMessage: questionsByMessage, pending: pendingQuestions } =
-    useBotQuestionsByMessage(threadRef);
-  const reactToMessage = useReactToBotMessage(threadRef);
-  return bubbles.map((bubble, index) => {
+  const renderRow = (bubble: FloatingBotBubble) => {
     // The settled text takes a final message's place when its turn ends, so that takes the reaction.
     const settles =
       working &&
       bubble.kind === "assistant" &&
       bubble.messageId === undefined &&
       bubble.botMessage?.final === true;
-    const questions = bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
+    const questions = bubble.kind === "assistant" ? questionsByMessage[bubble.id] : undefined;
     const bubbleDeliveryStatus = bubble.id === deliveryStatusBubbleId ? deliveryStatus : null;
     const row = (
       <FloatingBotBubbleRow
@@ -1172,11 +1234,9 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
         key={bubble.id}
         data-floating-bot-feed-row={bubble.id}
         className={cn(
-          "flex shrink-0 flex-col empty:hidden [contain-intrinsic-block-size:auto_--spacing(20)]",
+          "flex shrink-0 flex-col empty:hidden",
           pane ? "gap-3" : "gap-1.5",
-          // The clip margin keeps the shadow and the dot that reach past the row.
-          index < bubbles.length - ALWAYS_LAID_OUT_ROWS &&
-            "[content-visibility:auto] [overflow-clip-margin:2rem]",
+          stage === "hidden" && "hidden",
         )}
       >
         {bubbleDeliveryStatus === null ? (
@@ -1199,7 +1259,29 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
         )}
       </div>
     );
-  });
+  };
+  // 5rem for each row, and the gaps between them.
+  const standInHeight = `${bubbles.length * 5 + (bubbles.length - 1) * (pane ? 0.75 : 0.375)}rem`;
+  return (
+    <div
+      data-floating-bot-feed-group=""
+      className={cn(
+        "relative flex shrink-0 flex-col",
+        pane ? "gap-3" : "gap-1.5",
+        // Off screen a group is skipped, so its rows do not wrap again when the feed's width changes.
+        // Not each row by itself: Chromium asks every box that can be skipped, in each frame of a
+        // scroll, whether it is near the view. The clip margin keeps the shadow and the dot that
+        // reach past a row.
+        !laidOut && "[content-visibility:auto] [overflow-clip-margin:2rem]",
+      )}
+      style={{
+        containIntrinsicBlockSize: `auto ${standInHeight}`,
+        height: stage === "built" ? undefined : standInHeight,
+      }}
+    >
+      {stage === "empty" ? null : bubbles.map(renderRow)}
+    </div>
+  );
 });
 
 /** Blurs what the feed draws from `top` to `bottom` of its box, or to its end. */

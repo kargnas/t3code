@@ -133,6 +133,28 @@ function messageBubble(item: OrchestrationV2TurnItem, make: () => MessageBubble)
   return bubble;
 }
 
+/** The rows `deriveFloatingBotBubbles` reads. A step of the bot's work leaves them as they are. */
+export function selectFloatingBotRows(
+  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
+  return rows.filter(({ item }) => {
+    switch (item.type) {
+      case "user_message":
+      case "proposed_plan":
+      case "error":
+        return true;
+      case "assistant_message":
+        return !item.streaming;
+      case "dynamic_tool":
+        return item.status === "completed" && sentMessageFromToolItem(item) !== undefined;
+      case "user_input_request":
+        return item.questionAnswer !== undefined;
+      default:
+        return false;
+    }
+  });
+}
+
 /**
  * What the floating bot shows of a conversation: what the user wrote, what the bot sent them, and
  * a light row for each scheduled prompt. The bot's other text and its tool calls stay out; the
@@ -286,6 +308,115 @@ export function deriveFloatingBotBubbles(input: {
   }
 
   return bubbles;
+}
+
+/** Bubbles that are skipped, and put in the page, together. */
+export interface FloatingBotBubbleGroup {
+  readonly key: number;
+  readonly bubbles: ReadonlyArray<FloatingBotBubble>;
+  /** In the page as soon as it is there. The others wait for their turn. */
+  readonly atOnce: boolean;
+  /**
+   * Laid out off screen too: an arrival glides by the heights of the newest, and a group drawn for
+   * the first time beside the place a view was put on would move that place.
+   */
+  readonly laidOut: boolean;
+}
+
+/**
+ * The groups whose turn has come. The rows of a `hidden` one are in the page for a turn before it
+ * is `built`: controls in them ask for their style and size as they mount, and the browser would
+ * lay out the whole group to answer.
+ */
+export type FloatingBotGroupTurns = ReadonlyMap<number, "hidden" | "built">;
+
+const BUBBLES_PER_GROUP = 8;
+/** 9 bubbles or more, because the last group can hold a single one. */
+const NEWEST_GROUPS = 2;
+
+/**
+ * Groups the conversation's bubbles. A bubble stays in the group it was first put in while others
+ * arrive at either end: in another group its row would be built again. The newest groups are in the
+ * page at once and laid out, and so are those a view shows with `placeBubbleId` in its upper part.
+ */
+export function groupFloatingBotBubbles(
+  previous: ReadonlyArray<FloatingBotBubbleGroup>,
+  bubbles: ReadonlyArray<FloatingBotBubble>,
+  placeBubbleId?: string,
+): ReadonlyArray<FloatingBotBubbleGroup> {
+  const known = new Map(previous.map((group) => [group.key, group]));
+  const keyOf = new Map(
+    previous.flatMap((group) => group.bubbles.map(({ id }) => [id, group.key] as const)),
+  );
+  const lastIndexOf = new Map<number, number>();
+  for (const [index, { id }] of bubbles.entries()) {
+    const key = keyOf.get(id);
+    if (key !== undefined) lastIndexOf.set(key, index);
+  }
+  let nextKey = previous.reduce((highest, { key }) => Math.max(highest, key), 0) + 1;
+  const groups: { readonly key: number; readonly bubbles: FloatingBotBubble[] }[] = [];
+  for (const [index, bubble] of bubbles.entries()) {
+    const key = keyOf.get(bubble.id);
+    const current = groups.at(-1);
+    if (
+      current !== undefined &&
+      (index <= (lastIndexOf.get(current.key) ?? -1) ||
+        (key === undefined && current.bubbles.length < BUBBLES_PER_GROUP))
+    ) {
+      current.bubbles.push(bubble);
+    } else {
+      groups.push({ key: key ?? nextKey++, bubbles: [bubble] });
+    }
+  }
+  const placeIndex =
+    placeBubbleId === undefined
+      ? -1
+      : groups.findIndex((group) => group.bubbles.some(({ id }) => id === placeBubbleId));
+  const next = groups.map((group, index): FloatingBotBubbleGroup => {
+    const before = known.get(group.key);
+    const laidOut =
+      index >= groups.length - NEWEST_GROUPS ||
+      (placeIndex >= 0 && index >= placeIndex - 1 && index <= placeIndex + 2);
+    const atOnce = laidOut || before?.atOnce === true;
+    return before !== undefined &&
+      before.atOnce === atOnce &&
+      before.laidOut === laidOut &&
+      before.bubbles.length === group.bubbles.length &&
+      before.bubbles.every((bubble, at) => bubble === group.bubbles[at])
+      ? before
+      : { ...group, atOnce, laidOut };
+  });
+  return next.length === previous.length && next.every((group, index) => group === previous[index])
+    ? previous
+    : next;
+}
+
+/** An `empty` group only holds its bubbles' place in the page. */
+export function floatingBotGroupStage(
+  { key, atOnce }: FloatingBotBubbleGroup,
+  turns: FloatingBotGroupTurns,
+): "empty" | "hidden" | "built" {
+  return atOnce ? "built" : (turns.get(key) ?? "empty");
+}
+
+/** Gives the next turn to the empty group nearest to the one at `viewIndex`. */
+export function takeFloatingBotGroupTurn(
+  turns: FloatingBotGroupTurns,
+  groups: ReadonlyArray<FloatingBotBubbleGroup>,
+  viewIndex: number,
+): FloatingBotGroupTurns {
+  const next = new Map<number, "hidden" | "built">();
+  for (const key of turns.keys()) next.set(key, "built");
+  let nearest: number | null = null;
+  let distance = Infinity;
+  for (const [index, group] of groups.entries()) {
+    if (floatingBotGroupStage(group, turns) !== "empty") continue;
+    if (Math.abs(index - viewIndex) > distance) break;
+    nearest = group.key;
+    distance = Math.abs(index - viewIndex);
+  }
+  if (nearest !== null) next.set(nearest, "hidden");
+  return next;
 }
 
 /**

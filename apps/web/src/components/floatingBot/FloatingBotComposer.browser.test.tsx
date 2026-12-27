@@ -26,6 +26,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { jumpToBotMessage, useBotMessageJumpStore } from "~/botMessageJump";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useFloatingBotStore, type FloatingBotSurface } from "~/floatingBotStore";
 import {
@@ -56,6 +57,7 @@ import {
 import type { ChatMessage } from "~/types";
 import { render, stubGlobal } from "../../../test/render";
 import { BotCleanFeed } from "../chat/BotCleanFeed";
+import { HiddenThreadContext } from "../chat/backgroundThread";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { FloatingBotComposer } from "./FloatingBotComposer";
@@ -1038,6 +1040,25 @@ function FloatingBotScrollHarness({
   );
 }
 
+/** The conversation's rows, and every value read from them. */
+function provideTimelineRows(
+  stack: Pick<DisposableStack, "use">,
+  rows: Atom.Atom<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>,
+) {
+  const valueOf = Atom.family(
+    (select: (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => unknown) =>
+      Atom.make((get) => select(get(rows))),
+  );
+  stack.use(
+    vi.spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom").mockReturnValue(rows),
+  );
+  stack.use(
+    vi
+      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsValueAtom")
+      .mockImplementation((_ref, select) => valueOf(select) as never),
+  );
+}
+
 function scrollFeedTo(scroller: HTMLElement, top: number) {
   scroller.scrollTop = top;
   scroller.dispatchEvent(new Event("scroll"));
@@ -1062,11 +1083,7 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(
     vi
@@ -1178,21 +1195,30 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
     });
     await expect.element(latestButton).toBeVisible();
 
-    // So does a place inside a long old message, whose height is unknown until it is drawn again.
+    // So does a place inside a long old message, whose height is unknown until it is drawn again,
+    // while the messages far from it come into the page after the feed has opened.
     stack.defer(registry.mount(visibleItemsAtom));
     const longText = Array.from({ length: 120 }, (_, line) => `Line ${line}`).join("\n\n");
+    const olderRows = Array.from({ length: 120 }, (_, index) =>
+      makeBotReplyRow(threadRef, `older-${index}`, 0, `Older message ${index}`, true),
+    );
     registry.set(visibleItemsAtom, [
+      ...olderRows.slice(0, 60),
       makeBotReplyRow(threadRef, "long-old-reply", 0, longText, true),
+      ...olderRows.slice(60),
       ...registry.get(visibleItemsAtom),
     ]);
     const line = page.getByText("Line 100", { exact: true });
-    await expect.element(line).toBeInTheDocument();
+    await expect.element(line).toBeVisible();
     line.element().scrollIntoView();
     getScroller().dispatchEvent(new Event("scroll"));
     const lineTop = () =>
       line.element().getBoundingClientRect().top - getScroller().getBoundingClientRect().top;
     const readAt = lineTop();
     await reopen();
+    await vi.waitFor(() => expect(Math.abs(lineTop() - readAt)).toBeLessThanOrEqual(2));
+    await expect.element(page.getByText("Older message 0", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Older message 119", { exact: true })).toBeInTheDocument();
     await vi.waitFor(() => expect(Math.abs(lineTop() - readAt)).toBeLessThanOrEqual(2));
 
     // Clicking Latest returns to the bottom, after which new sends follow automatically.
@@ -1220,7 +1246,7 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
   }
 });
 
-it("keeps BotCleanFeed scroll position when sending or queueing while scrolled up, and follows when at bottom", async () => {
+it("keeps BotCleanFeed scroll position when sending or queueing while scrolled up, follows when at bottom, and opens a closed pane on the newest message", async () => {
   const envId = EnvironmentId.make("env-bot-clean-feed-scroll-test");
   const threadId = botThreadId(envId);
   const threadRef = scopeThreadRef(envId, threadId);
@@ -1239,11 +1265,7 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
   stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
@@ -1255,51 +1277,57 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
   const listRef = { current: null };
   const makeCleanFeedElement = (
     optimisticMessages: ReadonlyArray<ChatMessage>,
-    options: { readonly isWorking?: boolean; readonly queuedText?: string } = {},
+    options: {
+      readonly isWorking?: boolean;
+      readonly queuedText?: string;
+      readonly closed?: boolean;
+    } = {},
   ) => (
     <RegistryContext value={registry}>
-      <div className="flex h-80 w-96 flex-col">
-        <BotCleanFeed
-          threadDetailRef={threadRef}
-          entriesInput={{
-            optimisticMessages,
-          }}
-          draftEntries={null}
-          activeThreadKey={threadKey}
-          syncing={false}
-          detailLoading={false}
-          isWorking={options.isWorking ?? false}
-          listRef={listRef}
-          latestRun={null}
-          turnDiffSummaries={[]}
-          routeThreadKey={threadKey}
-          onOpenThread={noop}
-          supportsConversationRollback={false}
-          onRevertToTurnCount={noop}
-          isRevertingCheckpoint={false}
-          onImageExpand={noop}
-          activeThreadEnvironmentId={envId}
-          markdownCwd={undefined}
-          resolvedTheme="light"
-          timestampFormat="24-hour"
-          workspaceRoot={undefined}
-          runs={[]}
-          anchorMessageId={null}
-          onAnchorReady={noop}
-          onAnchorSizeChanged={noop}
-          contentInsetEndAdjustment={64}
-          onIsAtEndChange={noop}
-          liveFollowEnabled
-          emptyPlaceholderInset={64}
-          footer={
-            options.queuedText === undefined ? null : (
-              <div data-testid="queued-turn" className="py-4">
-                {options.queuedText}
-              </div>
-            )
-          }
-        />
-      </div>
+      <HiddenThreadContext value={options.closed === true}>
+        <div className="flex h-80 w-96 flex-col">
+          <BotCleanFeed
+            threadDetailRef={threadRef}
+            entriesInput={{
+              optimisticMessages,
+            }}
+            draftEntries={null}
+            activeThreadKey={threadKey}
+            syncing={false}
+            detailLoading={false}
+            isWorking={options.isWorking ?? false}
+            listRef={listRef}
+            latestRun={null}
+            turnDiffSummaries={[]}
+            routeThreadKey={threadKey}
+            onOpenThread={noop}
+            supportsConversationRollback={false}
+            onRevertToTurnCount={noop}
+            isRevertingCheckpoint={false}
+            onImageExpand={noop}
+            activeThreadEnvironmentId={envId}
+            markdownCwd={undefined}
+            resolvedTheme="light"
+            timestampFormat="24-hour"
+            workspaceRoot={undefined}
+            runs={[]}
+            anchorMessageId={null}
+            onAnchorReady={noop}
+            onAnchorSizeChanged={noop}
+            contentInsetEndAdjustment={64}
+            onIsAtEndChange={noop}
+            liveFollowEnabled
+            emptyPlaceholderInset={64}
+            footer={
+              options.queuedText === undefined ? null : (
+                <div data-testid="queued-turn" className="py-4">
+                  {options.queuedText}
+                </div>
+              )
+            }
+          />
+        </div>
+      </HiddenThreadContext>
     </RegistryContext>
   );
 
@@ -1400,6 +1428,33 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
       ).toBeLessThanOrEqual(2);
     });
+
+    scrollFeedTo(scroller, 40);
+    await expect.element(latestButton).toBeVisible();
+    await screen.rerender(makeCleanFeedElement([sentWhileUp, sentAtBottom], { closed: true }));
+    await screen.rerender(makeCleanFeedElement([sentWhileUp, sentAtBottom]));
+    await expect.element(latestButton).not.toBeInTheDocument();
+    expect(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight).toBeLessThanOrEqual(
+      2,
+    );
+
+    // A jump lands on a message whose page has just loaded, and the message stays where it landed
+    // while the rest of that page comes into the feed.
+    const older = Array.from({ length: 160 }, (_, index) =>
+      makeBotReplyRow(threadRef, `older-${index}`, 0, `Older message ${index}`, true),
+    );
+    registry.set(visibleItemsAtom, [...older, ...registry.get(visibleItemsAtom)]);
+    jumpToBotMessage(threadRef, older[60]!.item);
+    await vi.waitFor(() => expect(useBotMessageJumpStore.getState().jump).toBeNull());
+    const message = page.getByText("Older message 60", { exact: true }).element();
+    const row = message.closest("[data-floating-bot-feed-row]")!;
+    await expect.element(page.getByText("Older message 0", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Older message 159", { exact: true })).toBeInTheDocument();
+    expect(row.isConnected).toBe(true);
+    await vi.waitFor(() => {
+      const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      expect(Math.abs(top - scroller.clientHeight / 4)).toBeLessThanOrEqual(2);
+    });
   } finally {
     await stack.disposeAsync();
   }
@@ -1475,11 +1530,7 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(
     vi
@@ -1633,9 +1684,8 @@ it("uses the narrow bot column for a long reply with a thread link in a wide win
     makeBotReplyRow(BOT_THREAD_REF, "linked", 3, reply, false),
     makeBotReplyRow(BOT_THREAD_REF, "short", 4, "OK", true),
   ];
-  using _items = vi
-    .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-    .mockReturnValue(Atom.make(rows));
+  using stack = new DisposableStack();
+  provideTimelineRows(stack, Atom.make(rows));
   using _shell = vi
     .spyOn(environmentThreadShells, "quietThreadShellAtom")
     .mockReturnValue(Atom.make(makeBotShell({ title: "[Bot] Sample thread" })));
@@ -1925,11 +1975,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
   stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
@@ -2123,11 +2169,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(
     vi

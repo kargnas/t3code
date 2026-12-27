@@ -7,9 +7,17 @@ import {
 
 export { is24HourFromTimestampFormat, type BotMessageTimestampParts };
 
-function readHostSystemLocale(): string | undefined {
+// The desktop bridge blocks the page until the main process answers, so a bubble never asks itself.
+const HOST_LOCALE_AGE_MS = 60_000;
+let hostLocale: { readonly value: string | undefined; readonly readAt: number } | null = null;
+
+function readHostLocale(): string | undefined {
   if (typeof window === "undefined") return undefined;
-  return resolveBotLocale(window.desktopBridge?.getSystemLocale());
+  const now = performance.now();
+  if (hostLocale === null || now - hostLocale.readAt > HOST_LOCALE_AGE_MS) {
+    hostLocale = { value: resolveBotLocale(window.desktopBridge?.getSystemLocale()), readAt: now };
+  }
+  return hostLocale.value;
 }
 
 /**
@@ -25,6 +33,8 @@ export function formatBotMessageTimestamp(
     readonly is24Hour?: boolean | undefined;
   },
 ): BotMessageTimestampParts | null {
-  const locale = options?.locale !== undefined ? options.locale : readHostSystemLocale();
-  return formatSharedBotMessageTimestamp(input, { ...options, locale });
+  return formatSharedBotMessageTimestamp(input, {
+    ...options,
+    locale: options?.locale ?? readHostLocale(),
+  });
 }

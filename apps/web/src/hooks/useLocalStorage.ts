@@ -158,22 +158,33 @@ export function readLocalStorageValue<T, E>(
   return decodeOrInitial(key, schema, readSerializedValue(key), initialValue);
 }
 
-/** Fires on writes from this tab and from other tabs. */
-export function subscribeLocalStorageKey(key: string, onChange: () => void): () => void {
-  const handleStorageChange = (event: StorageEvent) => {
-    if (event.key === key || event.key === null) {
-      onChange();
-    }
-  };
-  const handleLocalChange = (event: CustomEvent<LocalStorageChangeDetail>) => {
-    if (event.detail.key === key) {
-      onChange();
-    }
-  };
+const subscriptions = new Set<{ readonly key: string; readonly onChange: () => void }>();
 
-  window.addEventListener("storage", handleStorageChange);
-  window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
+// Another tab that clears its storage names no key.
+const notifySubscribers = (key: string | null) => {
+  for (const subscription of Array.from(subscriptions)) {
+    if (key === null || subscription.key === key) subscription.onChange();
+  }
+};
+const handleStorageChange = (event: StorageEvent) => notifySubscribers(event.key);
+const handleLocalChange = (event: CustomEvent<LocalStorageChangeDetail>) =>
+  notifySubscribers(event.detail.key);
+
+/**
+ * Fires on writes from this tab and from other tabs. All subscribers share one pair of window
+ * listeners: every message of a conversation subscribes, and the browser searches all listeners of
+ * an event for each one it removes.
+ */
+export function subscribeLocalStorageKey(key: string, onChange: () => void): () => void {
+  if (subscriptions.size === 0) {
+    window.addEventListener("storage", handleStorageChange);
+    window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
+  }
+  const subscription = { key, onChange };
+  subscriptions.add(subscription);
   return () => {
+    subscriptions.delete(subscription);
+    if (subscriptions.size > 0) return;
     window.removeEventListener("storage", handleStorageChange);
     window.removeEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
   };

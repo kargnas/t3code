@@ -972,6 +972,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
+  const timelineVisibleTurnItemsValueAtom = selectedFamily(
+    "environment-thread-timeline-visible-turn-items-value",
+    (get, key) => get(timelineVisibleTurnItemsAtomFamily(key)),
+  );
+
   // Holds while streamed assistant or reasoning text moves; each streaming row reads
   // assistantMessageTextAtom or reasoningTextAtom directly.
   const isolatedTimelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
@@ -1152,6 +1157,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
       quietVisibleTurnItemsAtomFamily(threadKey(ref)),
     timelineVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
       timelineVisibleTurnItemsAtomFamily(threadKey(ref)),
+    /** As `structureValueAtom`, over the rows `timelineVisibleTurnItemsAtom` publishes. */
+    timelineVisibleTurnItemsValueAtom,
     isolatedTimelineVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
       isolatedTimelineVisibleTurnItemsAtomFamily(threadKey(ref)),
     assistantMessageTextAtom: (ref: ScopedThreadRef, itemId: string) =>

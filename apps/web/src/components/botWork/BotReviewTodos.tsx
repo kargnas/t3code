@@ -48,6 +48,7 @@ import { openBotTodoContextMenu } from "./BotTodoDelete";
 import { ShowBotTodoMessageButton, type BotTodoMessageLinks } from "./BotTodoMessage";
 import { BotTodoSwipeRow } from "./BotTodoSwipeRow";
 import { BotTodoTimes } from "./BotTodoTimes";
+import { RowsInTurn, skippedRowStyle } from "./RowsInTurn";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /** The bot pane's sidebar, or the floating bot's smaller and translucent one. */
@@ -125,6 +126,10 @@ function useReview() {
   if (props === null) throw new Error("A review row is only drawn inside BotReviewTodos.");
   return { ...props, style: LOOKS[props.look] };
 }
+
+const ROW_REM = 5;
+const countRows = (node: BotReviewNode): number =>
+  node.kind === "todo" ? node.children.reduce((sum, child) => sum + countRows(child), 1) : 1;
 
 /** A click without a pointer has detail 0. */
 const isKeyboardClick = (event: ReactMouseEvent) => event.detail === 0;
@@ -210,11 +215,17 @@ export function BotReviewTodos(props: BotReviewTodosProps) {
         {expanded ? (
           <>
             <ul className="m-0 flex list-none flex-col p-0">
-              {section.branches.map((node) => (
-                <li key={node.key} className={cn("py-1 first:pt-2", style.branches)}>
-                  <ReviewNode node={node} boxed />
-                </li>
-              ))}
+              <RowsInTurn>
+                {section.branches.map((node) => (
+                  <li
+                    key={node.key}
+                    className={cn("py-1 first:pt-2", style.branches)}
+                    style={skippedRowStyle(countRows(node) * ROW_REM)}
+                  >
+                    <ReviewNode node={node} boxed />
+                  </li>
+                ))}
+              </RowsInTurn>
             </ul>
             {section.singles.length === 0 ? null : (
               <>
@@ -231,11 +242,17 @@ export function BotReviewTodos(props: BotReviewTodosProps) {
                   </div>
                 )}
                 <ul className="m-0 list-none p-0">
-                  {section.singles.map((node) => (
-                    <li key={node.key} className="border-b border-border/60 px-1 last:border-b-0">
-                      <ReviewNode node={node} />
-                    </li>
-                  ))}
+                  <RowsInTurn>
+                    {section.singles.map((node) => (
+                      <li
+                        key={node.key}
+                        className="border-b border-border/60 px-1 last:border-b-0"
+                        style={skippedRowStyle(countRows(node) * ROW_REM)}
+                      >
+                        <ReviewNode node={node} />
+                      </li>
+                    ))}
+                  </RowsInTurn>
                 </ul>
               </>
             )}

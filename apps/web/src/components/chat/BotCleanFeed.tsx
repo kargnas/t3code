@@ -14,6 +14,7 @@ import type { FloatingBotOptimisticMessage } from "../floatingBot/floatingBotTim
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { HiddenThreadContext } from "./backgroundThread";
 import type { ThreadTimeline } from "./ThreadTimeline";
 import { PendingApprovalCard } from "./TimelinePendingApprovalRow";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -88,6 +89,8 @@ export function BotCleanFeed({
   const gt = useGT();
   const fadeRef = useRef(NO_FLOATING_BOT_FEED_FADE);
   const scrollToEndRef = use(BotCleanFeedScrollToEndRefContext);
+  // The closed pane keeps this feed, and each opening shows the newest message.
+  const hidden = use(HiddenThreadContext);
   const sending = sendingBubbles(entriesInput.optimisticMessages);
   const threadKey = threadDetailRef === null ? null : scopedThreadKey(threadDetailRef);
   const jump = useBotMessageJumpStore((state) =>
@@ -154,7 +157,7 @@ export function BotCleanFeed({
       ) : (
         <FloatingBotFeed
           threadRef={threadDetailRef}
-          open
+          open={!hidden}
           desktopPanel={false}
           pane
           optimisticMessages={sending}

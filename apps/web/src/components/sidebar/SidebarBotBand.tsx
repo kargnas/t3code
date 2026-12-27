@@ -62,7 +62,9 @@ export function SidebarBotPaneEdge() {
     <div
       aria-hidden
       data-slot="sidebar-bot-pane-edge"
-      data-open={joined || undefined}
+      // The rail beside it reads this. A shared name like data-open would restyle whatever stands
+      // beside any other element that takes it, such as the whole bot pane beside its backdrop.
+      data-joined={joined || undefined}
       className="peer/bot-pane-edge"
     />
   );
