@@ -1478,7 +1478,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   clip-path: inset(0 0 100% 0);
   transition: clip-path 140ms ease-in;
 
-  &[data-open] {
+  &[data-joined] {
     clip-path: inset(0);
     transition: clip-path 220ms cubic-bezier(0.32, 0.72, 0, 1) 170ms;
   }
@@ -1547,11 +1547,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
   }
   [data-slot="sidebar-bot-pane-edge"],
-  [data-slot="sidebar-bot-pane-edge"][data-open] {
+  [data-slot="sidebar-bot-pane-edge"][data-joined] {
     clip-path: none;
     transition: opacity 120ms linear;
   }
-  [data-slot="sidebar-bot-pane-edge"]:not([data-open]) {
+  [data-slot="sidebar-bot-pane-edge"]:not([data-joined]) {
     opacity: 0;
   }
   [data-bot-pane-bridge],
