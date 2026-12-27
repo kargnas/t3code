@@ -46,7 +46,7 @@ const SERVER_PRIORITY = 37;
  */
 export const raiseServerPriority = Effect.gen(function* () {
   if ((yield* HostProcess.Platform) !== "darwin") return;
-  const raiseEveryThread = Effect.sync(() => {
+  yield* Effect.sync(() => {
     const koffi = requireForKoffi("koffi") as typeof import("koffi");
     const libSystem = koffi.load("/usr/lib/libSystem.B.dylib");
     const currentTask = libSystem.func("uint32_t mach_task_self()");
@@ -57,26 +57,26 @@ export const raiseServerPriority = Effect.gen(function* () {
     const setSchedulingParameters = libSystem.func(
       "int pthread_setschedparam(void *thread, int policy, void *param)",
     );
-    const list: [unknown] = [null];
-    const count: [number] = [0];
-    listThreads(currentTask(), list, count);
-    const ports: ArrayLike<number> = koffi.decode(list[0], "uint32_t", count[0]);
     const param = Buffer.alloc(8);
     param.writeInt32LE(SERVER_PRIORITY);
-    // The threads of macOS's own queues refuse this.
-    const raised = Array.from(ports).filter(
-      (port) => setSchedulingParameters(threadOfPort(port), SCHED_OTHER, param) === 0,
-    );
-    if (raised.length === 0) throw new Error("pthread_setschedparam refused every thread");
+    const raiseEveryThread = () => {
+      const list: [unknown] = [null];
+      const count: [number] = [0];
+      if (listThreads(currentTask(), list, count) !== 0) return false;
+      const ports: ArrayLike<number> = koffi.decode(list[0], "uint32_t", count[0]);
+      // The threads of macOS's own queues refuse this.
+      return Array.from(ports, (port) =>
+        setSchedulingParameters(threadOfPort(port), SCHED_OTHER, param),
+      ).includes(0);
+    };
+    if (!raiseEveryThread()) throw new Error("macOS refused the priority for every thread");
+    // A thread that starts later, such as one that reads the database, starts from 31 again.
+    process.on("worker", raiseEveryThread);
   }).pipe(
     Effect.catchDefect((defect) =>
       Effect.logWarning("The server keeps the default CPU priority.", defect),
     ),
   );
-  yield* raiseEveryThread;
-  // A thread that starts later, such as one that reads the database, starts from 31 again.
-  const runFork = Effect.runForkWith(yield* Effect.context<never>());
-  process.on("worker", () => runFork(raiseEveryThread));
 });
 
 function logPathHydrationWarning(message: string, error?: unknown): void {

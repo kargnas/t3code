@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -61,21 +62,26 @@ it.effect.runIf(HostProcess.Platform.defaultValue() === "darwin")(
   "puts the server's threads above other work that fills the CPU on macOS, also those that start later",
   () =>
     Effect.gen(function* () {
-      const defaultPriority = 31;
-      // Also runs in the worker, from its source text.
+      // The kernel's own value; libpthread repeats what it was asked for. Also runs in the worker, as text.
       const readOwnPriority = (requireFrom: NodeJS.Require): number => {
         const koffi: typeof import("koffi") = requireFrom("koffi");
         const libSystem = koffi.load("/usr/lib/libSystem.B.dylib");
-        const param = Buffer.alloc(8);
-        libSystem.func("int pthread_getschedparam(void *thread, void *policy, void *param)")(
-          libSystem.func("void *pthread_self()")(),
-          Buffer.alloc(4),
-          param,
-        );
-        return param.readInt32LE();
+        const threadExtendedInfo = 5;
+        const basePriorityOffset = 40;
+        const info = Buffer.alloc(112);
+        libSystem.func(
+          "int thread_info(uint32_t thread, int flavor, void *info, _Inout_ uint32_t *words)",
+        )(libSystem.func("uint32_t mach_thread_self()")(), threadExtendedInfo, info, [
+          info.length / 4,
+        ]);
+        return info.readInt32LE(basePriorityOffset);
       };
+      const requireHere = NodeModule.createRequire(import.meta.url);
+      const raisedPriority = 37 - NodeOS.getPriority();
 
       yield* raiseServerPriority;
+      assert.strictEqual(readOwnPriority(requireHere), raisedPriority);
+
       const worker = yield* Effect.acquireRelease(
         Effect.sync(
           () =>
@@ -93,9 +99,7 @@ it.effect.runIf(HostProcess.Platform.defaultValue() === "darwin")(
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
         worker.postMessage("read");
       });
-
-      assert.isAbove(readOwnPriority(NodeModule.createRequire(import.meta.url)), defaultPriority);
-      assert.isAbove(laterPriority, defaultPriority);
+      assert.strictEqual(laterPriority, raisedPriority);
     }),
 );
 
