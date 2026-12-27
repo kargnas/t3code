@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -161,6 +162,59 @@ it.effect("coalesces a slow shell subscriber by identity and location in sequenc
     yield* Deferred.await(drained);
     expect(yield* pull).toEqual([updates[3], updates[4], updates[7], updates[8], updates[9]]);
   }),
+);
+
+it.effect(
+  "gathers the steps of working threads for a second, and sends them with anything else",
+  () =>
+    Effect.gen(function* () {
+      const input =
+        yield* Queue.unbounded<
+          Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>
+        >();
+      const step = (
+        sequence: number,
+        id: string,
+        count: number,
+        overrides: Partial<OrchestrationV2ThreadShell> = {},
+      ) => ({
+        kind: "thread.updated" as const,
+        sequence,
+        location: "active" as const,
+        thread: shellFixture({
+          id: ThreadId.make(id),
+          activityRunStatus: "running",
+          itemCount: count,
+          visibleItemCount: count,
+          updatedAt: DateTime.makeUnsafe(sequence),
+          ...overrides,
+        }),
+      });
+      const pull = yield* Stream.toPull(bufferShellLiveStream(Stream.fromQueue(input)));
+      const next = Effect.map(pull, (items) => items.map((item) => item.sequence));
+
+      yield* Queue.offer(input, step(1, "a", 1));
+      expect(yield* next).toEqual([1]);
+      yield* Queue.offer(input, step(2, "b", 1));
+      expect(yield* next).toEqual([2]);
+
+      yield* Queue.offerAll(input, [step(3, "a", 2), step(4, "b", 2), step(5, "a", 3)]);
+      const gathered = yield* Effect.forkChild(next);
+      yield* TestClock.adjust("999 millis");
+      expect(gathered.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Fiber.join(gathered)).toEqual([4, 5]);
+
+      yield* Queue.offerAll(input, [step(6, "a", 4), step(7, "b", 3, { title: "Renamed" })]);
+      expect(yield* next).toEqual([6, 7]);
+      yield* Queue.offerAll(input, [step(8, "a", 5), step(9, "a", 5, { activityRunStatus: null })]);
+      expect(yield* next).toEqual([9]);
+
+      yield* Queue.offer(input, step(10, "bot-environment-a", 1));
+      expect(yield* next).toEqual([10]);
+      yield* Queue.offer(input, step(11, "bot-environment-a", 2));
+      expect(yield* next).toEqual([11]);
+    }),
 );
 
 function shellFixture(overrides: Partial<OrchestrationV2ThreadShell>): OrchestrationV2ThreadShell {

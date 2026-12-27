@@ -346,19 +346,50 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
   return Stream.fromQueue(queue);
 });
 
-/** Coalesce queued full states; delivered states stay charged until the next pull ACKs them. */
+const WAITING_STATE_DELAY = "1 second";
+
+/**
+ * Coalesce queued full states; delivered states stay charged until the next pull ACKs them.
+ * A state that `canWait` goes out with the next one that cannot, or a second later.
+ */
 export const bufferLatestLiveStream = <A extends { readonly sequence: number }, E, R>(
   source: Stream.Stream<A, E, R>,
   key: (value: A) => string,
   limits?: LiveStreamLimits,
+  canWait: (value: A) => boolean = () => false,
 ) =>
   Stream.unwrap(
     Effect.gen(function* () {
+      const scope = yield* Effect.scope;
       const budget = yield* makeLiveStreamBudget(limits);
       const ready = yield* Queue.bounded<void, E | LiveStreamBufferError | Cause.Done>(1);
       const mutex = yield* Semaphore.make(1);
       const pending = new Map<string, RetainedLiveItem<A>>();
       let closed = false;
+      let announced = false;
+      let delaying = false;
+      // One wakeup per batch: a second one would find nothing once this batch has drained.
+      const announce = Effect.suspend(() => {
+        if (announced || pending.size === 0) return Effect.void;
+        announced = true;
+        return Queue.offer(ready, undefined);
+      });
+      const announceLater = Effect.suspend(() => {
+        if (delaying) return Effect.void;
+        delaying = true;
+        return Effect.sleep(WAITING_STATE_DELAY).pipe(
+          Effect.andThen(
+            mutex.withPermit(
+              Effect.suspend(() => {
+                delaying = false;
+                return announce;
+              }),
+            ),
+          ),
+          Effect.interruptible,
+          Effect.forkIn(scope),
+        );
+      });
       const close = (error?: LiveStreamBufferError) =>
         mutex.withPermit(
           Effect.gen(function* () {
@@ -384,19 +415,18 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
               const identity = key(value);
               const previous = pending.get(identity);
               if (previous && previous.value.sequence >= value.sequence) return;
-              const wasEmpty = pending.size === 0;
               const [item] = yield* budget.replace(previous ? [previous] : [], [value]);
               pending.set(identity, item!);
-              // Only the empty-to-nonempty transition needs a wakeup; replacements
-              // must not leave another token after this batch has drained.
-              if (wasEmpty) yield* Queue.offer(ready, undefined);
+              yield* canWait(value) ? announceLater : announce;
             }).pipe(Effect.uninterruptible),
           ),
         ),
         Effect.raceFirst(budget.failed),
         Effect.exit,
         Effect.flatMap((exit) =>
-          Exit.isFailure(exit) ? Queue.failCause(ready, exit.cause) : Queue.end(ready),
+          Exit.isFailure(exit)
+            ? Queue.failCause(ready, exit.cause)
+            : mutex.withPermit(announce).pipe(Effect.andThen(Queue.end(ready))),
         ),
         Effect.forkScoped({ startImmediately: true }),
       );
@@ -411,6 +441,7 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
                       (left, right) => left.value.sequence - right.value.sequence,
                     );
                     pending.clear();
+                    announced = false;
                     // Moving to delivery preserves the budget charge until ACK.
                     return items as Arr.NonEmptyArray<RetainedLiveItem<A>>;
                   }),

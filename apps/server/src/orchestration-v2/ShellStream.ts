@@ -176,30 +176,66 @@ export function resumeIdentityRoots(input: {
   return input.resolvedRepositoryIdentityRoots.filter((root) => withoutIdentity.has(root));
 }
 
+const WORK_STEP_FIELDS: ReadonlySet<string> = new Set([
+  "updatedAt",
+  "itemCount",
+  "visibleItemCount",
+]);
+
+/**
+ * Recognizes updates that only say a working thread took another step. Clients show neither the
+ * counts nor the time, yet each such update made them derive their thread lists again. The bot's
+ * steps do not count as such: clients read its questions again at each one.
+ */
+function makeWorkStepFilter() {
+  const working = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  return (item: ShellDelta): boolean => {
+    if (item.kind === "thread.removed") working.delete(item.threadId);
+    if (item.kind !== "thread.updated" || isBotThreadId(item.thread.id)) return false;
+    const { thread } = item;
+    const previous = working.get(thread.id);
+    if (item.location !== "active" || (thread.activityRunStatus ?? null) === null) {
+      working.delete(thread.id);
+      return false;
+    }
+    working.set(thread.id, thread);
+    if (previous === undefined || "acknowledgesCommand" in item) return false;
+    const patch = diffThreadShell(previous, thread);
+    return (
+      patch !== null &&
+      Object.keys(patch).every((field) => WORK_STEP_FIELDS.has(field)) &&
+      previous.visibleItemCount > 0 === thread.visibleItemCount > 0
+    );
+  };
+}
+
 /** Snapshots, synchronization, and enrichment markers must bypass full-state coalescing. */
 export const bufferShellLiveStream = <E, R>(
   source: Stream.Stream<ShellDelta, E, R>,
   limits?: { readonly maxItems?: number; readonly maxSerializedBytes?: number },
 ) =>
-  bufferLatestLiveStream(
-    source,
-    (item) => {
-      switch (item.kind) {
-        case "cursor":
-          return "cursor";
-        case "project.updated":
-          return `project:${item.project.id}`;
-        case "project.removed":
-          return `project:${item.projectId}`;
-        case "thread.updated":
-          return `thread:${item.location}:${item.thread.id}`;
-        case "thread.patched":
-          return `thread:${item.location}:${item.threadId}`;
-        case "thread.removed":
-          return `thread:${item.location}:${item.threadId}`;
-      }
-    },
-    limits,
+  Stream.suspend(() =>
+    bufferLatestLiveStream(
+      source,
+      (item) => {
+        switch (item.kind) {
+          case "cursor":
+            return "cursor";
+          case "project.updated":
+            return `project:${item.project.id}`;
+          case "project.removed":
+            return `project:${item.projectId}`;
+          case "thread.updated":
+            return `thread:${item.location}:${item.thread.id}`;
+          case "thread.patched":
+            return `thread:${item.location}:${item.threadId}`;
+          case "thread.removed":
+            return `thread:${item.location}:${item.threadId}`;
+        }
+      },
+      limits,
+      makeWorkStepFilter(),
+    ),
   );
 
 function buildActiveShellSnapshot(input: {
