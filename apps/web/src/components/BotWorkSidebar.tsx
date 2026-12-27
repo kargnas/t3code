@@ -82,7 +82,7 @@ import {
   PanelRightIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useDeferredValue, useState, type ComponentProps, type ReactNode } from "react";
 import { create } from "zustand";
 
 import { jumpToBotMessage } from "../botMessageJump";
@@ -134,6 +134,7 @@ import { openBotTodoContextMenu } from "./botWork/BotTodoDelete";
 import { useBotTodoMessageLinks } from "./botWork/BotTodoMessage";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "./botWork/BotTodoSwipeRow";
 import { BotTodoTimes } from "./botWork/BotTodoTimes";
+import { RowsInTurn, skippedRowStyle } from "./botWork/RowsInTurn";
 import {
   formatBotMessageTimestamp,
   is24HourFromTimestampFormat,
@@ -779,7 +780,7 @@ function BotWorkBoard({
                 })`Open to-dos`}
                 count={openBotTodoCount(countBotTodos(todos.open))}
               >
-                {todos.open.map(renderTodoTree)}
+                <RowsInTurn>{todos.open.map(renderTodoTree)}</RowsInTurn>
               </Section>
             ) : null}
             {hasBotReviewRows(reviewSection) ? (
@@ -862,6 +863,8 @@ function BoardTab({
   readonly onWheel?: ComponentProps<"div">["onWheel"];
   readonly children: ReactNode;
 }) {
+  // The tab in sight is built first.
+  const built = useDeferredValue(true, shown);
   return (
     <div
       aria-hidden={!shown}
@@ -873,7 +876,7 @@ function BoardTab({
       <div className="min-h-0 flex-1">
         <ScrollArea scrollFade={fade}>
           <div className="flex flex-col gap-1 p-1.5" onWheel={onWheel}>
-            {children}
+            {built ? children : null}
           </div>
         </ScrollArea>
       </div>
@@ -1734,6 +1737,12 @@ function TodoStatusIcon({
   }
 }
 
+const TODO_ROW_REM = 3.5;
+const countTodoTreeRows = (todo: BotTodo): number => {
+  const { active, closed } = partitionBotTodoChildren(todo);
+  return active.reduce((sum, child) => sum + countTodoTreeRows(child), closed.length > 0 ? 2 : 1);
+};
+
 /** A to-do and, unless it is collapsed, the to-dos under it, at any depth. */
 function TodoTree(props: {
   readonly todo: BotTodo;
@@ -1890,10 +1899,17 @@ function TodoTree(props: {
       ) : null}
     </>
   );
-  if (!canClose || !closeable) return <li className="list-none">{tree}</li>;
+  const style = depth === 0 ? skippedRowStyle(countTodoTreeRows(todo) * TODO_ROW_REM) : undefined;
+  if (!canClose || !closeable) {
+    return (
+      <li className="list-none" style={style}>
+        {tree}
+      </li>
+    );
+  }
   const failure = closeErrors.get(todo.id);
   return (
-    <li className="list-none">
+    <li className="list-none" style={style}>
       <BotTodoSwipeRow todoId={todo.id}>{tree}</BotTodoSwipeRow>
       {failure === undefined ? null : <BotTodoCloseError failure={failure} />}
     </li>

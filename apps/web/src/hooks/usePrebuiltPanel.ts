@@ -1,4 +1,11 @@
-import { startTransition, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  startTransition,
+  useDeferredValue,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 // Past the motion that opens the surface around the panel.
 const PREBUILD_DELAY_MS = 1000;
@@ -21,8 +28,10 @@ export function usePrebuiltPanel(open: boolean): {
   readonly contentRef: RefObject<HTMLDivElement | null>;
 } {
   const contentRef = useRef<HTMLDivElement>(null);
-  const [built, setBuilt] = useState(open);
-  if (open && !built) setBuilt(true);
+  const [built, setBuilt] = useState(false);
+  // Deferred, so a surface that opens with its panel open is drawn before the panel is built.
+  const opened = useDeferredValue(open, false);
+  if (opened && !built) setBuilt(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer builds the closed panel once the surface around it has settled
   useEffect(() => {
     if (built) return;
