@@ -889,7 +889,7 @@ function BoardTab({
       )}
     >
       <div className="min-h-0 flex-1">
-        <ScrollArea scrollFade={fade}>
+        <ScrollArea scrollFade={fade} observeContent>
           <div className="flex flex-col gap-1 p-1.5" onWheel={onWheel}>
             {built ? children : null}
           </div>
