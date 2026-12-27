@@ -104,18 +104,19 @@ import { Spinner } from "../ui/spinner";
 import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
 import { FloatingBotAutomationRow } from "./FloatingBotAutomationRow";
 import {
-  buildFloatingBotGroups,
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
   FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX,
+  floatingBotGroupStage,
   groupFloatingBotBubbles,
   heldLocalImagePreviews,
-  NEWEST_FLOATING_BOT_GROUPS,
   resolveFloatingBotDeliveryStatusBubbleId,
   selectFloatingBotRows,
   shouldAutoLoadEarlierFloatingBotHistory,
+  takeFloatingBotGroupTurn,
   type FloatingBotBubble,
   type FloatingBotBubbleGroup,
+  type FloatingBotGroupTurns,
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
 import { useBotBubbleThemeStyle } from "./useBotBubbleThemeStyle";
@@ -193,43 +194,17 @@ function captureTopVisibleBubbleAnchor(scroller: HTMLDivElement): ScrollAnchorSn
   return null;
 }
 
+/** The index of the lowest group that reaches into the view. */
+function lowestGroupInView(scroller: HTMLDivElement): number {
+  const viewEnd = scroller.scrollTop + scroller.clientHeight;
+  return feedGroups(scroller).findLastIndex((group) => group.offsetTop < viewEnd);
+}
+
 function findRowElement(scroller: HTMLDivElement, bubbleId: string): HTMLElement | null {
   return (
     feedRows(scroller).find(
       (node) => node.getAttribute("data-floating-bot-feed-row") === bubbleId,
     ) ?? null
-  );
-}
-
-/**
- * Gives the rows a view placed at `row` can show their real heights. Until a group was drawn once it
- * stands in with a height of its own, and drawing it would push the place away after the scroll.
- */
-function layOutRowsAround(scroller: HTMLDivElement, row: HTMLElement): void {
-  const group = row.parentElement;
-  if (group === null) return;
-  const groups = feedGroups(scroller);
-  const index = groups.indexOf(group);
-  const laidOut: HTMLElement[] = [];
-  const layOut = (next: HTMLElement) => {
-    next.style.contentVisibility = "visible";
-    laidOut.push(next);
-    return next.offsetHeight;
-  };
-  layOut(group);
-  for (const side of [groups.slice(index + 1), groups.slice(0, index).toReversed()]) {
-    let room = scroller.clientHeight;
-    for (const next of side) {
-      if (room <= 0) break;
-      room -= layOut(next);
-    }
-  }
-  // A group remembers its height once a frame has drawn it.
-  const view = scroller.ownerDocument.defaultView ?? window;
-  view.requestAnimationFrame(() =>
-    view.requestAnimationFrame(() => {
-      for (const next of laidOut) next.style.contentVisibility = "";
-    }),
   );
 }
 
@@ -619,7 +594,7 @@ export function FloatingBotFeed({
       const ignoreError = options?.ignoreError === true;
       const allowAtBottom = options?.allowAtBottom === true;
       const scroller = scrollRef.current;
-      if (scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
+      if (!open || scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
       if (!ignoreError && threadHistory.error !== null) return;
       const fill =
         scroller.scrollHeight <= scroller.clientHeight && fillLoadsRef.current < MAX_FILL_LOADS;
@@ -682,8 +657,6 @@ export function FloatingBotFeed({
     const place = pendingPlaceRef.current;
     if (place === null || feedRows(scroller).length === 0) return;
     pendingPlaceRef.current = null;
-    const row = findRowElement(scroller, place.bubbleId);
-    if (row !== null) layOutRowsAround(scroller, row);
     stickToBottomRef.current = !scrollToAnchor(scroller, place);
   });
 
@@ -789,7 +762,9 @@ export function FloatingBotFeed({
     pendingPlaceRef.current = null;
     prependActiveRef.current = false;
     prependAnchorRef.current = null;
-    layOutRowsAround(scroller, row);
+    // While the bubbles glide, the browser does not hold the view's place when groups above it take
+    // their real height.
+    endGlide();
     // Instant: a smooth scroll still sits at the end when the scroll flags run, which stick the
     // feed to its end again and cancel the scroll.
     const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
@@ -797,7 +772,7 @@ export function FloatingBotFeed({
     flashBotMessage(row.querySelector<HTMLElement>("[data-floating-bubble-id]") ?? row);
     onJumped?.(true);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a jump that arrives before its bubble is drawn lands when the bubbles change
-  }, [jump, feedLayoutKey, visibleTurnItems, onJumped]);
+  }, [jump, feedLayoutKey, visibleTurnItems, onJumped, endGlide]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves reader anchor across head prepends, gap loads, and loading-pill layout shifts
   useLayoutEffect(() => {
@@ -855,6 +830,8 @@ export function FloatingBotFeed({
         scroller.scrollTop = scroller.scrollHeight;
       }
       updateScrollFlags(scroller);
+      // Groups that take their real height can leave the view unfilled without moving the sentinel.
+      if (scroller.scrollHeight <= scroller.clientHeight) triggerLoadEarlier();
       // Measured in this frame, after the scroll above: a row that unfolds resizes in every frame,
       // and a frame later the glass would sit one step off its row.
       onGeometryFrame();
@@ -879,6 +856,7 @@ export function FloatingBotFeed({
     hasFooter,
     scrollRef,
     updateScrollFlags,
+    triggerLoadEarlier,
     onGeometryChange,
     onGeometryFrame,
     followTail,
@@ -1069,7 +1047,8 @@ export function FloatingBotFeed({
                 <FloatingBotFeedRows
                   bubbles={bubbles}
                   placeKey={keepPlace ? threadKey : null}
-                  buildAll={jump !== null}
+                  jumpBubbleId={jump?.itemId ?? null}
+                  scrollRef={scrollRef}
                   deliveryStatus={deliveryStatus}
                   deliveryStatusBubbleId={deliveryStatusBubbleId}
                   threadRef={threadRef}
@@ -1136,41 +1115,54 @@ export function FloatingBotFeed({
 const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   bubbles,
   placeKey,
-  buildAll,
+  jumpBubbleId,
+  scrollRef,
   threadRef,
   working,
   ...rowProps
 }: Omit<
   ComponentProps<typeof FloatingBotFeedGroup>,
-  "group" | "newest" | "questionsByMessage" | "pendingQuestions" | "reactToMessage"
+  "bubbles" | "stage" | "laidOut" | "questionsByMessage" | "pendingQuestions" | "reactToMessage"
 > & {
   readonly bubbles: ReadonlyArray<FloatingBotBubble>;
   /** Whose reading place the feed opens on; null opens it on the newest message. */
   readonly placeKey: string | null;
-  /** Puts every row in the page at once, for a jump that can go to any of them. */
-  readonly buildAll: boolean;
+  /** A bubble the feed scrolls to as soon as it is in the page. */
+  readonly jumpBubbleId: string | null;
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const { byMessage: questionsByMessage, pending: pendingQuestions } =
     useBotQuestionsByMessage(threadRef);
   const reactToMessage = useReactToBotMessage(threadRef);
-  const [openingBubbleId] = useState(() =>
+  const [placeBubbleId, setPlaceBubbleId] = useState(() =>
     placeKey === null ? undefined : readingPlaces.get(placeKey)?.bubbleId,
   );
+  if (jumpBubbleId !== null && jumpBubbleId !== placeBubbleId) setPlaceBubbleId(jumpBubbleId);
   const [knownGroups, setGroups] = useState<ReadonlyArray<FloatingBotBubbleGroup>>([]);
-  const current = groupFloatingBotBubbles(knownGroups, bubbles, openingBubbleId);
-  const groups = buildAll ? buildFloatingBotGroups(current, true) : current;
+  const groups = groupFloatingBotBubbles(knownGroups, bubbles, placeBubbleId);
   if (groups !== knownGroups) setGroups(groups);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the older rows in the page between frames, once the ones the reader sees are drawn
+  // Not kept with the groups: React forgets what a render stores in a state that has a transition
+  // pending, and would take the rows a jump has just landed on out of the page again.
+  const [turns, setTurns] = useState<FloatingBotGroupTurns>(() => new Map());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the other rows in the page between frames, once the ones the reader sees are drawn
   useEffect(() => {
-    if (groups.every(({ stage }) => stage === "built")) return;
-    startTransition(() => setGroups((known) => buildFloatingBotGroups(known, false)));
-  }, [groups]);
-  return groups.map((group, index) => (
+    const scroller = scrollRef.current;
+    if (
+      scroller === null ||
+      groups.every((group) => floatingBotGroupStage(group, turns) === "built")
+    ) {
+      return;
+    }
+    const viewIndex = lowestGroupInView(scroller);
+    startTransition(() => setTurns((taken) => takeFloatingBotGroupTurn(taken, groups, viewIndex)));
+  }, [groups, turns, scrollRef]);
+  return groups.map((group) => (
     <FloatingBotFeedGroup
       key={group.key}
       {...rowProps}
-      group={group}
-      newest={index >= groups.length - NEWEST_FLOATING_BOT_GROUPS}
+      bubbles={group.bubbles}
+      stage={floatingBotGroupStage(group, turns)}
+      laidOut={group.laidOut}
       threadRef={threadRef}
       working={working}
       questionsByMessage={questionsByMessage}
@@ -1181,8 +1173,9 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
 });
 
 const FloatingBotFeedGroup = memo(function FloatingBotFeedGroup({
-  group: { bubbles, stage },
-  newest,
+  bubbles,
+  stage,
+  laidOut,
   questionsByMessage,
   pendingQuestions,
   reactToMessage,
@@ -1197,8 +1190,9 @@ const FloatingBotFeedGroup = memo(function FloatingBotFeedGroup({
   onReply,
   working,
 }: {
-  readonly group: FloatingBotBubbleGroup;
-  readonly newest: boolean;
+  readonly bubbles: ReadonlyArray<FloatingBotBubble>;
+  readonly stage: ReturnType<typeof floatingBotGroupStage>;
+  readonly laidOut: boolean;
   readonly questionsByMessage: ReturnType<typeof useBotQuestionsByMessage>["byMessage"];
   readonly pendingQuestions: ReturnType<typeof useBotQuestionsByMessage>["pending"];
   readonly reactToMessage: ReturnType<typeof useReactToBotMessage>;
@@ -1276,9 +1270,9 @@ const FloatingBotFeedGroup = memo(function FloatingBotFeedGroup({
         pane ? "gap-3" : "gap-1.5",
         // Off screen a group is skipped, so its rows do not wrap again when the feed's width changes.
         // Not each row by itself: Chromium asks every box that can be skipped, in each frame of a
-        // scroll, whether it is near the view. Not the newest: an arrival glides by their heights.
-        // The clip margin keeps the shadow and the dot that reach past a row.
-        !newest && "[content-visibility:auto] [overflow-clip-margin:2rem]",
+        // scroll, whether it is near the view. The clip margin keeps the shadow and the dot that
+        // reach past a row.
+        !laidOut && "[content-visibility:auto] [overflow-clip-margin:2rem]",
       )}
       style={{
         containIntrinsicBlockSize: `auto ${standInHeight}`,

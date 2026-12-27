@@ -10,16 +10,18 @@ import {
 } from "../chat/TimelineUserMessageRow.logic";
 
 import {
-  buildFloatingBotGroups,
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
   type FloatingBotBubble,
   type FloatingBotBubbleGroup,
+  type FloatingBotGroupTurns,
+  floatingBotGroupStage,
   groupFloatingBotBubbles,
   heldLocalImagePreviews,
   resolveFloatingBotDeliveryStatusBubbleId,
   selectFloatingBotRows,
   shouldAutoLoadEarlierFloatingBotHistory,
+  takeFloatingBotGroupTurn,
 } from "./floatingBotTimeline";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
@@ -508,7 +510,7 @@ describe("floatingBotTimeline", () => {
     ).toBeNull();
   });
 
-  it("keeps every bubble in its group while others arrive, leave or take a place, and builds older groups newest first", () => {
+  it("keeps every bubble in its group while others arrive, leave or take a place, and builds the groups nearest to the view first", () => {
     const bubble = (id: string): FloatingBotBubble => ({
       kind: "error",
       id,
@@ -530,16 +532,12 @@ describe("floatingBotTimeline", () => {
 
     const opened = groupFloatingBotBubbles([], all.slice(50, 160), "b90");
     shows(opened, all.slice(50, 160));
-    const stageOf = (id: string) =>
-      opened.find((group) => group.bubbles.some((bubble) => bubble.id === id))?.stage;
-    expect(["b50", "b90", "b125", "b150", "b159"].map(stageOf)).toEqual([
-      "empty",
-      "built",
-      "empty",
-      "built",
-      "built",
-    ]);
-    expect(groupFloatingBotBubbles(opened, all.slice(50, 160), "b60")).toBe(opened);
+    const atOnce = (groups: ReadonlyArray<FloatingBotBubbleGroup>) =>
+      groups.flatMap((group) => (group.atOnce ? group.bubbles.map(({ id }) => id) : []));
+    expect(atOnce(opened)).toEqual(
+      [...all.slice(82, 114), ...all.slice(146, 160)].map(({ id }) => id),
+    );
+    expect(groupFloatingBotBubbles(opened, all.slice(50, 160), "b90")).toBe(opened);
 
     // Older history arrives in two pages with a gap between them, and new messages at the end.
     const settled = bubble("settled");
@@ -550,33 +548,34 @@ describe("floatingBotTimeline", () => {
       settled,
       ...all.slice(160, 200),
     ];
-    const grown = groupFloatingBotBubbles(opened, later);
+    const grown = groupFloatingBotBubbles(opened, later, "b90");
     shows(grown, later);
     const before = keysOf(opened);
     const after = keysOf(grown);
     for (const { id } of all.slice(50, 159)) expect(after.get(id)).toBe(before.get(id));
-    expect(grown.filter((group) => opened.includes(group))).toEqual(opened.slice(0, -1));
-    expect(grown.at(0)?.stage).toBe("empty");
-    expect(grown.at(-1)?.stage).toBe("built");
+    // Apart from the two that were the newest, whose place among the newest is taken.
+    expect(grown.filter((group) => opened.includes(group))).toEqual(opened.slice(0, -2));
+    expect(grown.at(0)?.atOnce).toBe(false);
+    expect(grown.at(-1)?.atOnce).toBe(true);
+    // A jump to an older message puts it in the page at once, and what was there stays.
+    const jumped = groupFloatingBotBubbles(grown, later, "b10");
+    expect(atOnce(jumped)).toEqual(expect.arrayContaining(["b10", ...atOnce(opened).slice(0, -1)]));
 
     const filled = [...later.slice(0, 20), ...all.slice(20, 30), ...later.slice(20)];
-    const whole = groupFloatingBotBubbles(grown, filled);
+    const whole = groupFloatingBotBubbles(grown, filled, "b90");
     shows(whole, filled);
     for (const { id } of later) expect(keysOf(whole).get(id)).toBe(after.get(id));
 
-    const emptyGroups = whole.filter(({ stage }) => stage === "empty");
-    const hidden = buildFloatingBotGroups(whole, false);
-    expect(hidden.filter((group, index) => group !== whole[index])).toEqual([
-      { ...emptyGroups.at(-1), stage: "hidden" },
-    ]);
-    const shown = buildFloatingBotGroups(hidden, false);
-    expect(shown.filter((group, index) => group !== hidden[index])).toEqual([
-      { ...emptyGroups.at(-2), stage: "hidden" },
-      { ...emptyGroups.at(-1), stage: "built" },
-    ]);
-    const complete = buildFloatingBotGroups(shown, true);
-    expect(complete.every(({ stage }) => stage === "built")).toBe(true);
-    expect(buildFloatingBotGroups(complete, false)).toBe(complete);
+    const waiting = whole.flatMap(({ atOnce }, index) => (atOnce ? [] : [index]));
+    const order: number[] = [];
+    let turns: FloatingBotGroupTurns = new Map();
+    const stages = () => whole.map((group) => floatingBotGroupStage(group, turns));
+    while (stages().some((stage) => stage !== "built")) {
+      turns = takeFloatingBotGroupTurn(turns, whole, waiting[2]!);
+      if (stages().includes("hidden")) order.push(stages().indexOf("hidden"));
+    }
+    expect(order.slice(0, 3)).toEqual([waiting[2], waiting[3], waiting[1]]);
+    expect(order.toSorted((left, right) => left - right)).toEqual(waiting);
   });
 
   it("carries completion timestamps on assistant replies and updates merged error timestamps", () => {

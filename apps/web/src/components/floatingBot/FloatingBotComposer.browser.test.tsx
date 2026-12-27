@@ -26,6 +26,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { jumpToBotMessage, useBotMessageJumpStore } from "~/botMessageJump";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useFloatingBotStore, type FloatingBotSurface } from "~/floatingBotStore";
 import {
@@ -1436,6 +1437,24 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
     expect(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight).toBeLessThanOrEqual(
       2,
     );
+
+    // A jump lands on a message whose page has just loaded, and the message stays where it landed
+    // while the rest of that page comes into the feed.
+    const older = Array.from({ length: 160 }, (_, index) =>
+      makeBotReplyRow(threadRef, `older-${index}`, 0, `Older message ${index}`, true),
+    );
+    registry.set(visibleItemsAtom, [...older, ...registry.get(visibleItemsAtom)]);
+    jumpToBotMessage(threadRef, older[60]!.item);
+    await vi.waitFor(() => expect(useBotMessageJumpStore.getState().jump).toBeNull());
+    const message = page.getByText("Older message 60", { exact: true }).element();
+    const row = message.closest("[data-floating-bot-feed-row]")!;
+    await expect.element(page.getByText("Older message 0", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Older message 159", { exact: true })).toBeInTheDocument();
+    expect(row.isConnected).toBe(true);
+    await vi.waitFor(() => {
+      const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      expect(Math.abs(top - scroller.clientHeight / 4)).toBeLessThanOrEqual(2);
+    });
   } finally {
     await stack.disposeAsync();
   }
