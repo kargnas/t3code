@@ -178,71 +178,79 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           !shown && CLOSED_PANEL_CLASS_NAME,
         )}
       />
-      {container === null ? null : (
-        <DialogPrimitive.Root
-          open={open}
-          // Not modal: the sidebar beside the pane stays usable, and clicks there never close it.
-          modal={false}
-          disablePointerDismissal
-          onOpenChangeComplete={(nextOpen) => {
-            if (nextOpen) return;
-            clearSelectionWithin(container);
-            setPresence("hidden");
-          }}
-          onOpenChange={(nextOpen, eventDetails) => {
-            if (nextOpen) return;
-            // Base UI's dismiss fires on held Esc repeats, bare IME keyCode 229, already-handled
-            // Esc, and before popups opened after the pane. ProseMirror cancels every Esc, so in
-            // the pane's editor the composer stops propagation when it uses Esc and a cancelled
-            // one is still ours.
-            if (
-              eventDetails.reason === "escape-key" &&
-              shouldCancelBotPaneEscape(eventDetails.event, popupRef.current)
-            ) {
-              eventDetails.cancel();
-              eventDetails.allowPropagation();
-              return;
-            }
-            closeBotPane();
-          }}
-        >
-          <DialogPrimitive.Portal container={container} keepMounted={presence !== "never"}>
-            <DialogPrimitive.Backdrop
-              forceRender
-              data-bot-pane-scrim={besideSidebar || undefined}
-              className="absolute inset-0 bg-black/5 dark:bg-black/40"
-              onClick={closeBotPane}
-            />
-            <DialogPrimitive.Popup
-              ref={popupRef}
-              initialFocus={popupRef}
-              // Closed, the container skips the pane, which this way keeps its styles and layout.
-              hidden={false}
-              // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
-              data-slot="sheet-popup"
-              data-bot-pane-bridge={besideSidebar || undefined}
-              className={cn(
-                "absolute inset-0 flex min-h-0 min-w-0 overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--bot-tab-top) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
-                besideSidebar && "md:left-0 md:ring-(--bot-bridge-line)",
-              )}
-            >
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                {shown ? <BotPaneHeader environmentId={target.environmentId} /> : null}
-                <div className="relative flex min-h-0 flex-1">
-                  {/* Not in an Activity: hidden, TipTap destroys the composer's editor, and the
+      {/* Chromium restyles every message when an element around them stops being the last child, so
+          all that comes and goes beside the chat does so in a wrapper that stays. */}
+      <div className="contents">
+        {container === null ? null : (
+          <DialogPrimitive.Root
+            open={open}
+            // Not modal: the sidebar beside the pane stays usable, and clicks there never close it.
+            modal={false}
+            disablePointerDismissal
+            onOpenChangeComplete={(nextOpen) => {
+              if (nextOpen) return;
+              clearSelectionWithin(container);
+              setPresence("hidden");
+            }}
+            onOpenChange={(nextOpen, eventDetails) => {
+              if (nextOpen) return;
+              // Base UI's dismiss fires on held Esc repeats, bare IME keyCode 229, already-handled
+              // Esc, and before popups opened after the pane. ProseMirror cancels every Esc, so in
+              // the pane's editor the composer stops propagation when it uses Esc and a cancelled
+              // one is still ours.
+              if (
+                eventDetails.reason === "escape-key" &&
+                shouldCancelBotPaneEscape(eventDetails.event, popupRef.current)
+              ) {
+                eventDetails.cancel();
+                eventDetails.allowPropagation();
+                return;
+              }
+              closeBotPane();
+            }}
+          >
+            <DialogPrimitive.Portal container={container} keepMounted={presence !== "never"}>
+              <DialogPrimitive.Backdrop
+                forceRender
+                data-bot-pane-scrim={besideSidebar || undefined}
+                className="absolute inset-0 bg-black/5 dark:bg-black/40"
+                onClick={closeBotPane}
+              />
+              <DialogPrimitive.Popup
+                ref={popupRef}
+                initialFocus={popupRef}
+                // Closed, the container skips the pane, which this way keeps its styles and layout.
+                hidden={false}
+                // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
+                data-slot="sheet-popup"
+                data-bot-pane-bridge={besideSidebar || undefined}
+                className={cn(
+                  "absolute inset-0 flex min-h-0 min-w-0 overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--bot-tab-top) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
+                  besideSidebar && "md:left-0 md:ring-(--bot-bridge-line)",
+                )}
+              >
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  <div className="contents">
+                    {shown ? <BotPaneHeader environmentId={target.environmentId} /> : null}
+                  </div>
+                  <div className="relative flex min-h-0 flex-1">
+                    {/* Not in an Activity: hidden, TipTap destroys the composer's editor, and the
                       composer's effects read the destroyed editor when it shows again. */}
-                  <HiddenThreadContext value={!open}>
-                    <BotPaneBody target={target} />
-                  </HiddenThreadContext>
-                  {shown ? <BotWorkSidebarRail target={target} /> : null}
+                    <HiddenThreadContext value={!open}>
+                      <BotPaneBody target={target} />
+                    </HiddenThreadContext>
+                    <div className="contents">
+                      {shown ? <BotWorkSidebarRail target={target} /> : null}
+                    </div>
+                  </div>
+                  <div className="contents">{shown ? <BotTokenStrip target={target} /> : null}</div>
                 </div>
-                {shown ? <BotTokenStrip target={target} /> : null}
-              </div>
-              {shown ? <BotWorkSidebar target={target} /> : null}
-            </DialogPrimitive.Popup>
-          </DialogPrimitive.Portal>
-        </DialogPrimitive.Root>
-      )}
+                <div className="contents">{shown ? <BotWorkSidebar target={target} /> : null}</div>
+              </DialogPrimitive.Popup>
+            </DialogPrimitive.Portal>
+          </DialogPrimitive.Root>
+        )}
+      </div>
     </>
   );
 }
