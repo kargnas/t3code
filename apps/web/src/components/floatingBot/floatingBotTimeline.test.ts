@@ -10,8 +10,12 @@ import {
 } from "../chat/TimelineUserMessageRow.logic";
 
 import {
+  buildFloatingBotGroups,
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
+  type FloatingBotBubble,
+  type FloatingBotBubbleGroup,
+  groupFloatingBotBubbles,
   heldLocalImagePreviews,
   resolveFloatingBotDeliveryStatusBubbleId,
   shouldAutoLoadEarlierFloatingBotHistory,
@@ -488,6 +492,72 @@ describe("floatingBotTimeline", () => {
         },
       }),
     ).toBeNull();
+  });
+
+  it("keeps every bubble in its group while others arrive, leave or take a place, and builds older groups newest first", () => {
+    const bubble = (id: string): FloatingBotBubble => ({
+      kind: "error",
+      id,
+      message: "",
+      tone: "failure",
+      count: 1,
+      createdAt: "2026-12-18T12:00:00.000Z",
+    });
+    const all = Array.from({ length: 200 }, (_, index) => bubble(`b${index}`));
+    const keysOf = (groups: ReadonlyArray<FloatingBotBubbleGroup>) =>
+      new Map(groups.flatMap(({ key, bubbles }) => bubbles.map(({ id }) => [id, key] as const)));
+    const shows = (
+      groups: ReadonlyArray<FloatingBotBubbleGroup>,
+      bubbles: ReadonlyArray<FloatingBotBubble>,
+    ) => {
+      expect(groups.flatMap((group) => group.bubbles)).toEqual(bubbles);
+      expect(new Set(groups.map(({ key }) => key)).size).toBe(groups.length);
+    };
+
+    const opened = groupFloatingBotBubbles([], all.slice(50, 160), "b90");
+    shows(opened, all.slice(50, 160));
+    const built = (id: string) =>
+      opened.find((group) => group.bubbles.some((bubble) => bubble.id === id))?.built;
+    expect(["b50", "b90", "b125", "b143", "b159"].map(built)).toEqual([
+      false,
+      true,
+      false,
+      true,
+      true,
+    ]);
+    expect(groupFloatingBotBubbles(opened, all.slice(50, 160), "b60")).toBe(opened);
+
+    // Older history arrives in two pages with a gap between them, and new messages at the end.
+    const settled = bubble("settled");
+    const later = [
+      ...all.slice(0, 20),
+      ...all.slice(30, 60),
+      ...all.slice(60, 159),
+      settled,
+      ...all.slice(160, 200),
+    ];
+    const grown = groupFloatingBotBubbles(opened, later);
+    shows(grown, later);
+    const before = keysOf(opened);
+    const after = keysOf(grown);
+    for (const { id } of all.slice(50, 159)) expect(after.get(id)).toBe(before.get(id));
+    expect(grown.filter((group) => opened.includes(group))).toEqual(opened.slice(0, -1));
+    expect(grown.at(0)?.built).toBe(false);
+    expect(grown.at(-1)?.built).toBe(true);
+
+    const filled = [...later.slice(0, 20), ...all.slice(20, 30), ...later.slice(20)];
+    const whole = groupFloatingBotBubbles(grown, filled);
+    shows(whole, filled);
+    for (const { id } of later) expect(keysOf(whole).get(id)).toBe(after.get(id));
+
+    const newestUnbuilt = whole.findLastIndex(({ built }) => !built);
+    const next = buildFloatingBotGroups(whole, false);
+    expect(next.filter((group, index) => group !== whole[index])).toEqual([
+      { ...whole[newestUnbuilt], built: true },
+    ]);
+    const complete = buildFloatingBotGroups(next, true);
+    expect(complete.every((group) => group.built)).toBe(true);
+    expect(buildFloatingBotGroups(complete, false)).toBe(complete);
   });
 
   it("carries completion timestamps on assistant replies and updates merged error timestamps", () => {

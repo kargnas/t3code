@@ -288,6 +288,86 @@ export function deriveFloatingBotBubbles(input: {
   return bubbles;
 }
 
+/** Bubbles that are skipped, and put in the page, together. */
+export interface FloatingBotBubbleGroup {
+  readonly key: number;
+  readonly bubbles: ReadonlyArray<FloatingBotBubble>;
+  /** False while the group only holds its bubbles' place in the page. */
+  readonly built: boolean;
+}
+
+const BUBBLES_PER_GROUP = 8;
+/** Always built and laid out: 17 bubbles or more, because the last group can hold a single one. */
+export const NEWEST_FLOATING_BOT_GROUPS = 3;
+
+/**
+ * Groups the conversation's bubbles. A bubble stays in the group it was first put in while others
+ * arrive at either end: in another group its row would be built again. Groups older than the newest
+ * start unbuilt, except those around `openingBubbleId` when the conversation first shows.
+ */
+export function groupFloatingBotBubbles(
+  previous: ReadonlyArray<FloatingBotBubbleGroup>,
+  bubbles: ReadonlyArray<FloatingBotBubble>,
+  openingBubbleId?: string,
+): ReadonlyArray<FloatingBotBubbleGroup> {
+  const known = new Map(previous.map((group) => [group.key, group]));
+  const keyOf = new Map(
+    previous.flatMap((group) => group.bubbles.map(({ id }) => [id, group.key] as const)),
+  );
+  const lastIndexOf = new Map<number, number>();
+  for (const [index, { id }] of bubbles.entries()) {
+    const key = keyOf.get(id);
+    if (key !== undefined) lastIndexOf.set(key, index);
+  }
+  let nextKey = previous.reduce((highest, { key }) => Math.max(highest, key), 0) + 1;
+  const groups: { readonly key: number; readonly bubbles: FloatingBotBubble[] }[] = [];
+  for (const [index, bubble] of bubbles.entries()) {
+    const key = keyOf.get(bubble.id);
+    const current = groups.at(-1);
+    if (
+      current !== undefined &&
+      (index <= (lastIndexOf.get(current.key) ?? -1) ||
+        (key === undefined && current.bubbles.length < BUBBLES_PER_GROUP))
+    ) {
+      current.bubbles.push(bubble);
+    } else {
+      groups.push({ key: key ?? nextKey++, bubbles: [bubble] });
+    }
+  }
+  const openingIndex =
+    previous.length > 0 || openingBubbleId === undefined
+      ? -1
+      : groups.findIndex((group) => group.bubbles.some(({ id }) => id === openingBubbleId));
+  const next = groups.map((group, index): FloatingBotBubbleGroup => {
+    const before = known.get(group.key);
+    const built =
+      before?.built === true ||
+      index >= groups.length - NEWEST_FLOATING_BOT_GROUPS ||
+      (openingIndex >= 0 && Math.abs(index - openingIndex) <= 1);
+    return before !== undefined &&
+      before.built === built &&
+      before.bubbles.length === group.bubbles.length &&
+      before.bubbles.every((bubble, at) => bubble === group.bubbles[at])
+      ? before
+      : { ...group, built };
+  });
+  return next.length === previous.length && next.every((group, index) => group === previous[index])
+    ? previous
+    : next;
+}
+
+/** Builds the newest group that is not built yet, or every one. */
+export function buildFloatingBotGroups(
+  groups: ReadonlyArray<FloatingBotBubbleGroup>,
+  every: boolean,
+): ReadonlyArray<FloatingBotBubbleGroup> {
+  const newest = groups.findLastIndex((group) => !group.built);
+  if (newest < 0) return groups;
+  return groups.map((group, index) =>
+    group.built || (!every && index !== newest) ? group : { ...group, built: true },
+  );
+}
+
 /**
  * The local previews a user bubble holds for its images, one slot per image. A pending bubble
  * holds its own. A sent one keeps them, so its tiles do not blink to the file name, only until

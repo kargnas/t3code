@@ -1178,11 +1178,17 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
     });
     await expect.element(latestButton).toBeVisible();
 
-    // So does a place inside a long old message, whose height is unknown until it is drawn again.
+    // So does a place inside a long old message, whose height is unknown until it is drawn again,
+    // while the messages far from it come into the page after the feed has opened.
     stack.defer(registry.mount(visibleItemsAtom));
     const longText = Array.from({ length: 120 }, (_, line) => `Line ${line}`).join("\n\n");
+    const olderRows = Array.from({ length: 120 }, (_, index) =>
+      makeBotReplyRow(threadRef, `older-${index}`, 0, `Older message ${index}`, true),
+    );
     registry.set(visibleItemsAtom, [
+      ...olderRows.slice(0, 60),
       makeBotReplyRow(threadRef, "long-old-reply", 0, longText, true),
+      ...olderRows.slice(60),
       ...registry.get(visibleItemsAtom),
     ]);
     const line = page.getByText("Line 100", { exact: true });
@@ -1193,6 +1199,9 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
       line.element().getBoundingClientRect().top - getScroller().getBoundingClientRect().top;
     const readAt = lineTop();
     await reopen();
+    await vi.waitFor(() => expect(Math.abs(lineTop() - readAt)).toBeLessThanOrEqual(2));
+    await expect.element(page.getByText("Older message 0", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Older message 119", { exact: true })).toBeInTheDocument();
     await vi.waitFor(() => expect(Math.abs(lineTop() - readAt)).toBeLessThanOrEqual(2));
 
     // Clicking Latest returns to the bottom, after which new sends follow automatically.
