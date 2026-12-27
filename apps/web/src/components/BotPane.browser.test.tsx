@@ -174,7 +174,10 @@ describe("BotPaneView", () => {
     useBotPaneStore.setState({ open: true });
     await expect.element(pane).toBeVisible();
     const spinner = document.createElement("i");
-    spinner.className = "animate-spin";
+    spinner.className = "visible-animate-spin";
+    const inView = (state: "running" | "paused") =>
+      spinner.style.setProperty("--visible-animation-state", state);
+    inView("running");
     pane.element().append(spinner);
     const spin = () => spinner.getAnimations()[0]?.playState;
     await expect.poll(spin).toBe("running");
@@ -182,6 +185,8 @@ describe("BotPaneView", () => {
     await expect.poll(spin).toBe("paused");
     useBotPaneStore.setState({ open: true });
     await expect.poll(spin).toBe("running");
+    inView("paused");
+    await expect.poll(spin).toBe("paused");
   });
 
   it("lets the desktop window be dragged by the empty parts of the title bar and of its own header", async () => {

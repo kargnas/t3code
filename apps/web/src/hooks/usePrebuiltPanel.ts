@@ -29,13 +29,19 @@ export function useAnimationsHeldWhileClosed(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser runs the animations, so it has to be told to hold them
   useEffect(() => {
     if (open) return;
-    // Not the transitions: one of them can be what hides the panel.
-    const held = (contentRef.current?.getAnimations({ subtree: true }) ?? []).filter(
-      (animation) => "animationName" in animation && animation.playState === "running",
-    );
-    for (const animation of held) animation.pause();
+    const held = new Set<HTMLElement>();
+    for (const animation of contentRef.current?.getAnimations({ subtree: true }) ?? []) {
+      // Not the transitions: one of them can be what hides the panel.
+      if (!("animationName" in animation) || animation.playState !== "running") continue;
+      const target = (animation.effect as KeyframeEffect | null)?.target as HTMLElement | null;
+      if (target?.style !== undefined) held.add(target);
+    }
+    // Not Animation.pause(): after it the browser ignores the animation's own play state for good.
+    for (const element of held) element.style.animationPlayState = "paused";
+    // Skipped contents take a new style only when asked for it.
+    for (const element of held) void getComputedStyle(element).animationPlayState;
     return () => {
-      for (const animation of held) if (animation.playState === "paused") animation.play();
+      for (const element of held) element.style.animationPlayState = "";
     };
   }, [open, contentRef]);
 }
