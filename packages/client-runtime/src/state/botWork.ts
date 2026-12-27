@@ -1,6 +1,7 @@
 import { todoContextReference } from "@t3tools/shared/composerContextReferences";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
 import * as Schema from "effect/Schema";
@@ -971,17 +972,28 @@ export function parseBotQuestionGroups(contents: string): BotQuestionGroups | nu
   };
 }
 
+const NO_BOT_QUESTIONS: BotQuestionGroups = { pending: [], closed: [] };
+let lastParsedQuestions: {
+  readonly contents: string;
+  readonly groups: BotQuestionGroups | null;
+} | null = null;
+
 /**
  * The question list in a read of the bot folder's file: empty while the bot has asked nothing,
- * since it writes the file with its first question, and null when the format is unknown.
+ * since it writes the file with its first question, and null when the format is unknown. Several
+ * views read it, and the file is read again after each run, so a list that did not change is parsed
+ * once and keeps its questions.
  */
 export function botQuestionGroupsOf(file: {
   readonly contents: string;
   readonly exists?: boolean | undefined;
 }): BotQuestionGroups | null {
-  return file.exists === false
-    ? { pending: [], closed: [] }
-    : parseBotQuestionGroups(file.contents);
+  if (file.exists === false) return NO_BOT_QUESTIONS;
+  const { contents } = file;
+  if (lastParsedQuestions?.contents !== contents) {
+    lastParsedQuestions = { contents, groups: parseBotQuestionGroups(contents) };
+  }
+  return lastParsedQuestions.groups;
 }
 
 export const botQuestionKey = (question: BotQuestion) => String(question.id);
@@ -1131,6 +1143,21 @@ export const botQuestionDraftsAtom = Atom.family((_environmentId: EnvironmentId)
 );
 
 /**
+ * The drafts already sent, declined or ignored. A key typed into an answer changes the drafts but
+ * not these, so whatever shows many questions reads these, and only a question's own row its draft.
+ */
+export const botSentQuestionDraftsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get): BotQuestionDrafts =>
+      new Map(
+        [...get(botQuestionDraftsAtom(environmentId))].filter(
+          ([, draft]) => draft.sent !== undefined,
+        ),
+      ),
+  ).pipe(Atom.withEquality<BotQuestionDrafts>(Equal.equals)),
+);
+
+/**
  * A send of answers in flight from any view of the questions. Every view waits for it, since an
  * answer unlocked elsewhere meanwhile could be sent again, or relocked and then unlocked by the
  * first send's failure.
@@ -1161,8 +1188,9 @@ export function botQuestionDismissal(question: BotQuestion): "declined" | "ignor
   return reason?.includes(BOT_QUESTION_IGNORED) ? "ignored" : null;
 }
 
-export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, drafts: BotQuestionDrafts) {
-  const draft = (question: BotQuestion) => drafts.get(botQuestionKey(question));
+/** What a view shows of its questions, from the sent drafts alone. */
+export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, sentDrafts: BotQuestionDrafts) {
+  const draft = (question: BotQuestion) => sentDrafts.get(botQuestionKey(question));
   const visible = shown.filter((question) =>
     question.status === "pending"
       ? draft(question)?.sent !== null
@@ -1171,11 +1199,18 @@ export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, drafts: BotQu
   const pending = visible.filter((question) => question.status === "pending");
   const open = pending.filter((question) => draft(question)?.sent === undefined);
   const sent = pending.filter((question) => draft(question)?.sent !== undefined);
-  const answers = open.flatMap((question) => {
-    const answer = botQuestionAnswer(question, draft(question));
+  return { visible, open, sent };
+}
+
+/** The answers the next send of `questions` carries. */
+export function botQuestionAnswers(
+  questions: ReadonlyArray<BotQuestion>,
+  drafts: BotQuestionDrafts,
+) {
+  return questions.flatMap((question) => {
+    const answer = botQuestionAnswer(question, drafts.get(botQuestionKey(question)));
     return answer === null ? [] : [{ question, answer }];
   });
-  return { visible, open, sent, answers };
 }
 
 export async function sendBotQuestionAnswers(input: {
