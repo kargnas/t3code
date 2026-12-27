@@ -276,6 +276,19 @@ function partitionBotTodoRoots(
  * oldest to-do first, and the tree the last added.
  */
 export function parseBotTodoTree(contents: string): BotTodoTree | null {
+  if (lastParsedTodos?.contents !== contents) {
+    lastParsedTodos = { contents, tree: readBotTodoTree(contents) };
+  }
+  return lastParsedTodos.tree;
+}
+
+// Several views read the list, and read it again after each run.
+let lastParsedTodos: {
+  readonly contents: string;
+  readonly tree: BotTodoTree | null;
+} | null = null;
+
+function readBotTodoTree(contents: string): BotTodoTree | null {
   const records = Option.getOrNull(decodeTodos(contents));
   if (records === null) return null;
   const ids = new Set(records.map((record) => record.id));
@@ -318,16 +331,6 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
   };
   const roots = [...records.filter(isRoot), ...records].flatMap(place).reverse();
   return partitionBotTodoRoots(roots);
-}
-
-let lastParsedTodos: { readonly contents: string; readonly tree: BotTodoTree | null } | null = null;
-
-/** The bot folder's to-do list, parsed once for all the views that show it. */
-export function botTodoTreeOf(contents: string): BotTodoTree | null {
-  if (lastParsedTodos?.contents !== contents) {
-    lastParsedTodos = { contents, tree: parseBotTodoTree(contents) };
-  }
-  return lastParsedTodos.tree;
 }
 
 export interface BotDeletedTodo {
