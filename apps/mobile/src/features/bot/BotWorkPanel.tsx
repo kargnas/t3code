@@ -1173,7 +1173,7 @@ export function BotWorkContent(props: {
             (agent) =>
               agent.kind === "thread" || (agent.kind === "synced" && agent.agent.kind === "thread"),
           )}
-          coding={<BotWorkList width={width} rows={agentRows} />}
+          coding={<BotWorkList width={width} rowHeight={72} rows={agentRows} />}
           questions={
             <BotQuestionsPage
               width={width}
@@ -1188,12 +1188,13 @@ export function BotWorkContent(props: {
           review={
             <BotWorkList
               width={width}
+              rowHeight={160}
               rows={reviewRows}
               stickyFirstRow={showsReview}
               scrollRef={todoListRef}
             />
           }
-          open={<BotWorkList width={width} rows={openRows} />}
+          open={<BotWorkList width={width} rowHeight={96} rows={openRows} />}
         />
       </BotReviewProvider>
     </View>
@@ -1451,11 +1452,14 @@ function BotWorkPage({
 /** A page of many rows, of which only those near the screen are mounted. */
 function BotWorkList({
   width,
+  rowHeight,
   rows,
   stickyFirstRow = false,
   scrollRef,
 }: {
   readonly width: number;
+  /** A row's usual height. The panel waits for its first rows, and too low a value mounts rows below the screen. */
+  readonly rowHeight: number;
   readonly rows: ReadonlyArray<ReactElement>;
   /** Whether the first row stays at the top while the others scroll. */
   readonly stickyFirstRow?: boolean;
@@ -1471,7 +1475,7 @@ function BotWorkList({
         keyExtractor={rowKeyOf}
         renderItem={renderRow}
         itemLayoutAnimation={ROW_LAYOUT}
-        estimatedItemSize={ESTIMATED_ROW_HEIGHT}
+        estimatedItemSize={rowHeight}
         stickyHeaderIndices={stickyFirstRow ? STICKY_FIRST_ROW : undefined}
         keyboardShouldPersistTaps="handled"
         style={{ flex: 1 }}
@@ -1484,7 +1488,6 @@ function BotWorkList({
   );
 }
 
-const ESTIMATED_ROW_HEIGHT = 72;
 const STICKY_FIRST_ROW = [0];
 const rowKeyOf = (row: ReactElement) => String(row.key);
 const renderRow = ({ item }: { readonly item: ReactElement }) => item;
