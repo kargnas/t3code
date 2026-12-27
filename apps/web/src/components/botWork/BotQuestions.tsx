@@ -674,16 +674,18 @@ export function PendingQuestionRow({
               onKeyDownCapture={ignoreKeysOffRadios}
               onKeyDown={ignoreKeysOffRadios}
             >
-              {question.options.map((option) => (
+              {question.options.map((option, index) => (
+                // Without an id, the radio asks the browser for its label, which searches the page.
                 <label
                   key={option}
+                  id={`${textId}-${index}`}
                   className={cn(
                     "flex cursor-pointer items-start gap-2 text-foreground",
                     compact ? "text-xs" : "text-sm",
                   )}
                 >
                   <span className={cn("flex shrink-0 items-center", line)}>
-                    <Radio value={option} />
+                    <Radio value={option} aria-labelledby={`${textId}-${index}`} />
                   </span>
                   <span className="min-w-0 flex-1 wrap-anywhere">
                     <LinkedText text={option} botRef={botRef} />

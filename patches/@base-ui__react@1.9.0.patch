@@ -1,42 +1,80 @@
 diff --git a/floating-ui-react/utils/tabbable.js b/floating-ui-react/utils/tabbable.js
-index 9b5727823c4de753883bd5ffd8eb2dea5a110eba..0091bc91357b8545a52bdf2308151c5f2a25b611 100644
+index 9b5727823c4de753883bd5ffd8eb2dea5a110eba..96d9e61966b5f3fbbcd750da6911830d9f59539c 100644
 --- a/floating-ui-react/utils/tabbable.js
 +++ b/floating-ui-react/utils/tabbable.js
-@@ -188,8 +188,14 @@ function isOutsideEvent(event, container) {
+@@ -187,17 +187,30 @@ function isOutsideEvent(event, container) {
+   const relatedTarget = event.relatedTarget;
    return !relatedTarget || !(0, _element.contains)(containerElement, relatedTarget);
  }
++// T3 patch: the browser looks for the elements. Stepping through tens of thousands of them in script
++// held up the frame that opens or closes the popup.
++function queryInside(container, selector) {
++  const elements = Array.from(container.querySelectorAll(selector));
++  for (const element of container.querySelectorAll('*')) {
++    if (element.shadowRoot) {
++      elements.push(...queryInside(element.shadowRoot, selector));
++    }
++  }
++  return elements;
++}
  function disableFocusInside(container) {
 -  const tabbableElements = tabbable(container);
 -  tabbableElements.forEach(element => {
 +  // T3 patch: takes hidden candidates too, which Tab skips anyway. Leaving them out reads the style
 +  // of every ancestor of each candidate and lays out content the browser had skipped.
-+  const candidates = [];
-+  appendCandidates(container, candidates);
-+  candidates.forEach(element => {
-+    if (getTabIndex(element) < 0) {
++  queryInside(container, CANDIDATE_SELECTOR).forEach(element => {
++    if (!isFocusableCandidate(element) || getTabIndex(element) < 0) {
 +      return;
 +    }
      element.dataset.tabindex = element.getAttribute('tabindex') || '';
      element.setAttribute('tabindex', '-1');
    });
+ }
+ function enableFocusInside(container) {
+-  const elements = [];
+-  appendMatchingElements(container, '[data-tabindex]', elements);
+-  elements.forEach(element => {
++  queryInside(container, '[data-tabindex]').forEach(element => {
+     const tabindex = element.dataset.tabindex;
+     delete element.dataset.tabindex;
+     if (tabindex) {
 diff --git a/floating-ui-react/utils/tabbable.mjs b/floating-ui-react/utils/tabbable.mjs
-index db804f6c63f7341f1dfb691bd91e90aeeae0becd..7c47e167f652b6721787eb2e9f4a245d86b669d6 100644
+index db804f6c63f7341f1dfb691bd91e90aeeae0becd..1abe499cb3cb5eef88468666808b72bd5cbb9b4b 100644
 --- a/floating-ui-react/utils/tabbable.mjs
 +++ b/floating-ui-react/utils/tabbable.mjs
-@@ -174,8 +174,14 @@ export function isOutsideEvent(event, container) {
+@@ -173,17 +173,30 @@ export function isOutsideEvent(event, container) {
+   const relatedTarget = event.relatedTarget;
    return !relatedTarget || !contains(containerElement, relatedTarget);
  }
++// T3 patch: the browser looks for the elements. Stepping through tens of thousands of them in script
++// held up the frame that opens or closes the popup.
++function queryInside(container, selector) {
++  const elements = Array.from(container.querySelectorAll(selector));
++  for (const element of container.querySelectorAll('*')) {
++    if (element.shadowRoot) {
++      elements.push(...queryInside(element.shadowRoot, selector));
++    }
++  }
++  return elements;
++}
  export function disableFocusInside(container) {
 -  const tabbableElements = tabbable(container);
 -  tabbableElements.forEach(element => {
 +  // T3 patch: takes hidden candidates too, which Tab skips anyway. Leaving them out reads the style
 +  // of every ancestor of each candidate and lays out content the browser had skipped.
-+  const candidates = [];
-+  appendCandidates(container, candidates);
-+  candidates.forEach(element => {
-+    if (getTabIndex(element) < 0) {
++  queryInside(container, CANDIDATE_SELECTOR).forEach(element => {
++    if (!isFocusableCandidate(element) || getTabIndex(element) < 0) {
 +      return;
 +    }
      element.dataset.tabindex = element.getAttribute('tabindex') || '';
      element.setAttribute('tabindex', '-1');
    });
+ }
+ export function enableFocusInside(container) {
+-  const elements = [];
+-  appendMatchingElements(container, '[data-tabindex]', elements);
+-  elements.forEach(element => {
++  queryInside(container, '[data-tabindex]').forEach(element => {
+     const tabindex = element.dataset.tabindex;
+     delete element.dataset.tabindex;
+     if (tabindex) {
