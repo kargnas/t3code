@@ -31,5 +31,11 @@ describe("preserveReadingPosition", () => {
     scroller.style.width = "300px";
 
     await vi.waitFor(() => expect(Math.abs(markerTop() - before)).toBeLessThan(2));
+
+    for (const width of [280, 260, 240]) {
+      for (let event = 0; event < 3; event += 1) scroller.dispatchEvent(new Event("scroll"));
+      scroller.style.width = `${width}px`;
+      await vi.waitFor(() => expect(Math.abs(markerTop() - before)).toBeLessThan(2));
+    }
   });
 });

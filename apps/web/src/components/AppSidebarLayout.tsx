@@ -515,7 +515,7 @@ export function AppSidebarLayout({
               <ThreadSidebar routeReveal={sidebarRouteReveal} tabMemory={sidebarTabMemory} />
               <SidebarBotPaneEdge />
               <SidebarRail
-                className="peer-data-open/bot-pane-edge:after:top-[calc(var(--bot-tab-top)+var(--bot-tab-height))]"
+                className="peer-data-joined/bot-pane-edge:after:top-[calc(var(--bot-tab-top)+var(--bot-tab-height))]"
                 onDoubleClick={resetSidebarWidth}
               />
             </Sidebar>

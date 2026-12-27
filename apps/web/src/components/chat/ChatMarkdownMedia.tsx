@@ -30,6 +30,7 @@ import {
   useAssetUrlState,
   useShownImageAssetUrlState,
 } from "../../assets/assetUrls";
+import { useWorkspaceMutationId } from "../../hooks/useWorkspaceRevision";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
@@ -149,8 +150,18 @@ const CHAT_MARKDOWN_WORKSPACE_IMAGE_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME,
 );
 export const MarkdownLinkContext = createContext(false);
+/**
+ * The thread whose agent can rewrite a host image. Not its workspace mutation id: each tool call
+ * changes that, and React would walk every message to find the readers.
+ */
+export const WorkspaceThreadContext = createContext<ScopedThreadRef | null | undefined>(undefined);
+
 /** The thread's workspace mutation id, so a host image the agent rewrites gets a fresh URL. */
-export const WorkspaceMutationIdContext = createContext<string | null | undefined>(undefined);
+export function useContextWorkspaceMutationId(): string | null | undefined {
+  const detailRef = use(WorkspaceThreadContext);
+  const mutationId = useWorkspaceMutationId(detailRef ?? null);
+  return detailRef === undefined ? undefined : mutationId;
+}
 
 function expandableMarkdownImageProps(
   onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined,
@@ -515,7 +526,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
 }) {
   const gt = useGT();
   const resource = props.resource;
-  const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
+  const threadWorkspaceMutationId = useContextWorkspaceMutationId();
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
   const liveAssetUrl = useAssetUrlState(
     props.environmentId,

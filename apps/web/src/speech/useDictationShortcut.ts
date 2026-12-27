@@ -90,7 +90,7 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
   const others = [...targets]
     .filter(([other]) => other !== id)
     .map(([, read]) => read().targetRef?.current)
-    .filter((field): field is HTMLElement => !!field?.getClientRects().length);
+    .filter((field) => field?.checkVisibility() === true);
   if (openLayerOutside(target, own, input?.modelPickerOpen ?? false)) return true;
   for (const scope of [(field?: HTMLElement | null) => field, targetScope]) {
     if (scope(own)?.contains(target)) return false;

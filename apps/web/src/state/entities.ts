@@ -450,6 +450,18 @@ export function useTimelineVisibleTurnItems(
   );
 }
 
+/** As `useThreadStructureValue`, over the rows `useTimelineVisibleTurnItems` returns. */
+export function useTimelineVisibleTurnItemsValue<A>(
+  ref: ScopedThreadRef | null,
+  select: (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => A,
+): A {
+  return useAtomValue(
+    ref === null
+      ? nullSelectionAtom(select, EMPTY_VISIBLE_TURN_ITEMS)
+      : environmentThreadDetails.timelineVisibleTurnItemsValueAtom(ref, select),
+  );
+}
+
 /** One assistant message's live text, or null when the thread does not hold the item. */
 export function useAssistantMessageText(
   ref: ScopedThreadRef | null,

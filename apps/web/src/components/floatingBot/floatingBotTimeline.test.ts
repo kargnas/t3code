@@ -12,9 +12,16 @@ import {
 import {
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
+  type FloatingBotBubble,
+  type FloatingBotBubbleGroup,
+  type FloatingBotGroupTurns,
+  floatingBotGroupStage,
+  groupFloatingBotBubbles,
   heldLocalImagePreviews,
   resolveFloatingBotDeliveryStatusBubbleId,
+  selectFloatingBotRows,
   shouldAutoLoadEarlierFloatingBotHistory,
+  takeFloatingBotGroupTurn,
 } from "./floatingBotTimeline";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
@@ -134,8 +141,18 @@ function providerError(
   };
 }
 
+/** As the feed does: from the rows it selects, which have to give the same bubbles as every row. */
+function deriveBubbles(input: Parameters<typeof deriveFloatingBotBubbles>[0]) {
+  const bubbles = deriveFloatingBotBubbles({
+    ...input,
+    visibleTurnItems: selectFloatingBotRows(input.visibleTurnItems),
+  });
+  expect(bubbles).toEqual(deriveFloatingBotBubbles(input));
+  return bubbles;
+}
+
 function bubblesOf(items: ReadonlyArray<OrchestrationV2TurnItem>) {
-  return deriveFloatingBotBubbles({
+  return deriveBubbles({
     visibleTurnItems: items.map((item, index) => makeProjectedRow(item, index + 1)),
     optimisticMessages: [],
   }).map((bubble) =>
@@ -170,7 +187,7 @@ describe("floatingBotTimeline", () => {
     ] satisfies OrchestrationV2TurnItem[];
 
     const visibleTurnItems = rows.map((item, index) => makeProjectedRow(item, index + 1));
-    const bubbles = deriveFloatingBotBubbles({
+    const bubbles = deriveBubbles({
       visibleTurnItems,
       optimisticMessages: [
         { id: "m-u1", text: "mbp4 배포됐어?", attachments: [], createdAt: "2026-12-18T12:00:00Z" },
@@ -195,8 +212,11 @@ describe("floatingBotTimeline", () => {
       { kind: "user", messageId: "m-pending", pending: true },
     ]);
     // The feed's rows re-render when their bubble does, and an answer updates the items many times.
-    const updated = deriveFloatingBotBubbles({ visibleTurnItems, optimisticMessages: [] });
+    const updated = deriveBubbles({ visibleTurnItems, optimisticMessages: [] });
     updated.forEach((bubble, index) => expect(bubble).toBe(bubbles[index]));
+    const steps = visibleTurnItems.filter(({ item }) => item.type === "command_execution");
+    expect(steps).toHaveLength(1);
+    expect(selectFloatingBotRows(steps)).toEqual([]);
   });
 
   it("hides plain assistant text even after completed runs and shows only send_message replies", () => {
@@ -261,7 +281,7 @@ describe("floatingBotTimeline", () => {
     ];
 
     expect(
-      deriveFloatingBotBubbles({
+      deriveBubbles({
         visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
         optimisticMessages: [],
       }),
@@ -306,7 +326,7 @@ describe("floatingBotTimeline", () => {
     ];
 
     expect(
-      deriveFloatingBotBubbles({
+      deriveBubbles({
         visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
         optimisticMessages: [],
       }),
@@ -339,7 +359,7 @@ describe("floatingBotTimeline", () => {
     );
     const [before, after, diff] = records.map(formatComposerContextReference);
     const text = `Compare ${before} with ${after}, then check ${diff} too.`;
-    const [bubble] = deriveFloatingBotBubbles({
+    const [bubble] = deriveBubbles({
       visibleTurnItems: [
         makeProjectedRow(
           {
@@ -448,7 +468,7 @@ describe("floatingBotTimeline", () => {
       makeProjectedRow(sendMessage(baseFields("s2", 5, { runId: run2 }), "Deployed.", true), 4),
       makeProjectedRow(assistantMessage(baseFields("a2", 6, { runId: run2 }), "Sent."), 5),
     ];
-    const bubbles = deriveFloatingBotBubbles({
+    const bubbles = deriveBubbles({
       visibleTurnItems,
       optimisticMessages: [],
     });
@@ -490,6 +510,74 @@ describe("floatingBotTimeline", () => {
     ).toBeNull();
   });
 
+  it("keeps every bubble in its group while others arrive, leave or take a place, and builds the groups nearest to the view first", () => {
+    const bubble = (id: string): FloatingBotBubble => ({
+      kind: "error",
+      id,
+      message: "",
+      tone: "failure",
+      count: 1,
+      createdAt: "2026-12-18T12:00:00.000Z",
+    });
+    const all = Array.from({ length: 200 }, (_, index) => bubble(`b${index}`));
+    const keysOf = (groups: ReadonlyArray<FloatingBotBubbleGroup>) =>
+      new Map(groups.flatMap(({ key, bubbles }) => bubbles.map(({ id }) => [id, key] as const)));
+    const shows = (
+      groups: ReadonlyArray<FloatingBotBubbleGroup>,
+      bubbles: ReadonlyArray<FloatingBotBubble>,
+    ) => {
+      expect(groups.flatMap((group) => group.bubbles)).toEqual(bubbles);
+      expect(new Set(groups.map(({ key }) => key)).size).toBe(groups.length);
+    };
+
+    const opened = groupFloatingBotBubbles([], all.slice(50, 160), "b90");
+    shows(opened, all.slice(50, 160));
+    const atOnce = (groups: ReadonlyArray<FloatingBotBubbleGroup>) =>
+      groups.flatMap((group) => (group.atOnce ? group.bubbles.map(({ id }) => id) : []));
+    expect(atOnce(opened)).toEqual(
+      [...all.slice(82, 114), ...all.slice(146, 160)].map(({ id }) => id),
+    );
+    expect(groupFloatingBotBubbles(opened, all.slice(50, 160), "b90")).toBe(opened);
+
+    // Older history arrives in two pages with a gap between them, and new messages at the end.
+    const settled = bubble("settled");
+    const later = [
+      ...all.slice(0, 20),
+      ...all.slice(30, 60),
+      ...all.slice(60, 159),
+      settled,
+      ...all.slice(160, 200),
+    ];
+    const grown = groupFloatingBotBubbles(opened, later, "b90");
+    shows(grown, later);
+    const before = keysOf(opened);
+    const after = keysOf(grown);
+    for (const { id } of all.slice(50, 159)) expect(after.get(id)).toBe(before.get(id));
+    // Apart from the two that were the newest, whose place among the newest is taken.
+    expect(grown.filter((group) => opened.includes(group))).toEqual(opened.slice(0, -2));
+    expect(grown.at(0)?.atOnce).toBe(false);
+    expect(grown.at(-1)?.atOnce).toBe(true);
+    // A jump to an older message puts it in the page at once, and what was there stays.
+    const jumped = groupFloatingBotBubbles(grown, later, "b10");
+    expect(atOnce(jumped)).toEqual(expect.arrayContaining(["b10", ...atOnce(opened).slice(0, -1)]));
+
+    const filled = [...later.slice(0, 20), ...all.slice(20, 30), ...later.slice(20)];
+    const whole = groupFloatingBotBubbles(grown, filled, "b90");
+    shows(whole, filled);
+    for (const { id } of later) expect(keysOf(whole).get(id)).toBe(after.get(id));
+
+    const waiting = whole.flatMap(({ atOnce }, index) => (atOnce ? [] : [index]));
+    const order: number[] = [];
+    let turns: FloatingBotGroupTurns = new Map();
+    const stages = () => whole.map((group) => floatingBotGroupStage(group, turns));
+    while (stages().some((stage) => stage !== "built")) {
+      turns = takeFloatingBotGroupTurn(turns, whole, waiting[2]!);
+      if (stages().includes("hidden")) order.push(stages().indexOf("hidden"));
+    }
+    expect(order.slice(0, 3)).toEqual([waiting[2], waiting[3], waiting[1]]);
+    expect(order.toSorted((left, right) => left - right)).toEqual(waiting);
+  });
+
   it("carries completion timestamps on assistant replies and updates merged error timestamps", () => {
     const startedAt = DateTime.makeUnsafe("2026-12-18T12:00:00.000Z");
     const finishedAt = DateTime.makeUnsafe("2026-12-18T12:02:30.000Z");
@@ -516,7 +604,7 @@ describe("floatingBotTimeline", () => {
       ),
     ];
 
-    const bubbles = deriveFloatingBotBubbles({
+    const bubbles = deriveBubbles({
       visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
       optimisticMessages: [],
     });
