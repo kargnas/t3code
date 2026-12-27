@@ -35,6 +35,7 @@ import {
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
+import { sameData } from "./sameData.ts";
 import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 
@@ -138,6 +139,25 @@ const fileWriteRevisions = Atom.family((_key: string) => Atom.make(0).pipe(Atom.
 export const projectFileWriteRevision = (environmentId: EnvironmentId, cwd: string) =>
   fileWriteRevisions(JSON.stringify([environmentId, normalizeProjectPathForComparison(cwd)]));
 
+/**
+ * Reads a file and gives back `held` itself while the file has the same text. Clients read the
+ * bot's lists again after each of its runs, and each view parses a new object of 0.5 MB anew.
+ */
+const readFileUnlessHeld = (
+  input: EnvironmentRpcInput<typeof WS_METHODS.projectsReadFile>,
+  held: ProjectReadFileResult | undefined,
+) =>
+  request(
+    WS_METHODS.projectsReadFile,
+    held?.revision === undefined ? input : { ...input, ifRevision: held.revision },
+  ).pipe(
+    Effect.map(({ notModified, ...answer }): ProjectReadFileResult => {
+      if (held === undefined) return answer;
+      const file = notModified === true ? { ...answer, contents: held.contents } : answer;
+      return sameData(held, file) ? held : file;
+    }),
+  );
+
 export function createProjectEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   options: {
@@ -170,11 +190,13 @@ export function createProjectEnvironmentAtoms<R, E>(
         if (overlay?.saved && overlay.confirmingQuery === readFile(target))
           registry.set(atom, null);
       }),
-    execute: (input) =>
-      fileMetadata.seedAfterRead(request(WS_METHODS.projectsReadFile, input), (result, isCurrent) =>
-        result.exists === false
-          ? Effect.void
-          : fileMetadata.rememberFile(input.cwd, result, isCurrent),
+    execute: (input, _emit, previous) =>
+      fileMetadata.seedAfterRead(
+        readFileUnlessHeld(input, Option.getOrUndefined(previous)),
+        (result, isCurrent) =>
+          result.exists === false
+            ? Effect.void
+            : fileMetadata.rememberFile(input.cwd, result, isCurrent),
       ),
   });
   const projectConcurrency = {
