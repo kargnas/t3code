@@ -94,6 +94,7 @@ import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/mod
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import {
   useDeferredValue,
@@ -593,6 +594,15 @@ export function BotWorkContent(props: {
   const [expandedClosedTodoIds, setExpandedClosedTodoIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [openTexts, setOpenTexts] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleText = (rowKey: string) => {
+    setOpenTexts((current) => {
+      const next = new Set(current);
+      if (next.has(rowKey)) next.delete(rowKey);
+      else next.add(rowKey);
+      return next;
+    });
+  };
   const toggleExpandedClosedTodos = (id: string) => {
     setExpandedClosedTodoIds((current) => {
       const next = new Set(current);
@@ -706,7 +716,7 @@ export function BotWorkContent(props: {
     });
   };
 
-  // Every section's rows of a tab are children of that tab's one list, so a row that changes
+  // Every section's rows of a tab are items of that tab's one list, so a row that changes
   // section keeps its element and slides to its new place. Rows are opaque because on Android a
   // re-inserted row can start its slide a JS task after its siblings, so rows pass over rows.
   const reviewRows: ReactElement[] = [];
@@ -714,9 +724,9 @@ export function BotWorkContent(props: {
   const agentRows: ReactElement[] = [];
   const add = (rows: ReactElement[], key: string, child: ReactNode) =>
     rows.push(
-      <Animated.View key={key} layout={ROW_LAYOUT} className={surfaceClassName}>
+      <View key={key} className={surfaceClassName}>
         {child}
-      </Animated.View>,
+      </View>,
     );
   const addTreeAgent = (agent: Agent, showMachine: boolean, isLast: boolean) =>
     add(
@@ -907,6 +917,8 @@ export function BotWorkContent(props: {
           closedTime={closedTime}
           collapsed={isCollapsed}
           onToggle={onToggleRow}
+          textOpen={openTexts.has(`todo:${todo.id}`)}
+          onToggleText={() => toggleText(`todo:${todo.id}`)}
           canDelete={canOperateTodos}
           onDelete={
             canDeleteBotTodo(todo)
@@ -1203,9 +1215,7 @@ export function BotWorkContent(props: {
           className="flex-1 flex-row"
           style={[{ width: width * tabs.length }, pagerStyle]}
         >
-          <BotWorkPage shown={tab === "coding"} width={width}>
-            {agentRows}
-          </BotWorkPage>
+          <BotWorkList shown={tab === "coding"} width={width} rows={agentRows} />
           <BotQuestionsPage
             shown={tab === "questions"}
             width={width}
@@ -1230,6 +1240,8 @@ export function BotWorkContent(props: {
               onUndo: undoClose,
               onSwipeClose: handleSwipeCloseTodo,
               onToggle: toggleTodo,
+              openTexts,
+              onToggleText: toggleText,
               onToggleCompleted: toggleExpandedClosedTodos,
               onMention: handleMentionTodo,
               onDelete: (todo) => requestMobileBotTodoDelete({ botRef, todo, rawTodos }),
@@ -1284,17 +1296,18 @@ export function BotWorkContent(props: {
                   className="flex-1 flex-row"
                   style={[{ width: width * TODO_TAB_ORDER.length }, todoPagerStyle]}
                 >
-                  <BotWorkPage
+                  <BotWorkList
                     shown={tab === "todos" && todoTab === "review"}
                     width={width}
-                    stickyIndex={showsReview ? 0 : undefined}
+                    rows={reviewRows}
+                    stickyFirstRow={showsReview}
                     scrollRef={todoListRef}
-                  >
-                    {reviewRows}
-                  </BotWorkPage>
-                  <BotWorkPage shown={tab === "todos" && todoTab === "open"} width={width}>
-                    {openRows}
-                  </BotWorkPage>
+                  />
+                  <BotWorkList
+                    shown={tab === "todos" && todoTab === "open"}
+                    width={width}
+                    rows={openRows}
+                  />
                 </Animated.View>
               </View>
             </View>
@@ -1326,16 +1339,11 @@ function BotWorkPage({
   shown,
   width,
   footer,
-  stickyIndex,
-  scrollRef,
   children,
 }: {
   readonly shown: boolean;
   readonly width: number;
   readonly footer?: ReactNode;
-  /** The child that stays at the top while the rows under it scroll. */
-  readonly stickyIndex?: number | undefined;
-  readonly scrollRef?: RefObject<ScrollViewInstance | null>;
   readonly children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
@@ -1347,9 +1355,7 @@ function BotWorkPage({
       importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
     >
       <ScrollView
-        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
-        stickyHeaderIndices={stickyIndex === undefined ? undefined : [stickyIndex]}
         contentContainerStyle={{
           paddingHorizontal: horizontalPadding,
           paddingBottom: footer ? 16 : Math.max(insets.bottom, 16) + 8,
@@ -1371,6 +1377,53 @@ function BotWorkPage({
     </View>
   );
 }
+
+/** A page of many rows, of which only those near the screen are mounted. */
+function BotWorkList({
+  shown,
+  width,
+  rows,
+  stickyFirstRow = false,
+  scrollRef,
+}: {
+  readonly shown: boolean;
+  readonly width: number;
+  readonly rows: ReadonlyArray<ReactElement>;
+  /** Whether the first row stays at the top while the others scroll. */
+  readonly stickyFirstRow?: boolean;
+  readonly scrollRef?: RefObject<ScrollViewInstance | null>;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      style={{ width }}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
+    >
+      {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- the panel sits in the bot sheet, which draws its own header */}
+      <AnimatedLegendList
+        refScrollView={scrollRef}
+        data={rows}
+        keyExtractor={rowKeyOf}
+        renderItem={renderRow}
+        itemLayoutAnimation={ROW_LAYOUT}
+        estimatedItemSize={ESTIMATED_ROW_HEIGHT}
+        stickyHeaderIndices={stickyFirstRow ? STICKY_FIRST_ROW : undefined}
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          paddingHorizontal: pagePaddingOf(width),
+          paddingBottom: Math.max(insets.bottom, 16) + 8,
+        }}
+      />
+    </View>
+  );
+}
+
+const ESTIMATED_ROW_HEIGHT = 72;
+const STICKY_FIRST_ROW = [0];
+const rowKeyOf = (row: ReactElement) => String(row.key);
+const renderRow = ({ item }: { readonly item: ReactElement }) => item;
 
 function Note(props: { readonly children: string }) {
   return (
@@ -1537,6 +1590,8 @@ function TodoRow(props: {
   readonly closedTime: string | null;
   readonly collapsed: boolean | null;
   readonly onToggle: () => void;
+  readonly textOpen: boolean;
+  readonly onToggleText: () => void;
   readonly canDelete: boolean;
   readonly onDelete?: (() => void) | undefined;
   readonly canMention: boolean;
@@ -1550,6 +1605,7 @@ function TodoRow(props: {
     under,
     closedTime,
     collapsed,
+    textOpen,
     canDelete,
     onDelete,
     canMention,
@@ -1558,7 +1614,6 @@ function TodoRow(props: {
     onClose,
   } = props;
   const gt = useGT();
-  const [textOpen, setTextOpen] = useState(false);
   const [icon, tint] = todoIconOf(todo.status);
   const closed = isBotTodoClosed(todo.status);
   const autoClosedLabel = gt({
@@ -1669,7 +1724,7 @@ function TodoRow(props: {
         else if (nativeEvent.actionName === "delete" && canDelete) onDelete?.();
       }}
       hitSlop={closed ? { top: 4, bottom: 4 } : undefined}
-      onPress={() => setTextOpen(!textOpen)}
+      onPress={props.onToggleText}
       className={cn(
         "active:opacity-70",
         closed ? "-my-1.5 justify-center gap-0.5 py-1.5" : "min-h-[46px] gap-1 py-2.5",
