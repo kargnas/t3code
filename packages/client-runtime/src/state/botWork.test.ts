@@ -18,6 +18,7 @@ import {
   botAgentGroup,
   botAnswersAwaitRecord,
   botQuestionAnswer,
+  botQuestionAnswers,
   botQuestionDismissal,
   botQuestionDraftsAtom,
   botQuestionIgnoreErrorText,
@@ -26,6 +27,7 @@ import {
   botQuestionsByMessage,
   botQuestionsFileRevision,
   botQuestionsWaiting,
+  botSentQuestionDraftsAtom,
   botTaskAgent,
   botThreadAgent,
   botTodoCloseErrorsAtom,
@@ -1330,12 +1332,12 @@ it("locks a single decline across views, restores failed drafts and keeps other 
   const input = { registry, shell, pending, startTurn, messageId: MessageId.make("decline") };
   const decline = () =>
     sendBotQuestionAnswers({ ...input, batch: [{ question: first, declined: true }] });
-  const staleAnswers = botQuestionRows(pending, picks).answers;
+  const staleAnswers = botQuestionAnswers(pending, picks);
   const failed = decline();
   const locked = registry.get(drafts);
   expect(botQuestionRows([first], locked).visible).toEqual([]);
   expect(botQuestionsWaiting({ pending, closed: [] }, locked)).toBe(2);
-  expect(botQuestionRows(pending, locked).answers).toEqual(staleAnswers.slice(1));
+  expect(botQuestionAnswers(pending, locked)).toEqual(staleAnswers.slice(1));
   expect(await decline()).toBeNull();
   expect((await failed)?._tag).toBe("Failure");
   expect(registry.get(drafts)).toEqual(picks);
@@ -1365,7 +1367,9 @@ it("sends only the questions the owner answered and keeps the others open", asyn
   const startTurn = vi
     .fn<Parameters<typeof sendBotQuestionAnswers>[0]["startTurn"]>()
     .mockResolvedValue(AsyncResult.success({}));
-  const rows = () => botQuestionRows(pending, registry.get(drafts));
+  const sentDrafts = botSentQuestionDraftsAtom(environmentId);
+  const sentDraftsChanged = vi.fn();
+  registry.subscribe(sentDrafts, sentDraftsChanged);
   const send = () =>
     sendBotQuestionAnswers({
       registry,
@@ -1373,9 +1377,8 @@ it("sends only the questions the owner answered and keeps the others open", asyn
       pending,
       startTurn,
       messageId: MessageId.make("picks"),
-      batch: rows().answers,
+      batch: botQuestionAnswers(pending, registry.get(drafts)),
     });
-  expect(rows().answers).toEqual([]);
   await send();
   expect(startTurn).not.toHaveBeenCalled();
 
@@ -1386,6 +1389,8 @@ it("sends only the questions the owner answered and keeps the others open", asyn
       ["2", { custom: "at noon" }],
     ]),
   );
+  // Every card and the whole conversation read the sent drafts, so a typed key must not reach them.
+  expect(sentDraftsChanged).not.toHaveBeenCalled();
   await send();
   expect(startTurn).toHaveBeenCalledTimes(1);
   expect(startTurn.mock.lastCall?.[0].input.message.text).toBe(
@@ -1396,7 +1401,8 @@ it("sends only the questions the owner answered and keeps the others open", asyn
       '{"answers":[{"id":1,"answer":"morning"},{"id":2,"answer":"at noon"}]}',
     ].join("\n"),
   );
-  expect(rows().open).toEqual([pending[2]]);
+  expect(sentDraftsChanged).toHaveBeenCalled();
+  expect(botQuestionRows(pending, registry.get(sentDrafts)).open).toEqual([pending[2]]);
   registry.dispose();
 });
 
@@ -1459,8 +1465,8 @@ describe("createBotQuestionIgnore", () => {
       visible: [kept],
       open: [kept],
       sent: [],
-      answers: [{ question: kept, answer: "night" }],
     });
+    expect(botQuestionAnswers(pending, drafts())).toEqual([{ question: kept, answer: "night" }]);
     expect(waiting()).toBe(1);
     // The server announces its change, so the list is not read again at each step of the bot.
     expect(botAnswersAwaitRecord({ pending, closed: [] }, drafts())).toBe(false);
