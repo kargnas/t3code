@@ -11,8 +11,26 @@
   initial-value: 0px;
 }
 
-/* FloatingBotFeed moves its fade stops as it scrolls. The masks built from them are read where
-   they are set, so none inherits: each move would otherwise restyle every message. */
+/* FloatingBotFeed sets these on its scroller as it scrolls and as its dock grows. They are read
+   there, so none inherits: each change would otherwise restyle every message. */
+@property --floating-bot-feed-scrollbar {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --floating-bot-feed-dock-inset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --floating-bot-feed-dock-filter {
+  syntax: "*";
+  inherits: false;
+}
+@property --floating-bot-feed-start-filter {
+  syntax: "*";
+  inherits: false;
+}
 @property --floating-bot-fade-in-start {
   syntax: "<length>";
   inherits: false;
@@ -3369,6 +3387,7 @@ html[data-floating-bot-window="true"] body {
    the app's scrollbar rules. Firefox has no ::-webkit-scrollbar, so it gets the thin standard
    one, also shown on hover. */
 .floating-bot-feed:not([data-pane])::-webkit-scrollbar-track {
+  --floating-bot-feed-dock-inset: inherit;
   margin-top: 26px;
   margin-bottom: calc(var(--floating-bot-feed-overscan) + var(--floating-bot-feed-dock-inset));
 }
