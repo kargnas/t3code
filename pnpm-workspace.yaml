@@ -361,6 +361,9 @@ patchedDependencies:
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
   # The SDK spawns the CLI itself. The hook reports that process, so an agent scope can hold and reap it.
   "@microsoft/copilot-sdk@2.0.16": patches/@microsoft__copilot-sdk@2.0.16.patch
+  # A non-modal dialog, as the bot pane is, rewrites the tab order of everything in it whenever the focus
+  # crosses its edge. Our patch keeps that from reading the style of each element's ancestors.
+  "@base-ui/react@1.9.0": patches/@base-ui__react@1.9.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
