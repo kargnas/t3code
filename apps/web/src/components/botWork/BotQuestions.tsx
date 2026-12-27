@@ -4,6 +4,7 @@ import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-
 import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
+  botListRevision,
   botQuestionAnswers,
   botQuestionAnswersSendingAtom,
   botQuestionDismissal,
@@ -13,7 +14,6 @@ import {
   botQuestionKey,
   botQuestionRows,
   botQuestionsByMessage,
-  botQuestionsFileRevision,
   botQuestionsWaiting,
   botSentQuestionDraftsAtom,
   botTodoFileRevisionAtom,
@@ -152,7 +152,7 @@ function useBotQuestionGroups(botRef: ScopedThreadRef | null) {
   const file = useBotFolderFile(
     environmentId,
     BOT_QUESTIONS_FILE,
-    botQuestionsFileRevision(runEndedAt, steps, changed),
+    botListRevision(runEndedAt, steps, changed),
   );
   const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
   const awaits = botAnswersAwaitRecord(groups, sentDrafts);

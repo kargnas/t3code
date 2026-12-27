@@ -5,6 +5,7 @@ import { orderBotQuestionsForTimeline } from "@t3tools/client-runtime/state/bot-
 import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
+  botListRevision,
   botQuestionAnswers,
   botQuestionAnswersSendingAtom,
   botQuestionDismissal,
@@ -14,7 +15,6 @@ import {
   botQuestionKey,
   botQuestionRows,
   botQuestionsByMessage,
-  botQuestionsFileRevision,
   botQuestionsWaiting,
   botSentQuestionDraftsAtom,
   botTodoFileRevisionAtom,
@@ -114,7 +114,7 @@ export function useBotFolderFile(
   } else if (runEndedAt !== null && runEndedAt !== revisionState.revision) {
     setRevisionState({ environmentId, revision: runEndedAt });
   }
-  const revision = botQuestionsFileRevision(
+  const revision = botListRevision(
     revisionState.environmentId === environmentId ? revisionState.revision : runEndedAt,
     steps ?? null,
     changed ?? null,

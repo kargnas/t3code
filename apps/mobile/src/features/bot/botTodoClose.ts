@@ -22,6 +22,7 @@ import { useContext, useEffect } from "react";
 import { AppState } from "react-native";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { botQuestionIgnore } from "../../state/bot";
 import { projectEnvironment } from "../../state/projects";
 import {
   getComposerDraftSnapshot,
@@ -61,7 +62,8 @@ function botTodoCloserFor(registry: AtomRegistry.AtomRegistry) {
 /** The bot's to-do list, with this device's changes that its file does not have yet. */
 export function useBotTodos(environmentId: EnvironmentId, botShell: EnvironmentThreadShell | null) {
   const registry = useContext(RegistryContext);
-  const todoFile = useBotFolderFile(environmentId, botShell, BOT_TODO_FILE);
+  const changed = useAtomValue(botQuestionIgnore.changedAtom(environmentId));
+  const todoFile = useBotFolderFile(environmentId, botShell, BOT_TODO_FILE, null, changed);
   const file = todoFile.data;
   const rawTodos = file === null || file.exists === false ? null : botTodoTreeOf(file.contents);
   const deletedIds = useAtomValue(botTodoPendingDeletesAtom(environmentId));

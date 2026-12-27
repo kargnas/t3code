@@ -3,6 +3,7 @@ import {
   BOT_TODO_FILE,
   appendBotTodoMention,
   applyPendingBotTodoChanges,
+  botListRevision,
   botTodoCloseErrorsAtom,
   botTodoHeldClosesAtom,
   botTodoPendingClosesAtom,
@@ -20,6 +21,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useContext, useEffect } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { botQuestionIgnore } from "../../state/bot";
 import { useQuietThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useBotFileRevision, useBotFolderFile } from "./BotQuestions";
@@ -54,8 +56,13 @@ function botTodoCloserFor(registry: AtomRegistry.AtomRegistry) {
 export function useBotTodos(botRef: ScopedThreadRef) {
   const registry = useContext(RegistryContext);
   const botShell = useQuietThreadShell(botRef);
-  const revision = useBotFileRevision(botShell);
-  const todoFile = useBotFolderFile(botRef.environmentId, BOT_TODO_FILE, revision);
+  const runEndedAt = useBotFileRevision(botShell);
+  const changed = useAtomValue(botQuestionIgnore.changedAtom(botRef.environmentId));
+  const todoFile = useBotFolderFile(
+    botRef.environmentId,
+    BOT_TODO_FILE,
+    botListRevision(runEndedAt, null, changed),
+  );
   const file = todoFile.data;
   const rawTodos = file === null || file.exists === false ? null : botTodoTreeOf(file.contents);
   const deletedIds = useAtomValue(botTodoPendingDeletesAtom(botRef.environmentId));
