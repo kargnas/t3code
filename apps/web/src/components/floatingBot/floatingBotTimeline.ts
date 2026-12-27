@@ -292,18 +292,22 @@ export function deriveFloatingBotBubbles(input: {
 export interface FloatingBotBubbleGroup {
   readonly key: number;
   readonly bubbles: ReadonlyArray<FloatingBotBubble>;
-  /** False while the group only holds its bubbles' place in the page. */
-  readonly built: boolean;
+  /**
+   * An `empty` group only holds its bubbles' place in the page. Its rows are `hidden` for a turn
+   * before it is `built`: controls in them ask for their style and size as they mount, and the
+   * browser would lay out the whole group to answer.
+   */
+  readonly stage: "empty" | "hidden" | "built";
 }
 
 const BUBBLES_PER_GROUP = 8;
-/** Always built and laid out: 17 bubbles or more, because the last group can hold a single one. */
-export const NEWEST_FLOATING_BOT_GROUPS = 3;
+/** Always built and laid out: 9 bubbles or more, because the last group can hold a single one. */
+export const NEWEST_FLOATING_BOT_GROUPS = 2;
 
 /**
  * Groups the conversation's bubbles. A bubble stays in the group it was first put in while others
  * arrive at either end: in another group its row would be built again. Groups older than the newest
- * start unbuilt, except those around `openingBubbleId` when the conversation first shows.
+ * start empty, except those around `openingBubbleId` when the conversation first shows.
  */
 export function groupFloatingBotBubbles(
   previous: ReadonlyArray<FloatingBotBubbleGroup>,
@@ -340,32 +344,34 @@ export function groupFloatingBotBubbles(
       : groups.findIndex((group) => group.bubbles.some(({ id }) => id === openingBubbleId));
   const next = groups.map((group, index): FloatingBotBubbleGroup => {
     const before = known.get(group.key);
-    const built =
-      before?.built === true ||
+    const inSight =
       index >= groups.length - NEWEST_FLOATING_BOT_GROUPS ||
       (openingIndex >= 0 && Math.abs(index - openingIndex) <= 1);
+    const stage = inSight ? "built" : (before?.stage ?? "empty");
     return before !== undefined &&
-      before.built === built &&
+      before.stage === stage &&
       before.bubbles.length === group.bubbles.length &&
       before.bubbles.every((bubble, at) => bubble === group.bubbles[at])
       ? before
-      : { ...group, built };
+      : { ...group, stage };
   });
   return next.length === previous.length && next.every((group, index) => group === previous[index])
     ? previous
     : next;
 }
 
-/** Builds the newest group that is not built yet, or every one. */
+/** Shows the group hidden by the last turn and hides the rows of the next newest, or builds every one. */
 export function buildFloatingBotGroups(
   groups: ReadonlyArray<FloatingBotBubbleGroup>,
   every: boolean,
 ): ReadonlyArray<FloatingBotBubbleGroup> {
-  const newest = groups.findLastIndex((group) => !group.built);
-  if (newest < 0) return groups;
-  return groups.map((group, index) =>
-    group.built || (!every && index !== newest) ? group : { ...group, built: true },
-  );
+  if (groups.every(({ stage }) => stage === "built")) return groups;
+  const next = groups.findLastIndex(({ stage }) => stage === "empty");
+  return groups.map((group, index): FloatingBotBubbleGroup => {
+    if (group.stage === "built") return group;
+    if (every || group.stage === "hidden") return { ...group, stage: "built" };
+    return index === next ? { ...group, stage: "hidden" } : group;
+  });
 }
 
 /**

@@ -516,14 +516,14 @@ describe("floatingBotTimeline", () => {
 
     const opened = groupFloatingBotBubbles([], all.slice(50, 160), "b90");
     shows(opened, all.slice(50, 160));
-    const built = (id: string) =>
-      opened.find((group) => group.bubbles.some((bubble) => bubble.id === id))?.built;
-    expect(["b50", "b90", "b125", "b143", "b159"].map(built)).toEqual([
-      false,
-      true,
-      false,
-      true,
-      true,
+    const stageOf = (id: string) =>
+      opened.find((group) => group.bubbles.some((bubble) => bubble.id === id))?.stage;
+    expect(["b50", "b90", "b125", "b150", "b159"].map(stageOf)).toEqual([
+      "empty",
+      "built",
+      "empty",
+      "built",
+      "built",
     ]);
     expect(groupFloatingBotBubbles(opened, all.slice(50, 160), "b60")).toBe(opened);
 
@@ -542,21 +542,26 @@ describe("floatingBotTimeline", () => {
     const after = keysOf(grown);
     for (const { id } of all.slice(50, 159)) expect(after.get(id)).toBe(before.get(id));
     expect(grown.filter((group) => opened.includes(group))).toEqual(opened.slice(0, -1));
-    expect(grown.at(0)?.built).toBe(false);
-    expect(grown.at(-1)?.built).toBe(true);
+    expect(grown.at(0)?.stage).toBe("empty");
+    expect(grown.at(-1)?.stage).toBe("built");
 
     const filled = [...later.slice(0, 20), ...all.slice(20, 30), ...later.slice(20)];
     const whole = groupFloatingBotBubbles(grown, filled);
     shows(whole, filled);
     for (const { id } of later) expect(keysOf(whole).get(id)).toBe(after.get(id));
 
-    const newestUnbuilt = whole.findLastIndex(({ built }) => !built);
-    const next = buildFloatingBotGroups(whole, false);
-    expect(next.filter((group, index) => group !== whole[index])).toEqual([
-      { ...whole[newestUnbuilt], built: true },
+    const emptyGroups = whole.filter(({ stage }) => stage === "empty");
+    const hidden = buildFloatingBotGroups(whole, false);
+    expect(hidden.filter((group, index) => group !== whole[index])).toEqual([
+      { ...emptyGroups.at(-1), stage: "hidden" },
     ]);
-    const complete = buildFloatingBotGroups(next, true);
-    expect(complete.every((group) => group.built)).toBe(true);
+    const shown = buildFloatingBotGroups(hidden, false);
+    expect(shown.filter((group, index) => group !== hidden[index])).toEqual([
+      { ...emptyGroups.at(-2), stage: "hidden" },
+      { ...emptyGroups.at(-1), stage: "built" },
+    ]);
+    const complete = buildFloatingBotGroups(shown, true);
+    expect(complete.every(({ stage }) => stage === "built")).toBe(true);
     expect(buildFloatingBotGroups(complete, false)).toBe(complete);
   });
 

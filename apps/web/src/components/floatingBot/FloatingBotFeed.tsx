@@ -1160,7 +1160,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   if (groups !== knownGroups) setGroups(groups);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the older rows in the page between frames, once the ones the reader sees are drawn
   useEffect(() => {
-    if (groups.every((group) => group.built)) return;
+    if (groups.every(({ stage }) => stage === "built")) return;
     startTransition(() => setGroups((known) => buildFloatingBotGroups(known, false)));
   }, [groups]);
   return groups.map((group, index) => (
@@ -1179,7 +1179,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
 });
 
 const FloatingBotFeedGroup = memo(function FloatingBotFeedGroup({
-  group: { bubbles, built },
+  group: { bubbles, stage },
   newest,
   questionsByMessage,
   pendingQuestions,
@@ -1237,7 +1237,11 @@ const FloatingBotFeedGroup = memo(function FloatingBotFeedGroup({
       <div
         key={bubble.id}
         data-floating-bot-feed-row={bubble.id}
-        className={cn("flex shrink-0 flex-col empty:hidden", pane ? "gap-3" : "gap-1.5")}
+        className={cn(
+          "flex shrink-0 flex-col empty:hidden",
+          pane ? "gap-3" : "gap-1.5",
+          stage === "hidden" && "hidden",
+        )}
       >
         {bubbleDeliveryStatus === null ? (
           row
@@ -1276,10 +1280,10 @@ const FloatingBotFeedGroup = memo(function FloatingBotFeedGroup({
       )}
       style={{
         containIntrinsicBlockSize: `auto ${standInHeight}`,
-        height: built ? undefined : standInHeight,
+        height: stage === "built" ? undefined : standInHeight,
       }}
     >
-      {built ? bubbles.map(renderRow) : null}
+      {stage === "empty" ? null : bubbles.map(renderRow)}
     </div>
   );
 });

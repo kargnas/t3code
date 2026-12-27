@@ -1193,7 +1193,7 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
       ...registry.get(visibleItemsAtom),
     ]);
     const line = page.getByText("Line 100", { exact: true });
-    await expect.element(line).toBeInTheDocument();
+    await expect.element(line).toBeVisible();
     line.element().scrollIntoView();
     getScroller().dispatchEvent(new Event("scroll"));
     const lineTop = () =>
