@@ -204,6 +204,7 @@ function makeWorkStepFilter() {
     return (
       patch !== null &&
       Object.keys(patch).every((field) => WORK_STEP_FIELDS.has(field)) &&
+      previous.itemCount > 0 === thread.itemCount > 0 &&
       previous.visibleItemCount > 0 === thread.visibleItemCount > 0
     );
   };

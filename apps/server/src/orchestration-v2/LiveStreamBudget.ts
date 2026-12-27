@@ -424,9 +424,10 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
         Effect.raceFirst(budget.failed),
         Effect.exit,
         Effect.flatMap((exit) =>
-          Exit.isFailure(exit)
-            ? Queue.failCause(ready, exit.cause)
-            : mutex.withPermit(announce).pipe(Effect.andThen(Queue.end(ready))),
+          Effect.andThen(
+            mutex.withPermit(announce),
+            Exit.isFailure(exit) ? Queue.failCause(ready, exit.cause) : Queue.end(ready),
+          ),
         ),
         Effect.forkScoped({ startImmediately: true }),
       );
