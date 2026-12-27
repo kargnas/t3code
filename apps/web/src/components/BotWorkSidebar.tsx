@@ -82,7 +82,7 @@ import {
   PanelRightIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useDeferredValue, useState, type ComponentProps, type ReactNode } from "react";
+import { startTransition, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { create } from "zustand";
 
 import { jumpToBotMessage } from "../botMessageJump";
@@ -863,8 +863,13 @@ function BoardTab({
   readonly onWheel?: ComponentProps<"div">["onWheel"];
   readonly children: ReactNode;
 }) {
-  // The tab in sight is built first.
-  const built = useDeferredValue(true, shown);
+  // The board's frame is drawn first, then the tab in sight is built, and then the others.
+  const [turn, setTurn] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- what is built so far is drawn before the next tabs are
+  useEffect(() => {
+    if (turn < 2) startTransition(() => setTurn(turn + 1));
+  }, [turn]);
+  const built = turn > (shown ? 0 : 1);
   return (
     <div
       aria-hidden={!shown}

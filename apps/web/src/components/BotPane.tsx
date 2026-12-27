@@ -26,6 +26,7 @@ import {
 import { ComposerHandleContext } from "../composerHandleContext";
 import { isElectron } from "../env";
 import { openFloatingBot } from "../floatingBotStore";
+import { CLOSED_PANEL_CLASS_NAME } from "../hooks/usePrebuiltPanel";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -156,17 +157,26 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const popupRef = useRef<HTMLDivElement>(null);
   // After its first open the pane keeps its chat, so opening it again shows the conversation
   // instead of building the whole chat in the press's frame. Closed, the chat is a hidden thread;
-  // the rest of the pane, cheap to build and with menus and polls of its own, leaves.
+  // the rest of the pane, with menus and polls of its own, leaves.
   const [presence, setPresence] = useState<"never" | "shown" | "hidden">("never");
   if (open && presence !== "shown") setPresence("shown");
   const shown = presence === "shown";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the search visits the whole chat, so it waits until the frame that closed the pane is drawn
+  useEffect(() => {
+    if (presence !== "hidden" || container === null) return;
+    const timer = window.setTimeout(() => {
+      if (!keepsChat(container, popupRef.current)) setPresence("never");
+    });
+    return () => window.clearTimeout(timer);
+  }, [presence, container]);
   return (
     <>
       <div
         ref={setContainer}
-        hidden={!shown}
-        inert={!shown}
-        className="absolute inset-0 z-(--z-sheet) overflow-clip"
+        className={cn(
+          "absolute inset-0 z-(--z-sheet) overflow-clip",
+          !shown && CLOSED_PANEL_CLASS_NAME,
+        )}
       />
       {container === null ? null : (
         <DialogPrimitive.Root
@@ -177,7 +187,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           onOpenChangeComplete={(nextOpen) => {
             if (nextOpen) return;
             clearSelectionWithin(container);
-            setPresence(keepsChat(container, popupRef.current) ? "hidden" : "never");
+            setPresence("hidden");
           }}
           onOpenChange={(nextOpen, eventDetails) => {
             if (nextOpen) return;
@@ -206,6 +216,8 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
             <DialogPrimitive.Popup
               ref={popupRef}
               initialFocus={popupRef}
+              // Closed, the container skips the pane, which this way keeps its styles and layout.
+              hidden={false}
               // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
               data-slot="sheet-popup"
               data-bot-pane-bridge={besideSidebar || undefined}

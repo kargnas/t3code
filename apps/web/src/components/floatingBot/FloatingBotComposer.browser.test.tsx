@@ -56,6 +56,7 @@ import {
 import type { ChatMessage } from "~/types";
 import { render, stubGlobal } from "../../../test/render";
 import { BotCleanFeed } from "../chat/BotCleanFeed";
+import { HiddenThreadContext } from "../chat/backgroundThread";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { FloatingBotHost } from "../FloatingBotHost";
 import { FloatingBotComposer } from "./FloatingBotComposer";
@@ -1229,7 +1230,7 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
   }
 });
 
-it("keeps BotCleanFeed scroll position when sending or queueing while scrolled up, and follows when at bottom", async () => {
+it("keeps BotCleanFeed scroll position when sending or queueing while scrolled up, follows when at bottom, and opens a closed pane on the newest message", async () => {
   const envId = EnvironmentId.make("env-bot-clean-feed-scroll-test");
   const threadId = botThreadId(envId);
   const threadRef = scopeThreadRef(envId, threadId);
@@ -1264,51 +1265,57 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
   const listRef = { current: null };
   const makeCleanFeedElement = (
     optimisticMessages: ReadonlyArray<ChatMessage>,
-    options: { readonly isWorking?: boolean; readonly queuedText?: string } = {},
+    options: {
+      readonly isWorking?: boolean;
+      readonly queuedText?: string;
+      readonly closed?: boolean;
+    } = {},
   ) => (
     <RegistryContext value={registry}>
-      <div className="flex h-80 w-96 flex-col">
-        <BotCleanFeed
-          threadDetailRef={threadRef}
-          entriesInput={{
-            optimisticMessages,
-          }}
-          draftEntries={null}
-          activeThreadKey={threadKey}
-          syncing={false}
-          detailLoading={false}
-          isWorking={options.isWorking ?? false}
-          listRef={listRef}
-          latestRun={null}
-          turnDiffSummaries={[]}
-          routeThreadKey={threadKey}
-          onOpenThread={noop}
-          supportsConversationRollback={false}
-          onRevertToTurnCount={noop}
-          isRevertingCheckpoint={false}
-          onImageExpand={noop}
-          activeThreadEnvironmentId={envId}
-          markdownCwd={undefined}
-          resolvedTheme="light"
-          timestampFormat="24-hour"
-          workspaceRoot={undefined}
-          runs={[]}
-          anchorMessageId={null}
-          onAnchorReady={noop}
-          onAnchorSizeChanged={noop}
-          contentInsetEndAdjustment={64}
-          onIsAtEndChange={noop}
-          liveFollowEnabled
-          emptyPlaceholderInset={64}
-          footer={
-            options.queuedText === undefined ? null : (
-              <div data-testid="queued-turn" className="py-4">
-                {options.queuedText}
-              </div>
-            )
-          }
-        />
-      </div>
+      <HiddenThreadContext value={options.closed === true}>
+        <div className="flex h-80 w-96 flex-col">
+          <BotCleanFeed
+            threadDetailRef={threadRef}
+            entriesInput={{
+              optimisticMessages,
+            }}
+            draftEntries={null}
+            activeThreadKey={threadKey}
+            syncing={false}
+            detailLoading={false}
+            isWorking={options.isWorking ?? false}
+            listRef={listRef}
+            latestRun={null}
+            turnDiffSummaries={[]}
+            routeThreadKey={threadKey}
+            onOpenThread={noop}
+            supportsConversationRollback={false}
+            onRevertToTurnCount={noop}
+            isRevertingCheckpoint={false}
+            onImageExpand={noop}
+            activeThreadEnvironmentId={envId}
+            markdownCwd={undefined}
+            resolvedTheme="light"
+            timestampFormat="24-hour"
+            workspaceRoot={undefined}
+            runs={[]}
+            anchorMessageId={null}
+            onAnchorReady={noop}
+            onAnchorSizeChanged={noop}
+            contentInsetEndAdjustment={64}
+            onIsAtEndChange={noop}
+            liveFollowEnabled
+            emptyPlaceholderInset={64}
+            footer={
+              options.queuedText === undefined ? null : (
+                <div data-testid="queued-turn" className="py-4">
+                  {options.queuedText}
+                </div>
+              )
+            }
+          />
+        </div>
+      </HiddenThreadContext>
     </RegistryContext>
   );
 
@@ -1409,6 +1416,15 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
       ).toBeLessThanOrEqual(2);
     });
+
+    scrollFeedTo(scroller, 40);
+    await expect.element(latestButton).toBeVisible();
+    await screen.rerender(makeCleanFeedElement([sentWhileUp, sentAtBottom], { closed: true }));
+    await screen.rerender(makeCleanFeedElement([sentWhileUp, sentAtBottom]));
+    await expect.element(latestButton).not.toBeInTheDocument();
+    expect(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight).toBeLessThanOrEqual(
+      2,
+    );
   } finally {
     await stack.disposeAsync();
   }
