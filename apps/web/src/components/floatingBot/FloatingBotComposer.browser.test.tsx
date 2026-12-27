@@ -1039,6 +1039,25 @@ function FloatingBotScrollHarness({
   );
 }
 
+/** The conversation's rows, and every value read from them. */
+function provideTimelineRows(
+  stack: Pick<DisposableStack, "use">,
+  rows: Atom.Atom<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>,
+) {
+  const valueOf = Atom.family(
+    (select: (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => unknown) =>
+      Atom.make((get) => select(get(rows))),
+  );
+  stack.use(
+    vi.spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom").mockReturnValue(rows),
+  );
+  stack.use(
+    vi
+      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsValueAtom")
+      .mockImplementation((_ref, select) => valueOf(select) as never),
+  );
+}
+
 function scrollFeedTo(scroller: HTMLElement, top: number) {
   scroller.scrollTop = top;
   scroller.dispatchEvent(new Event("scroll"));
@@ -1063,11 +1082,7 @@ it("keeps floating bot scroll position when sending and streaming while scrolled
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(
     vi
@@ -1249,11 +1264,7 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
   stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
@@ -1500,11 +1511,7 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(
     vi
@@ -1658,9 +1665,8 @@ it("uses the narrow bot column for a long reply with a thread link in a wide win
     makeBotReplyRow(BOT_THREAD_REF, "linked", 3, reply, false),
     makeBotReplyRow(BOT_THREAD_REF, "short", 4, "OK", true),
   ];
-  using _items = vi
-    .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-    .mockReturnValue(Atom.make(rows));
+  using stack = new DisposableStack();
+  provideTimelineRows(stack, Atom.make(rows));
   using _shell = vi
     .spyOn(environmentThreadShells, "quietThreadShellAtom")
     .mockReturnValue(Atom.make(makeBotShell({ title: "[Bot] Sample thread" })));
@@ -1950,11 +1956,7 @@ it("keeps emotion dot buttons out of bot bubble body width while preserving insp
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
   stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
@@ -2148,11 +2150,7 @@ it("dims only the conversation history when the desktop floating bot loses focus
   stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
   stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
-  stack.use(
-    vi
-      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
-      .mockReturnValue(visibleItemsAtom),
-  );
+  provideTimelineRows(stack, visibleItemsAtom);
   stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
   stack.use(
     vi

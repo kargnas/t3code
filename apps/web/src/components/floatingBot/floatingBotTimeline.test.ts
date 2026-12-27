@@ -18,6 +18,7 @@ import {
   groupFloatingBotBubbles,
   heldLocalImagePreviews,
   resolveFloatingBotDeliveryStatusBubbleId,
+  selectFloatingBotRows,
   shouldAutoLoadEarlierFloatingBotHistory,
 } from "./floatingBotTimeline";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
@@ -138,8 +139,18 @@ function providerError(
   };
 }
 
+/** As the feed does: from the rows it selects, which have to give the same bubbles as every row. */
+function deriveBubbles(input: Parameters<typeof deriveFloatingBotBubbles>[0]) {
+  const bubbles = deriveFloatingBotBubbles({
+    ...input,
+    visibleTurnItems: selectFloatingBotRows(input.visibleTurnItems),
+  });
+  expect(bubbles).toEqual(deriveFloatingBotBubbles(input));
+  return bubbles;
+}
+
 function bubblesOf(items: ReadonlyArray<OrchestrationV2TurnItem>) {
-  return deriveFloatingBotBubbles({
+  return deriveBubbles({
     visibleTurnItems: items.map((item, index) => makeProjectedRow(item, index + 1)),
     optimisticMessages: [],
   }).map((bubble) =>
@@ -174,7 +185,7 @@ describe("floatingBotTimeline", () => {
     ] satisfies OrchestrationV2TurnItem[];
 
     const visibleTurnItems = rows.map((item, index) => makeProjectedRow(item, index + 1));
-    const bubbles = deriveFloatingBotBubbles({
+    const bubbles = deriveBubbles({
       visibleTurnItems,
       optimisticMessages: [
         { id: "m-u1", text: "mbp4 배포됐어?", attachments: [], createdAt: "2026-12-18T12:00:00Z" },
@@ -199,8 +210,11 @@ describe("floatingBotTimeline", () => {
       { kind: "user", messageId: "m-pending", pending: true },
     ]);
     // The feed's rows re-render when their bubble does, and an answer updates the items many times.
-    const updated = deriveFloatingBotBubbles({ visibleTurnItems, optimisticMessages: [] });
+    const updated = deriveBubbles({ visibleTurnItems, optimisticMessages: [] });
     updated.forEach((bubble, index) => expect(bubble).toBe(bubbles[index]));
+    const steps = visibleTurnItems.filter(({ item }) => item.type === "command_execution");
+    expect(steps).toHaveLength(1);
+    expect(selectFloatingBotRows(steps)).toEqual([]);
   });
 
   it("hides plain assistant text even after completed runs and shows only send_message replies", () => {
@@ -265,7 +279,7 @@ describe("floatingBotTimeline", () => {
     ];
 
     expect(
-      deriveFloatingBotBubbles({
+      deriveBubbles({
         visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
         optimisticMessages: [],
       }),
@@ -310,7 +324,7 @@ describe("floatingBotTimeline", () => {
     ];
 
     expect(
-      deriveFloatingBotBubbles({
+      deriveBubbles({
         visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
         optimisticMessages: [],
       }),
@@ -343,7 +357,7 @@ describe("floatingBotTimeline", () => {
     );
     const [before, after, diff] = records.map(formatComposerContextReference);
     const text = `Compare ${before} with ${after}, then check ${diff} too.`;
-    const [bubble] = deriveFloatingBotBubbles({
+    const [bubble] = deriveBubbles({
       visibleTurnItems: [
         makeProjectedRow(
           {
@@ -452,7 +466,7 @@ describe("floatingBotTimeline", () => {
       makeProjectedRow(sendMessage(baseFields("s2", 5, { runId: run2 }), "Deployed.", true), 4),
       makeProjectedRow(assistantMessage(baseFields("a2", 6, { runId: run2 }), "Sent."), 5),
     ];
-    const bubbles = deriveFloatingBotBubbles({
+    const bubbles = deriveBubbles({
       visibleTurnItems,
       optimisticMessages: [],
     });
@@ -591,7 +605,7 @@ describe("floatingBotTimeline", () => {
       ),
     ];
 
-    const bubbles = deriveFloatingBotBubbles({
+    const bubbles = deriveBubbles({
       visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
       optimisticMessages: [],
     });

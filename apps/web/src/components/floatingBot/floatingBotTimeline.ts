@@ -133,6 +133,28 @@ function messageBubble(item: OrchestrationV2TurnItem, make: () => MessageBubble)
   return bubble;
 }
 
+/** The rows `deriveFloatingBotBubbles` reads. A step of the bot's work leaves them as they are. */
+export function selectFloatingBotRows(
+  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
+  return rows.filter(({ item }) => {
+    switch (item.type) {
+      case "user_message":
+      case "proposed_plan":
+      case "error":
+        return true;
+      case "assistant_message":
+        return !item.streaming;
+      case "dynamic_tool":
+        return item.status === "completed" && sentMessageFromToolItem(item) !== undefined;
+      case "user_input_request":
+        return item.questionAnswer !== undefined;
+      default:
+        return false;
+    }
+  });
+}
+
 /**
  * What the floating bot shows of a conversation: what the user wrote, what the bot sent them, and
  * a light row for each scheduled prompt. The bot's other text and its tool calls stay out; the

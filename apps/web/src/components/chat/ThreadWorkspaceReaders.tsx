@@ -4,10 +4,9 @@ import {
   type ThreadWorkspace,
   useThreadFilesMutationId,
   useThreadWorkspaceRevision,
-  useWorkspaceMutationId,
 } from "../../hooks/useWorkspaceRevision";
 import { FilePreviewDialogHost } from "../files/FilePreviewDialog";
-import { WorkspaceMutationIdContext } from "./ChatMarkdownMedia";
+import { WorkspaceThreadContext } from "./ChatMarkdownMedia";
 import { RightPanelSurfaceContent } from "./RightPanelSurfaceContent";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
 
@@ -19,9 +18,9 @@ export function ThreadWorkspaceMutationIdProvider(props: {
   readonly children: ReactNode;
 }) {
   return (
-    <WorkspaceMutationIdContext value={useWorkspaceMutationId(props.workspace.detailRef)}>
+    <WorkspaceThreadContext value={props.workspace.detailRef}>
       {props.children}
-    </WorkspaceMutationIdContext>
+    </WorkspaceThreadContext>
   );
 }
 

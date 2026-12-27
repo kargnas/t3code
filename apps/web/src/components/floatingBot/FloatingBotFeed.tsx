@@ -60,6 +60,7 @@ import {
   useQuietThreadShellSelector,
   useThreadHistory,
   useTimelineVisibleTurnItems,
+  useTimelineVisibleTurnItemsValue,
 } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -111,6 +112,7 @@ import {
   heldLocalImagePreviews,
   NEWEST_FLOATING_BOT_GROUPS,
   resolveFloatingBotDeliveryStatusBubbleId,
+  selectFloatingBotRows,
   shouldAutoLoadEarlierFloatingBotHistory,
   type FloatingBotBubble,
   type FloatingBotBubbleGroup,
@@ -272,7 +274,7 @@ function useFloatingBotBubbles({
   readonly pane: boolean;
 }): ReadonlyArray<FloatingBotBubble> {
   const m = useMessages();
-  const visibleTurnItems = useTimelineVisibleTurnItems(threadRef);
+  const visibleTurnItems = useTimelineVisibleTurnItemsValue(threadRef, selectFloatingBotRows);
   const bubbles = deriveFloatingBotBubbles({ visibleTurnItems, optimisticMessages, resolve: m });
   return pane ? bubbles.filter((bubble) => bubble.kind !== "automation") : bubbles;
 }
@@ -1218,7 +1220,7 @@ const FloatingBotFeedGroup = memo(function FloatingBotFeedGroup({
       bubble.kind === "assistant" &&
       bubble.messageId === undefined &&
       bubble.botMessage?.final === true;
-    const questions = bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
+    const questions = bubble.kind === "assistant" ? questionsByMessage[bubble.id] : undefined;
     const bubbleDeliveryStatus = bubble.id === deliveryStatusBubbleId ? deliveryStatus : null;
     const row = (
       <FloatingBotBubbleRow
