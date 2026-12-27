@@ -844,7 +844,10 @@ function BotWorkBoard({
   );
 }
 
-/** One tab's list. All tabs stay mounted, so each keeps its scroll and its open sections. */
+/**
+ * One tab's list. All tabs stay mounted, so each keeps its scroll and its open sections. The others
+ * are skipped with their styles and layout kept, once the tabs have slid; see usePrebuiltPanel.
+ */
 function BoardTab({
   shown,
   fade = true,
@@ -860,7 +863,13 @@ function BoardTab({
   readonly children: ReactNode;
 }) {
   return (
-    <div inert={!shown} className="flex h-full w-1/4 flex-col">
+    <div
+      aria-hidden={!shown}
+      className={cn(
+        "flex h-full w-1/4 flex-col transition-[content-visibility] duration-300 transition-discrete motion-reduce:transition-none",
+        !shown && "[content-visibility:hidden]",
+      )}
+    >
       <div className="min-h-0 flex-1">
         <ScrollArea scrollFade={fade}>
           <div className="flex flex-col gap-1 p-1.5" onWheel={onWheel}>
