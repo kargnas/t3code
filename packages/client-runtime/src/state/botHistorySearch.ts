@@ -1,7 +1,7 @@
 import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import type { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
-import { botReplyAssistantItemIdBySentItemId } from "./turnItemPresentation.ts";
+import { botReplyAssistantItemBySentItemId } from "./turnItemPresentation.ts";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -29,8 +29,8 @@ export type BotMessageStep =
 
 /** The message as it is drawn: a final sent message gives way to the settled reply that repeats it. */
 export function foundBotMessage(rows: BotRows, message: OrchestrationV2TurnItem): BotMessageStep {
-  const settledId = botReplyAssistantItemIdBySentItemId(rows).get(message.id);
-  return { _tag: "found", item: rows.find(({ item }) => item.id === settledId)?.item ?? message };
+  const settled = botReplyAssistantItemBySentItemId(rows).get(message.id);
+  return { _tag: "found", item: settled ?? message };
 }
 
 /** The gap in the loaded rows after `before` and ahead of `after`, where either can be their end. */

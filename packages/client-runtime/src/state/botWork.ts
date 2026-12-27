@@ -1942,6 +1942,48 @@ const sentMessageText = (item: OrchestrationV2TurnItem) =>
 
 const isSentMessage = (item: OrchestrationV2TurnItem) => sentMessageText(item) !== undefined;
 
+interface BotMessageTimes {
+  /** The earliest time from each row on. It never falls, so the last row by a time can be bisected. */
+  readonly earliestFrom: ReadonlyArray<number>;
+  readonly messages: ReadonlyArray<{
+    readonly item: OrchestrationV2TurnItem;
+    readonly at: number;
+    readonly text: string;
+  }>;
+}
+
+const messageTimesByRows = new WeakMap<BotRows, BotMessageTimes>();
+
+/** Read from the rows once, since hundreds of questions look for their message in the same rows. */
+function messageTimesOf(rows: BotRows): BotMessageTimes {
+  let known = messageTimesByRows.get(rows);
+  if (known === undefined) {
+    const messages = rows.flatMap(({ item }) => {
+      const text = sentMessageText(item);
+      return text === undefined ? [] : [{ item, at: itemTime(item), text }];
+    });
+    const earliestFrom = rows.map(({ item }) => itemTime(item));
+    for (let index = earliestFrom.length - 2; index >= 0; index -= 1) {
+      earliestFrom[index] = Math.min(earliestFrom[index]!, earliestFrom[index + 1]!);
+    }
+    known = { earliestFrom, messages };
+    messageTimesByRows.set(rows, known);
+  }
+  return known;
+}
+
+/** The index of the last row at or before `time`, or -1. */
+function lastRowBy(earliestFrom: ReadonlyArray<number>, time: number): number {
+  let low = 0;
+  let high = earliestFrom.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (earliestFrom[middle]! <= time) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
 /** The sent message a record of the bot folder names by its `tool_use_id`. */
 const namedSentMessage = (rows: BotRows, toolUseId: string | null | undefined) =>
   toolUseId == null
@@ -1969,25 +2011,22 @@ export function botQuestionMessageStep(input: {
   const { question, rows } = input;
   const askedAt = Date.parse(question.askedAt);
   const closedAt = question.resolvedAt === null ? Infinity : Date.parse(question.resolvedAt);
+  const { earliestFrom, messages } = messageTimesOf(rows);
   const named = namedSentMessage(rows, question.messageToolUseId);
-  const askedIndex = rows.findLastIndex(({ item }) => itemTime(item) <= askedAt);
+  const askedIndex = lastRowBy(earliestFrom, askedAt);
   const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || askedIndex !== -1;
   if (named === undefined && !reached) return { _tag: "load" };
   // Only a gap that opens right after the last row before the ask can hold an earlier pick.
   const asked = rows[askedIndex]?.item;
   const hiding = asked && botHistoryGapBetween(input.history, asked, rows[askedIndex + 1]?.item);
-  const asking = rows.find(({ item }) => {
-    if (item.type !== "dynamic_tool" || !isSentMessage(item)) return false;
-    const at = itemTime(item);
-    return (
+  const asking = messages.find(
+    ({ at, text }) =>
       at >= askedAt &&
       at <= closedAt &&
-      (at - askedAt <= ASKING_MESSAGE_WINDOW_MS ||
-        citesQuestion(sentMessageFromToolItem(item) ?? "", question))
-    );
-  })?.item;
-  const before = rows.findLast(({ item }) => isSentMessage(item) && itemTime(item) <= askedAt);
-  const sent = named ?? (hiding ? undefined : (asking ?? before?.item));
+      (at - askedAt <= ASKING_MESSAGE_WINDOW_MS || citesQuestion(text, question)),
+  );
+  const before = messages.findLast(({ at }) => at <= askedAt);
+  const sent = named ?? (hiding ? undefined : (asking ?? before)?.item);
   if (sent === undefined) {
     const gap = hiding ?? input.history.gaps?.[0];
     return gap === undefined
