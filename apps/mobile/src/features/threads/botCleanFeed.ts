@@ -1,3 +1,4 @@
+import { currentTimeZone } from "@t3tools/client-runtime/bot-message-timestamp";
 import { isContextCompactionActivityGroup } from "@t3tools/client-runtime/work-log/thread-feed";
 
 import { isCompactionCommandFeedEntry, type ThreadFeedRow } from "./pending-thread-feed";
@@ -48,13 +49,36 @@ export function feedRowBubbleTimestamp(entry: ThreadFeedRow): string | null {
   return null;
 }
 
+// Zone offsets are whole quarter hours, so no quarter hour lies on two days.
+const QUARTER_HOUR_MS = 15 * 60 * 1_000;
+const daysByZone = new Map<
+  string,
+  { readonly format: Intl.DateTimeFormat; readonly byQuarterHour: Map<number, string> }
+>();
+
+// Every change of the feed asks again for the day of each of its messages, and on Android both
+// building a formatter and using one crosses into Java.
 function calendarDayKey(timestampMs: number, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone,
-  }).format(timestampMs);
+  let days = daysByZone.get(timeZone);
+  if (days === undefined) {
+    days = {
+      format: new Intl.DateTimeFormat("en-CA", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        timeZone,
+      }),
+      byQuarterHour: new Map(),
+    };
+    daysByZone.set(timeZone, days);
+  }
+  const quarterHour = Math.floor(timestampMs / QUARTER_HOUR_MS);
+  let day = days.byQuarterHour.get(quarterHour);
+  if (day === undefined) {
+    day = days.format.format(timestampMs);
+    days.byQuarterHour.set(quarterHour, day);
+  }
+  return day;
 }
 
 /**
@@ -67,7 +91,7 @@ export function computeBotTimestampSeparators(
   options?: { readonly gapMs?: number; readonly timeZone?: string },
 ): ReadonlyMap<string, string> {
   const gapMs = options?.gapMs ?? BOT_TIMESTAMP_GAP_MS;
-  const timeZone = options?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = options?.timeZone ?? currentTimeZone();
   const separators = new Map<string, string>();
   let previousMs: number | null = null;
   let previousDay: string | null = null;
@@ -106,7 +130,7 @@ export function classifyBotTimestampDay(
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return null;
   const nowMs = options?.nowMs ?? Date.now();
-  const timeZone = options?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = options?.timeZone ?? currentTimeZone();
   const day = calendarDayKey(ms, timeZone);
   const today = calendarDayKey(nowMs, timeZone);
   if (day === today) return "today";

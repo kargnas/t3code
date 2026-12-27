@@ -17,7 +17,10 @@ import {
   type NativeStackNavigatorProps,
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
-import { use, type ComponentProps } from "react";
+import { requireNativeView } from "expo";
+import { use, type ComponentProps, type ReactNode } from "react";
+import type { ViewProps as NativeViewProps } from "react-native";
+import Animated, { useAnimatedProps } from "react-native-reanimated";
 
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
@@ -27,6 +30,7 @@ import {
   projectStackPresentation,
 } from "../../native/workspace-stack-projection";
 import {
+  workspaceCovered,
   WorkspaceColumnsRendererContext,
   WorkspacePresentationHostContext,
   WorkspaceVisibleRouteContext,
@@ -35,6 +39,19 @@ import {
 type ViewProps = ComponentProps<typeof NativeStackView>;
 type Descriptor = ViewProps["descriptors"][string];
 type Route = ViewProps["state"]["routes"][number];
+
+const Coverable = Animated.createAnimatedComponent(
+  requireNativeView<NativeViewProps & { readonly covered?: boolean }>("T3Coverable"),
+);
+
+function CoverableWorkspace(props: { readonly children: ReactNode }) {
+  const covered = useAnimatedProps(() => ({ covered: workspaceCovered.value }));
+  return (
+    <Coverable animatedProps={covered} style={{ flex: 1 }}>
+      {props.children}
+    </Coverable>
+  );
+}
 
 function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
@@ -58,18 +75,20 @@ function WorkspaceStackView(props: ViewProps) {
     options: { headerShown: false, freezeOnBlur: false },
     render: () => (
       <WorkspaceVisibleRouteContext value={visibleRoute.key}>
-        {renderColumns(
-          <NativeStackView
-            {...props}
-            state={{
-              ...props.state,
-              routes: workspaceRoutes,
-              index: workspaceRoutes.length - 1,
-              preloadedRoutes: props.state.preloadedRoutes.filter((route) => !isOverlay(route)),
-            }}
-          />,
-          home ? props.descriptors[home.key]?.render() : null,
-        )}
+        <CoverableWorkspace>
+          {renderColumns(
+            <NativeStackView
+              {...props}
+              state={{
+                ...props.state,
+                routes: workspaceRoutes,
+                index: workspaceRoutes.length - 1,
+                preloadedRoutes: props.state.preloadedRoutes.filter((route) => !isOverlay(route)),
+              }}
+            />,
+            home ? props.descriptors[home.key]?.render() : null,
+          )}
+        </CoverableWorkspace>
       </WorkspaceVisibleRouteContext>
     ),
   };

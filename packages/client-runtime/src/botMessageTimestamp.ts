@@ -20,7 +20,8 @@ const formatterCache = new Map<string, BotTimestampFormatters>();
 let cachedTimeZone: string | null = null;
 let zoneCheckedAt = 0;
 
-function currentTimeZone(): string {
+/** The viewer's time zone. Reading it builds a formatter, so callers share one read per second. */
+export function currentTimeZone(): string {
   const now = Date.now();
   if (cachedTimeZone !== null && Math.abs(now - zoneCheckedAt) < ZONE_RECHECK_MS) {
     return cachedTimeZone;

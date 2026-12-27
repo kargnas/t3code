@@ -12,14 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/bot-work";
 
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import {
-  createContext,
-  use,
-  useState,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { createContext, use, type ReactElement, type ReactNode, type RefObject } from "react";
 import { Pressable, View, type ScrollViewInstance, type ViewInstance } from "react-native";
 import Animated from "react-native-reanimated";
 
@@ -56,8 +49,6 @@ export interface BotReviewActions {
   /** The rows' width on the page, for how far a full swipe goes. */
   readonly width: number;
   readonly surfaceClassName: string;
-  /** Whether rows may take their swipe gesture yet, which is slow to mount. */
-  readonly swipeReady: boolean;
   readonly canClose: boolean;
   /** Whether the user may mention or delete to-dos. */
   readonly canOperate: boolean;
@@ -66,6 +57,9 @@ export interface BotReviewActions {
   readonly onUndo: (heldId: string) => void;
   readonly onSwipeClose: (todo: BotTodo) => void;
   readonly onToggle: (rowKey: string) => void;
+  /** The rows whose whole text shows, by key. */
+  readonly openTexts: ReadonlySet<string>;
+  readonly onToggleText: (rowKey: string) => void;
   readonly onToggleCompleted: (todoId: string) => void;
   readonly onMention: (todo: BotTodo) => void;
   readonly onDelete: (todo: BotTodo) => void;
@@ -348,8 +342,7 @@ export function BotReviewTodo({
   const { todo } = node;
   const failure = review.closeErrors.get(node.key);
   const row = node.branch ? <BranchHeader node={node} /> : <LeafRow node={node} />;
-  const swipeable =
-    review.swipeReady && review.canClose && canCloseBotTodo(todo) && node.closeIds.length > 0;
+  const swipeable = review.canClose && canCloseBotTodo(todo) && node.closeIds.length > 0;
   return (
     <View
       className={cn(
@@ -484,10 +477,10 @@ function useRowActions(node: TodoNode) {
 /** A group, or a parent whose own work goes on, over the rows under it. */
 function BranchHeader({ node }: { readonly node: TodoNode }) {
   const gt = useGT();
-  const { onToggle } = useReview();
+  const { onToggle, openTexts, onToggleText } = useReview();
   const { todo, closeIds, expanded } = node;
   const { accessibility, menu } = useRowActions(node);
-  const [textOpen, setTextOpen] = useState(false);
+  const textOpen = openTexts.has(node.key);
   // A record without a title has its text as the title, and nothing to open.
   const textIsTitle = todo.content === null;
   const count = closeIds.length;
@@ -537,7 +530,7 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
             accessibilityState={{ expanded: textOpen }}
             // The row below lets touches through, so its count opens the text too.
             hitSlop={{ top: 4, bottom: 32 }}
-            onPress={() => setTextOpen(!textOpen)}
+            onPress={() => onToggleText(node.key)}
             className="active:opacity-70"
           >
             <Text
@@ -637,10 +630,10 @@ function Under({ title }: { readonly title: string }) {
 
 function LeafRow({ node }: { readonly node: TodoNode }) {
   const gt = useGT();
-  const { canClose, canOperate, onHold, onMention } = useReview();
+  const { canClose, canOperate, openTexts, onHold, onMention, onToggleText } = useReview();
   const { todo, closeIds } = node;
   const { accessibility, menu } = useRowActions(node);
-  const [open, setOpen] = useState(false);
+  const open = openTexts.has(node.key);
   const times = useBotTodoTimeLabels(todo);
   const close = () => onHold({ rowKey: node.key, title: todo.title, todoIds: closeIds });
   return (
@@ -661,7 +654,7 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
               .filter((text) => text !== null)
               .join(", ")}
             {...accessibility}
-            onPress={() => setOpen(!open)}
+            onPress={() => onToggleText(node.key)}
             className="min-h-14 gap-0.5 active:opacity-70"
             style={{ paddingTop: ROW_TOP + 3, paddingBottom: ROW_TOP }}
           >

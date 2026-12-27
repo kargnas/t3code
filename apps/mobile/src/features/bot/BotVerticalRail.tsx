@@ -23,6 +23,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotQuestions } from "./BotQuestions";
 import { useBotTodos } from "./botTodoClose";
+import { useBotWorkTab } from "./botWorkPanelPreferences";
 import { botThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const WORKING_DOT_STEP_MS = 750;
@@ -149,8 +150,6 @@ export function BotVerticalRail(props: {
   readonly usesNativeVerticalBar: boolean;
   readonly docked: boolean;
   readonly workOpen: boolean;
-  readonly activeTab: BotWorkTab;
-  readonly servesTokens: boolean;
   readonly environmentId: EnvironmentId;
   readonly onClose: () => void;
   readonly onToggleWork: () => void;
@@ -160,6 +159,9 @@ export function BotVerticalRail(props: {
   const insets = useSafeAreaInsets();
   const { waitingQuestions, reviewTodos, waitingCount, working, dotOpacity } =
     useBotChromeIndicators(props.environmentId);
+  const { servesTokens, tab: activeTab } = useBotWorkTab(
+    scopeThreadRef(props.environmentId, botThreadId(props.environmentId)),
+  );
 
   const workBaseLabel = props.docked
     ? props.workOpen
@@ -217,7 +219,7 @@ export function BotVerticalRail(props: {
           : gt({ context: "tab, the bot's to-do list" })`To-dos`,
       badgeCount: reviewTodos,
     },
-    ...(props.servesTokens
+    ...(servesTokens
       ? [
           {
             value: "tokens" as const,
@@ -313,7 +315,7 @@ export function BotVerticalRail(props: {
       <BotGlassPillSurface className="px-1.5 py-2">
         <View accessibilityRole="tablist" className="items-center gap-1.5">
           {tabs.map((item) => {
-            const selected = item.value === props.activeTab;
+            const selected = item.value === activeTab;
             const highlighted = selected && (props.workOpen || !props.docked);
             return (
               <View key={item.value}>
