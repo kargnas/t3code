@@ -13,6 +13,7 @@ import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/com
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
 import {
   botHistoryGapBetween,
+  findBotMessage,
   foundBotMessage,
   searchBotHistory,
   type BotHistory,
@@ -27,6 +28,7 @@ import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "./models.ts";
+import type { createOrchestrationEnvironmentAtoms } from "./orchestration.ts";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -54,6 +56,11 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts/environment";
 import type { EnvironmentId, MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  BotTodoMessage,
+  BotTodoMessageKind,
+  BotTodoMessages,
+} from "@t3tools/contracts/botTodoMessages";
 import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
@@ -106,8 +113,6 @@ const BotTodoRecord = Schema.Struct({
   reviewGroup: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   /** When a review to-do went to review. */
   reviewedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  /** The `send_message` call that told the user the result, by its `tool_use_id`. */
-  messageToolUseId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** When the to-do was added. Omitted or null on a record from before the bot folder kept it. */
   createdAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** When the bot or one of its agents last worked on it. Omitted or null when none has. */
@@ -136,8 +141,6 @@ export interface BotTodo {
   readonly reviewGroup: boolean;
   /** When it went to review, or null when it did not or that is unrecorded. */
   readonly reviewedAt: string | null;
-  /** The `send_message` call that told the user the result, or null when unrecorded. */
-  readonly messageToolUseId: string | null;
   /** When it was added, or null when unrecorded. */
   readonly createdAt: string | null;
   /**
@@ -305,7 +308,6 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
         autoCloseReason: todoAutoCloseReason(record),
         reviewGroup: record.reviewGroup === true,
         reviewedAt,
-        messageToolUseId: record.messageToolUseId ?? null,
         createdAt: validTimestamp(record.createdAt),
         workedAt: latestTimestamp([
           validTimestamp(record.workedAt),
@@ -2088,134 +2090,51 @@ export async function findBotQuestionMessage(
   return search._tag === "found" ? search.item : null;
 }
 
-const JOINED_WORDS = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-
-/** A text's words. Where a word also holds particles or a whole phrase, its pairs of letters. */
-const comparableWords = (text: string): ReadonlySet<string> =>
-  new Set(
-    (text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).flatMap((word) =>
-      JOINED_WORDS.test(word)
-        ? Array.from({ length: word.length - 1 }, (_, at) => word.slice(at, at + 2))
-        : [word],
-    ),
-  );
-
-// Measured on real turns: messages about the to-do repeat 0.43 of its title or more, others 0.25 at most.
-const TOLD_TITLE_SHARE = 1 / 3;
-
-const botTurnOf = (rows: BotRows, { runId }: OrchestrationV2TurnItem): BotRows =>
-  rows.filter(({ item }) => item.runId === runId);
-
-/** The turn of the first thing the bot did from `time` on. */
-function botTurnFrom(rows: BotRows, time: number): BotRows | undefined {
-  let next: OrchestrationV2TurnItem | undefined;
-  for (const { item } of rows) {
-    // Rows synced from another device name no run, and a user's message can wait for a later turn.
-    if (item.runId === null || item.type === "user_message" || itemTime(item) < time) continue;
-    if (next === undefined || itemTime(item) < itemTime(next)) next = item;
-  }
-  return next && botTurnOf(rows, next);
-}
-
-/** What to load before all of a turn is in `rows`: a gap in it or beside it, or what is before it. */
-function botTurnLoad(
-  rows: BotRows,
-  turn: BotRows,
-  history: BotHistory,
-): BotMessageStep | undefined {
-  const before = rows[rows.indexOf(turn[0]!) - 1]?.item;
-  const after = rows[rows.indexOf(turn.at(-1)!) + 1]?.item;
-  const gap = botHistoryGapBetween(history, before, after);
-  if (gap !== undefined) return { _tag: "load", gapSeamItemId: gap.seamItemId };
-  return before === undefined && history.hasMoreHistory ? { _tag: "load" } : undefined;
-}
-
-/** What a turn told the user about a to-do: its only message, or the one closest to the title. */
-function messageToldIn(turn: BotRows, title: string) {
-  const sent = turn.flatMap(({ item }) => {
-    const text = sentMessageText(item);
-    return text === undefined ? [] : [{ item, text }];
-  });
-  if (sent.length === 1) return sent[0]?.item;
-  const titleWords = comparableWords(title);
-  let closest: { readonly item: OrchestrationV2TurnItem; readonly share: number } | undefined;
-  for (const { item, text } of sent) {
-    const words = comparableWords(text);
-    const share = [...titleWords].filter((word) => words.has(word)).length / titleWords.size;
-    if (share >= (closest?.share ?? TOLD_TITLE_SHARE)) closest = { item, share };
-  }
-  return closest?.item;
-}
-
-/**
- * The message a to-do is about: the one its `messageToolUseId` names, else the one that told its
- * result in the turn it went to review in, else the user's message of the turn it was added in.
- * History and gaps load before the message is missing.
- */
-export function botTodoMessageStep(input: {
-  readonly todo: Pick<BotTodo, "id" | "title" | "reviewedAt" | "messageToolUseId">;
-  readonly rows: BotRows;
-  readonly history: BotHistory;
-}): BotMessageStep {
-  const { todo, rows, history } = input;
-  const named = namedSentMessage(rows, todo.messageToolUseId);
-  if (named !== undefined) return foundBotMessage(rows, named);
-
-  if (todo.reviewedAt !== null) {
-    const reviewedAt = Date.parse(todo.reviewedAt);
-    const turn = botTurnFrom(rows, reviewedAt);
-    const load = turn && botTurnLoad(rows, turn, history);
-    if (load !== undefined) return load;
-    // A turn that began later is not the one the to-do went to review in.
-    const begun = turn?.some(({ item }) => itemTime(item) <= reviewedAt);
-    const told = turn && begun ? messageToldIn(turn, todo.title) : undefined;
-    if (told !== undefined) return foundBotMessage(rows, told);
-  }
-
-  // ponytail: a long turn folds its commands, so a to-do added there counts as missing; expand its
-  // `deferredWork` if that comes up.
-  const added = rows.find(
-    ({ item }) =>
-      item.type === "command_execution" && item.input.includes(`"op":"add","id":"${todo.id}"`),
-  );
-  if (added !== undefined) {
-    const turn = botTurnOf(rows, added.item);
-    const request = turn
-      .slice(0, turn.indexOf(added))
-      .findLast(
-        ({ item }) =>
-          item.type === "user_message" &&
-          item.createdBy === "user" &&
-          item.scheduledTaskId === undefined,
-      )?.item;
-    if (request !== undefined) return foundBotMessage(rows, request);
-    const load = botTurnLoad(rows, turn, history);
-    if (load !== undefined) return load;
-    const told = messageToldIn(turn, todo.title);
-    return told === undefined ? { _tag: "missing" } : foundBotMessage(rows, told);
-  }
-  const gap = history.gaps?.[0];
-  if (gap !== undefined) return { _tag: "load", gapSeamItemId: gap.seamItemId };
-  return { _tag: history.hasMoreHistory ? "load" : "missing" };
-}
-
-/** Whether the whole conversation is loaded and holds no message about the to-do. */
-export const botTodoLacksMessage = (input: Parameters<typeof botTodoMessageStep>[0]): boolean =>
-  input.rows.length > 0 && botTodoMessageStep(input)._tag === "missing";
-
-/** Loads the bot's history until the message a to-do is about is in it. */
-export const findBotTodoMessage = (
-  input: BotHistorySource & { readonly todo: BotTodo },
-): Promise<BotMessageSearch> =>
-  searchBotHistory(
-    input,
-    (rows, history) => botTodoMessageStep({ todo: input.todo, rows, history }),
-    MAX_MESSAGE_HISTORY_PAGES,
-  );
-
 /** The id a conversation row uses for a message: its message id, or a sent message's item id. */
 export const botMessageSourceId = (item: OrchestrationV2TurnItem): string =>
   "messageId" in item ? item.messageId : item.id;
+
+/**
+ * Goes from a to-do to a message about it: the only one, or the one `pick` returns when there are
+ * several. Null when the user picks none.
+ */
+export async function findBotTodoMessage(
+  input: BotHistorySource & {
+    readonly findMessages: ReturnType<
+      typeof createOrchestrationEnvironmentAtoms
+    >["findBotTodoMessages"];
+    readonly todoId: string;
+    readonly pick: (messages: BotTodoMessages) => Promise<BotTodoMessage | null>;
+  },
+): Promise<BotMessageSearch | null> {
+  const { environmentId, threadId } = input.thread;
+  const result = await runAtomCommand(
+    input.registry,
+    input.findMessages,
+    { environmentId, input: { threadId, todoId: input.todoId } },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") return { _tag: "failed", reason: "load-failed" };
+  const [first, ...others] = result.value;
+  if (first === undefined) return { _tag: "failed", reason: "missing" };
+  const message = others.length === 0 ? first : await input.pick(result.value);
+  return message === null ? null : findBotMessage(input, message.sourceId);
+}
+
+const TODO_MESSAGE_LABELS: Readonly<Record<BotTodoMessageKind, Marked>> = {
+  added: msg({ context: "a message in a to-do's history, the to-do was added here" })`Added`,
+  assigned: msg({
+    context: "a message in a to-do's history, the bot gave the work to an agent here",
+  })`Handed over`,
+  continued: msg({
+    context: "a message in a to-do's history, the bot gave an agent more work on it here",
+  })`Continued`,
+  result: msg({ context: "a message in a to-do's history, the bot told the result here" })`Result`,
+  closed: msg({ context: "a message in a to-do's history, the bot closed the to-do here" })`Closed`,
+};
+
+export const botTodoMessageLabel = (kinds: BotTodoMessage["kinds"], resolve: M): string =>
+  kinds.map((kind) => resolve(TODO_MESSAGE_LABELS[kind])).join(" · ");
 
 /** The bot's work panel shows the agents it started, its questions, its to-do list, or its token usage. */
 export const BotWorkTab = Schema.Literals(["coding", "questions", "todos", "tokens"]);

@@ -545,6 +545,7 @@ export function showContextMenuFallback<T extends string>(
         "aria-label",
         parentTrigger?.textContent ??
           menuButton?.getAttribute("aria-label") ??
+          entries.find((entry) => entry.header)?.label ??
           m(msg("Context menu")),
       );
       menu.tabIndex = -1;
@@ -625,24 +626,46 @@ export function showContextMenuFallback<T extends string>(
         } else if (typeof item.icon === "string") {
           const icon = createIconElement(item.icon, isLeafDestructive ? "destructive" : "neutral");
           if (icon) {
+            if (item.description) icon.style.height = "1lh";
             button.appendChild(icon);
           }
+        }
+
+        let firstLine: HTMLElement = button;
+        if (item.description) {
+          button.style.alignItems = "flex-start";
+          firstLine = document.createElement("span");
+          firstLine.className = "flex items-center";
+          const description = document.createElement("span");
+          description.className = "truncate text-muted-foreground text-xs";
+          description.dir = "auto";
+          description.textContent = item.description;
+          const lines = document.createElement("span");
+          lines.className = "flex min-w-0 flex-1 flex-col";
+          lines.appendChild(firstLine);
+          lines.appendChild(description);
+          button.appendChild(lines);
         }
 
         const label = document.createElement("span");
         label.className = "min-w-0 flex-1 truncate";
         label.textContent = item.label;
-        button.appendChild(label);
+        firstLine.appendChild(label);
 
+        if (item.detail || item.description) {
+          // The commas give screen readers a pause between the parts.
+          button.setAttribute(
+            "aria-label",
+            [item.label, item.detail, item.description].filter(Boolean).join(", "),
+          );
+        }
         if (item.detail) {
-          // The comma gives screen readers a pause between label and detail.
-          button.setAttribute("aria-label", `${item.label}, ${item.detail}`);
           const detail = document.createElement("span");
           detail.className = "ms-auto shrink-0 ps-4 text-muted-foreground text-xs";
           detail.style.cssText =
             "margin-inline-start:auto;flex-shrink:0;padding-inline-start:1rem;color:var(--contrast-muted-foreground);font-size:0.75rem;";
           detail.textContent = item.detail;
-          button.appendChild(detail);
+          firstLine.appendChild(detail);
         }
 
         if (hasChildren) {

@@ -17,8 +17,7 @@ import {
   removeInlineContextReference,
 } from "./composerEditor/inlineContextReferences.ts";
 import {
-  foundBotMessage,
-  searchBotHistory,
+  findBotMessage,
   type BotHistorySource,
   type BotMessageSearch,
 } from "./state/botHistorySearch.ts";
@@ -133,10 +132,7 @@ export type BotReplySource =
   /** The reply came with bot sync, and its message is in that device's bot thread. */
   | { readonly _tag: "failed"; readonly reason: "other-device" };
 
-/**
- * Loads the bot's history until the message a reply is about is in it. All of the history between
- * is loaded, because the messages-only views draw no gap.
- */
+/** Loads the bot's history until the message a reply is about is in it. */
 export async function findBotReplySource(
   input: BotHistorySource & { readonly reply: ResponseContextRecord },
 ): Promise<BotReplySource> {
@@ -145,16 +141,5 @@ export async function findBotReplySource(
   if (environmentId !== thread.environmentId || threadId !== thread.threadId) {
     return { _tag: "failed", reason: "other-device" };
   }
-  return searchBotHistory(input, (rows, history) => {
-    const source = rows.find(
-      ({ item }) =>
-        item.id === reply.itemId || ("messageId" in item && item.messageId === messageId),
-    )?.item;
-    if (source !== undefined) return foundBotMessage(rows, source);
-    // A jump in the timeline can leave a gap, which a load from the oldest row never fills.
-    const gap = history.gaps?.[0];
-    return gap
-      ? { _tag: "load", gapSeamItemId: gap.seamItemId }
-      : { _tag: "load", throughEntryId: messageId };
-  });
+  return findBotMessage(input, messageId);
 }

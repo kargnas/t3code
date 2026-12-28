@@ -18,7 +18,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { toastManager } from "../ui/toast";
-import { isBotTodoMessageMissing, type BotTodoMessageLinks } from "./BotTodoMessage";
+import type { BotTodoMessageLinks } from "./BotTodoMessage";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
@@ -59,7 +59,7 @@ export async function openBotTodoContextMenu(input: {
   readonly canDelete: boolean;
   readonly canMention?: boolean;
   readonly onMention?: ((todo: BotTodo) => void) | undefined;
-  readonly messageLinks: BotTodoMessageLinks;
+  readonly messageLinks: BotTodoMessageLinks | null;
   readonly canClose: boolean;
   /** How many to-dos `onClose` closes. */
   readonly closeCount?: number;
@@ -79,23 +79,25 @@ export async function openBotTodoContextMenu(input: {
       disabled: input.canMention !== true,
     });
   }
-  const messageMissing = isBotTodoMessageMissing(input.botRef, input.todo, input.messageLinks);
-  menuItems.push({
-    id: "show-message",
-    label: messageMissing
-      ? m(
-          msg({
-            context: "disabled menu item, the to-do has no message to go to",
-          })`No related message`,
-        )
-      : m(
-          msg({
-            context: "verb, scroll the bot's conversation to the message about a to-do",
-          })`Go to related message`,
-        ),
-    icon: "message-square-text",
-    disabled: messageMissing,
-  });
+  if (input.messageLinks !== null) {
+    const messageMissing = input.messageLinks.missed(input.todo);
+    menuItems.push({
+      id: "show-message",
+      label: messageMissing
+        ? m(
+            msg({
+              context: "disabled menu item, the to-do has no message to go to",
+            })`No related message`,
+          )
+        : m(
+            msg({
+              context: "verb, scroll the bot's conversation to the message about a to-do",
+            })`Go to related message`,
+          ),
+      icon: "message-square-text",
+      disabled: messageMissing,
+    });
+  }
   if (input.onClose !== undefined) {
     const count = input.closeCount ?? 1;
     menuItems.push({
@@ -132,7 +134,7 @@ export async function openBotTodoContextMenu(input: {
     return;
   }
   if (clicked.value === "show-message") {
-    input.messageLinks.show(input.todo);
+    input.messageLinks?.show(input.todo, { position: input.position, source: input.source });
     return;
   }
   if (clicked.value === "close") {

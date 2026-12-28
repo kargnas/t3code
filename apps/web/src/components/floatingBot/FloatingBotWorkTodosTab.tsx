@@ -53,7 +53,11 @@ import { useEnvironmentScope } from "../../state/session";
 import { BotReviewTodos, BotTodoCloseError } from "../botWork/BotReviewTodos";
 import { mentionWebBotTodo, useWebBotTodoClose, type useBotTodos } from "../botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "../botWork/BotTodoDelete";
-import { useBotTodoMessageLinks } from "../botWork/BotTodoMessage";
+import {
+  ShowBotTodoMessageButton,
+  useBotTodoMessageLinks,
+  type BotTodoMessageLinks,
+} from "../botWork/BotTodoMessage";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "../botWork/BotTodoSwipeRow";
 import { BotTodoTimes } from "../botWork/BotTodoTimes";
 import { Spinner } from "../ui/spinner";
@@ -237,10 +241,11 @@ export function FloatingBotWorkTodosTab({
 
   const makeContextHandler = (todo: BotTodo) => {
     const closeable = canCloseBotTodo(todo);
-    if (!canDeleteBotTodo(todo) && !closeable) return undefined;
+    if (!canDeleteBotTodo(todo) && !closeable && messageLinks === null) return undefined;
     return (event: ReactMouseEvent<HTMLElement>) => {
       if (event.defaultPrevented) return;
       event.preventDefault();
+      const { left, bottom } = event.currentTarget.getBoundingClientRect();
       void openBotTodoContextMenu({
         botRef,
         todo,
@@ -251,7 +256,11 @@ export function FloatingBotWorkTodosTab({
         messageLinks,
         canClose: canCloseTodos,
         onClose: closeable ? closeNow : undefined,
-        position: { x: event.clientX, y: event.clientY },
+        // A button pressed from the keyboard gives no pointer position.
+        position:
+          event.type === "click"
+            ? { x: left, y: bottom + 4 }
+            : { x: event.clientX, y: event.clientY },
         source: contextMenuSourceOf(event),
       });
     };
@@ -305,7 +314,7 @@ export function FloatingBotWorkTodosTab({
         closedTime={closedTime}
         collapsed={isCollapsed}
         onToggle={onToggleRow}
-        locating={messageLinks.locatingId === todo.id}
+        messageLinks={messageLinks}
         onContextMenu={makeContextHandler(todo)}
         canClose={canCloseTodos}
         onClose={closeable ? () => void closeNow(todo) : undefined}
@@ -507,7 +516,7 @@ function TodoRow({
   closedTime,
   collapsed,
   onToggle,
-  locating,
+  messageLinks,
   onContextMenu,
   canClose,
   onClose,
@@ -518,7 +527,7 @@ function TodoRow({
   readonly closedTime: string | null;
   readonly collapsed: boolean | null;
   readonly onToggle: () => void;
-  readonly locating: boolean;
+  readonly messageLinks: BotTodoMessageLinks | null;
   readonly onContextMenu?: ((event: ReactMouseEvent<HTMLElement>) => void) | undefined;
   readonly canClose: boolean;
   readonly onClose?: (() => void) | undefined;
@@ -539,11 +548,12 @@ function TodoRow({
           hour: "numeric",
           minute: "2-digit",
         });
-  const statusIcon = locating ? (
-    <Spinner size="sm" tone="muted" />
-  ) : (
-    <TodoStatusIcon status={todo.status} small={closed} />
-  );
+  const statusIcon =
+    !textOpen && messageLinks?.locatingId === todo.id ? (
+      <Spinner size="sm" tone="muted" />
+    ) : (
+      <TodoStatusIcon status={todo.status} small={closed} />
+    );
   const showContent = todo.content !== null && (!closed || textOpen);
   const showDue = due !== null && (!closed || textOpen);
   const showUnder = under !== null && (!closed || textOpen);
@@ -600,75 +610,85 @@ function TodoRow({
         </button>
       )}
 
-      <button
-        type="button"
-        aria-expanded={textOpen}
-        onClick={() => setTextOpen(!textOpen)}
-        onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
-        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left"
-      >
-        <span className={cn("flex gap-1.5", textOpen ? "items-start" : "items-center")}>
-          <span
-            className={cn(
-              "min-w-0 flex-1",
-              !textOpen && "truncate",
-              textOpen && "wrap-anywhere",
-              closed
-                ? textOpen
-                  ? "text-2xs text-foreground"
-                  : "text-2xs text-muted-foreground"
-                : "text-xs font-medium text-foreground",
-              todo.status === "cancelled" && "line-through",
-            )}
-          >
-            {todo.title}
-          </span>
-          {closed && todo.autoClosed ? (
-            <span className="shrink-0 rounded bg-foreground/[0.07] px-1.5 py-0.5 text-3xs font-medium text-info-foreground dark:bg-white/[0.09]">
-              {autoClosedLabel}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <button
+          type="button"
+          aria-expanded={textOpen}
+          onClick={() => setTextOpen(!textOpen)}
+          onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
+          className="flex min-w-0 cursor-pointer flex-col gap-0.5 text-left"
+        >
+          <span className={cn("flex gap-1.5", textOpen ? "items-start" : "items-center")}>
+            <span
+              className={cn(
+                "min-w-0 flex-1",
+                !textOpen && "truncate",
+                textOpen && "wrap-anywhere",
+                closed
+                  ? textOpen
+                    ? "text-2xs text-foreground"
+                    : "text-2xs text-muted-foreground"
+                  : "text-xs font-medium text-foreground",
+                todo.status === "cancelled" && "line-through",
+              )}
+            >
+              {todo.title}
             </span>
-          ) : null}
-          {inlineSummary ? <TodoSummary counts={summary} /> : null}
-          {closed && closedTime !== null ? (
-            <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
-              {closedTime}
-            </span>
-          ) : null}
-        </span>
-
-        {closed && todo.autoCloseReason !== null ? (
-          <span
-            className={cn("text-3xs text-muted-foreground wrap-anywhere", !textOpen && "truncate")}
-          >
-            {todo.autoCloseReason}
-          </span>
-        ) : null}
-
-        {showContent ? (
-          <span
-            className={cn(
-              "text-2xs text-muted-foreground wrap-anywhere",
-              !textOpen && "line-clamp-2",
-            )}
-          >
-            {todo.content}
-          </span>
-        ) : null}
-
-        {showMetaRow ? (
-          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-3xs text-muted-foreground">
-            {showUnder ? (
-              <span className="inline-flex max-w-full min-w-0 items-center gap-0.5">
-                <CornerDownRightIcon aria-hidden className="size-2.5 shrink-0 opacity-70" />
-                <span className="truncate">{under}</span>
+            {closed && todo.autoClosed ? (
+              <span className="shrink-0 rounded bg-foreground/[0.07] px-1.5 py-0.5 text-3xs font-medium text-info-foreground dark:bg-white/[0.09]">
+                {autoClosedLabel}
               </span>
             ) : null}
-            {showDue ? <span>{due}</span> : null}
-            <BotTodoTimes todo={todo} className="gap-x-2.5 [&_svg]:size-2.5" />
-            {summary !== null && !inlineSummary ? <TodoSummary counts={summary} /> : null}
+            {inlineSummary ? <TodoSummary counts={summary} /> : null}
+            {closed && closedTime !== null ? (
+              <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
+                {closedTime}
+              </span>
+            ) : null}
+          </span>
+
+          {closed && todo.autoCloseReason !== null ? (
+            <span
+              className={cn(
+                "text-3xs text-muted-foreground wrap-anywhere",
+                !textOpen && "truncate",
+              )}
+            >
+              {todo.autoCloseReason}
+            </span>
+          ) : null}
+
+          {showContent ? (
+            <span
+              className={cn(
+                "text-2xs text-muted-foreground wrap-anywhere",
+                !textOpen && "line-clamp-2",
+              )}
+            >
+              {todo.content}
+            </span>
+          ) : null}
+
+          {showMetaRow ? (
+            <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-3xs text-muted-foreground">
+              {showUnder ? (
+                <span className="inline-flex max-w-full min-w-0 items-center gap-0.5">
+                  <CornerDownRightIcon aria-hidden className="size-2.5 shrink-0 opacity-70" />
+                  <span className="truncate">{under}</span>
+                </span>
+              ) : null}
+              {showDue ? <span>{due}</span> : null}
+              <BotTodoTimes todo={todo} className="gap-x-2.5 [&_svg]:size-2.5" />
+              {summary !== null && !inlineSummary ? <TodoSummary counts={summary} /> : null}
+            </span>
+          ) : null}
+        </button>
+        {textOpen && messageLinks !== null ? (
+          <span className="-ms-1.5 flex">
+            <ShowBotTodoMessageButton todo={todo} links={messageLinks} size="micro" />
           </span>
         ) : null}
-      </button>
+      </div>
 
       {onContextMenu === undefined ? null : (
         <button

@@ -76,12 +76,12 @@ function normalizeContextMenuItems(source: readonly ContextMenuItem[]): ContextM
       continue;
     }
 
+    const beside = [sourceItem.detail, sourceItem.description].filter(
+      (text) => typeof text === "string" && text.length > 0,
+    );
     const normalizedItem: ContextMenuItem = {
       id: sourceItem.id,
-      label:
-        typeof sourceItem.detail === "string" && sourceItem.detail.length > 0
-          ? `${sourceItem.label} (${sourceItem.detail})`
-          : sourceItem.label,
+      label: beside.length > 0 ? `${sourceItem.label} (${beside.join(", ")})` : sourceItem.label,
       destructive: sourceItem.destructive === true,
       disabled: sourceItem.disabled === true,
       ...(sourceItem.separatorBefore === true ? { separatorBefore: true } : {}),

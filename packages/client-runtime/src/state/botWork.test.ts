@@ -34,7 +34,6 @@ import {
   botTodoCloseErrorText,
   botTodoFileRevisionAtom,
   botTodoHeldClosesAtom,
-  botTodoMessageStep,
   botTodoOpenDescendantCount,
   botTodoRowKey,
   botTodoPendingClosesAtom,
@@ -105,6 +104,7 @@ import {
   type BotQuestionsChange,
   type BotSyncedCodingAgent,
 } from "@t3tools/contracts/botSync";
+import type { BotTodoMessages } from "@t3tools/contracts/botTodoMessages";
 import {
   botThreadId,
   EnvironmentId,
@@ -1615,169 +1615,52 @@ const sent = (id: string, runId: string, minute: number, text: string, final = f
 const reply = (id: string, runId: string | null, minute: number, text: string) =>
   row(id, runId, minute, { type: "assistant_message", messageId: `message-${id}`, text });
 
-describe("botTodoMessageStep", () => {
-  const command = (id: string, runId: string, minute: number, input: string) =>
-    row(id, runId, minute, { type: "command_execution", input });
-  const adds = (id: string, runId: string, minute: number, todoId: string) =>
-    command(id, runId, minute, `node hooks.mjs todo '{"op":"add","id":"${todoId}","text":"…"}'`);
-  const todoOf = (title: string, reviewedMinute: number | null, messageToolUseId?: string) => {
-    const [parsed] = parseBotTodoTree(
-      JSON.stringify([
-        {
-          id: "todo-sort",
-          parentId: null,
-          title,
-          text: "…",
-          status: reviewedMinute === null ? "doing" : "review",
-          dueAt: null,
-          ...(reviewedMinute === null
-            ? {}
-            : { reviewedAt: DateTime.formatIso(time(reviewedMinute)) }),
-          ...(messageToolUseId === undefined ? {} : { messageToolUseId }),
-        },
-      ]),
-    )!.activeRoots;
-    return parsed!;
-  };
-  const step = (
-    todo: ReturnType<typeof todoOf>,
-    list: Parameters<typeof botTodoMessageStep>[0]["rows"],
-    history: Parameters<typeof botTodoMessageStep>[0]["history"] = { hasMoreHistory: false },
-  ) => botTodoMessageStep({ todo, rows: list, history });
+describe("findBotTodoMessage", () => {
   const rows = [
     prompt("ask", "run-1", 0),
-    adds("add", "run-1", 1, "todo-sort"),
-    sent("started", "run-1", 2, "할 일 목록 정렬을 시작했어요."),
-    prompt("other-ask", "run-2", 10),
-    command("review", "run-2", 12, "node hooks.mjs todo '{…}'"),
-    sent("login", "run-2", 13, "로그인 오류를 고쳤어요."),
-    sent("sorted", "run-2", 14, "할 일 목록이 이제 최신순으로 정렬돼요."),
-    sent("rest", "run-2", 15, "남은 일은 내일 이어서 할게요.", true),
-    reply("rest-copy", "run-2", 15, "남은 일은 내일 이어서 할게요."),
-    prompt("later-ask", "run-3", 20),
-    sent("later", "run-3", 21, "할 일 목록 정렬은 지난번에 끝났어요."),
+    sent("told", "run-1", 1, "Sorted.", true),
+    reply("told-copy", "run-1", 2, "Sorted."),
   ];
-
-  it("finds the message that told the result in the turn the to-do went to review in", () => {
-    const sorting = todoOf("할 일 목록 정렬 바꾸기", 12);
-    expect(step(sorting, rows)).toMatchObject({ _tag: "found", item: { id: "sorted" } });
-    // The only message of the turn needs no matching words.
-    const alone = rows.filter(({ item }) => item.id !== "login" && item.id !== "sorted");
-    expect(step(sorting, alone)).toMatchObject({ _tag: "found", item: { id: "rest-copy" } });
-    // A message queued during the turn is older than the review, but starts the next turn. A long
-    // turn shows no command.
-    const queued = [
-      ...rows.slice(0, 9).filter(({ item }) => item.id !== "review"),
-      row("queued", "run-3", 11, { type: "user_message", ordinal: 20 }),
-      rows[10]!,
-    ];
-    expect(step(sorting, queued)).toMatchObject({ _tag: "found", item: { id: "sorted" } });
-    const named = todoOf("할 일 목록 정렬 바꾸기", 12, "toolu_later");
-    expect(step(named, rows)).toMatchObject({ _tag: "found", item: { id: "later" } });
-  });
-
-  it("without such a message, finds the user's message of the turn the to-do was added in", () => {
-    expect(step(todoOf("청구서 보내기", 12), rows)).toMatchObject({
-      _tag: "found",
-      item: { id: "ask" },
+  const search = async (sourceIds: ReadonlyArray<string>, picked: number | null = null) => {
+    const registry = AtomRegistry.make();
+    const found = sourceIds.map((sourceId) => ({
+      sourceId,
+      kinds: ["added"],
+      at: "",
+      excerpt: "",
+    }));
+    const pick = vi.fn(async (messages: BotTodoMessages) =>
+      picked === null ? null : messages[picked]!,
+    );
+    const result = await findBotTodoMessage({
+      registry,
+      details: {
+        timelineVisibleTurnItemsAtom: () => Atom.make(rows),
+        historyAtom: () => Atom.make({ hasMoreHistory: false }),
+      } as never,
+      loadEarlier: { label: "load", run: () => Effect.succeed({ _tag: "noop" }) } as never,
+      findMessages: { label: "find", run: () => Effect.succeed(found) } as never,
+      thread: { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("bot") },
+      todoId: "todo-sort",
+      pick,
     });
-    expect(step(todoOf("청구서 보내기", null), rows)).toMatchObject({
-      _tag: "found",
-      item: { id: "ask" },
-    });
-    // No person asked for a to-do that a scheduled task added.
-    const scheduled = [
-      row("routine", "run-1", 0, {
-        type: "user_message",
-        createdBy: "user",
-        scheduledTaskId: "task-1",
-      }),
-      ...rows.slice(1),
-    ];
-    expect(step(todoOf("청구서 보내기", null), scheduled)).toMatchObject({
-      _tag: "found",
-      item: { id: "started" },
-    });
-  });
+    return { result, asked: pick.mock.calls.length > 0 };
+  };
 
-  it("takes no other turn's message when the review was in none of the turns", () => {
-    const synced = [prompt("synced-ask", null, 30), reply("synced-reply", null, 32, "끝났어요.")];
-    const after = [
-      prompt("last-ask", "run-4", 40),
-      sent("last", "run-4", 41, "더 할 일은 없어요."),
-    ];
-    for (const list of [
-      [...rows.slice(3), ...synced],
-      [...rows.slice(3), ...synced, ...after],
-    ]) {
-      expect(step(todoOf("할 일 목록 정렬 바꾸기", 31), list)).toEqual({ _tag: "missing" });
-    }
-  });
-
-  it("loads the turn first, from a gap or older history, before the message is missing", () => {
-    const invoice = todoOf("청구서 보내기", 12);
-    const older = { hasMoreHistory: true };
-    expect(step(invoice, rows.slice(9), older)).toEqual({ _tag: "load" });
-    // The turn it went to review in is loaded only from its last message on.
-    const sorting = todoOf("할 일 목록 정렬 바꾸기", 15);
-    expect(step(sorting, rows.slice(7), older)).toEqual({ _tag: "load" });
-    expect(step(sorting, rows)).toMatchObject({ _tag: "found", item: { id: "sorted" } });
-    // The turn that added it is loaded only from its command on.
-    expect(step(invoice, rows.slice(1), older)).toEqual({ _tag: "load" });
-    const cut = { seamItemId: "add", ordinal: 1, afterOrdinal: 0 };
-    expect(
-      step(todoOf("청구서 보내기", null), [reply("old", "run-0", 0, "…"), ...rows.slice(1)], {
-        hasMoreHistory: false,
-        gaps: [cut],
-      }),
-    ).toEqual({ _tag: "load", gapSeamItemId: "add" });
-    const gap = { seamItemId: "later-ask", ordinal: 20, afterOrdinal: 2 };
-    expect(
-      step(invoice, [...rows.slice(0, 3), ...rows.slice(9)], { hasMoreHistory: true, gaps: [gap] }),
-    ).toEqual({ _tag: "load", gapSeamItemId: "later-ask" });
-    expect(step(invoice, rows.slice(3))).toEqual({ _tag: "missing" });
-  });
-
-  it("pages through the history until the message is loaded", async () => {
-    const search = (pages: ReadonlyArray<typeof rows>) => {
-      const registry = AtomRegistry.make();
-      const rowsAtom = Atom.make(pages[0]!).pipe(Atom.keepAlive);
-      const historyAtom = Atom.make({ hasMoreHistory: pages.length > 1, loading: false }).pipe(
-        Atom.keepAlive,
-      );
-      let page = 0;
-      return findBotTodoMessage({
-        registry,
-        details: {
-          timelineVisibleTurnItemsAtom: () => rowsAtom,
-          historyAtom: () => historyAtom,
-        } as never,
-        loadEarlier: {
-          label: "load",
-          run: () => {
-            page += 1;
-            registry.set(rowsAtom, [...pages[page]!, ...registry.get(rowsAtom)]);
-            registry.set(historyAtom, { hasMoreHistory: page + 1 < pages.length, loading: false });
-            return Effect.succeed({ _tag: "loaded" });
-          },
-        } as never,
-        thread: { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("bot") },
-        todo: todoOf("청구서 보내기", 12),
-      });
-    };
-    expect(await search([rows.slice(9), rows.slice(3, 9), rows.slice(0, 3)])).toMatchObject({
-      _tag: "found",
-      item: { id: "ask" },
+  it("goes to the only message, and asks which one when there are several", async () => {
+    expect(await search(["message-ask"])).toMatchObject({
+      result: { _tag: "found", item: { id: "ask" } },
+      asked: false,
     });
-    expect(await search([rows.slice(9), rows.slice(3, 9)])).toEqual({
-      _tag: "failed",
-      reason: "missing",
+    // A final sent message is drawn as the settled reply that repeats it.
+    expect(await search(["message-ask", "told"], 1)).toMatchObject({
+      result: { _tag: "found", item: { id: "told-copy" } },
+      asked: true,
     });
-    // Neither a conversation that is not loaded yet nor the page limit says that it is missing.
-    expect(await search([[]])).toEqual({ _tag: "failed", reason: "load-failed" });
-    expect(await search([rows.slice(9), ...Array.from({ length: 21 }, () => [])])).toEqual({
-      _tag: "failed",
-      reason: "load-failed",
+    expect(await search(["message-ask", "told"])).toEqual({ result: null, asked: true });
+    expect(await search([])).toEqual({
+      result: { _tag: "failed", reason: "missing" },
+      asked: false,
     });
   });
 });

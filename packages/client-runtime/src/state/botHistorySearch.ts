@@ -115,3 +115,23 @@ export async function searchBotHistory(
     }
   }
 }
+
+/**
+ * Loads the bot's history until the message a conversation row knows by `sourceId` is in it, however
+ * old it is. All of the history between is loaded, because the messages-only views draw no gap.
+ */
+export const findBotMessage = (
+  source: BotHistorySource,
+  sourceId: string,
+): Promise<BotMessageSearch> =>
+  searchBotHistory(source, (rows, history) => {
+    const message = rows.find(
+      ({ item }) => item.id === sourceId || ("messageId" in item && item.messageId === sourceId),
+    )?.item;
+    if (message !== undefined) return foundBotMessage(rows, message);
+    // A jump in the timeline can leave a gap, which a load from the oldest row never fills.
+    const gap = history.gaps?.[0];
+    return gap
+      ? { _tag: "load", gapSeamItemId: gap.seamItemId }
+      : { _tag: "load", throughEntryId: sourceId };
+  });
