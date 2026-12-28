@@ -54,7 +54,7 @@ function excerpt(text: string): string {
 
 type UserMessageItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
 
-const writtenByUser = (item: OrchestrationV2TurnItem): item is UserMessageItem =>
+export const writtenByUser = (item: OrchestrationV2TurnItem): item is UserMessageItem =>
   item.type === "user_message" &&
   item.status === "completed" &&
   item.createdBy === "user" &&

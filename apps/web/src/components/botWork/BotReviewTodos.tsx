@@ -96,7 +96,7 @@ export interface BotReviewTodosProps {
   readonly onToggle: (rowKey: string) => void;
   readonly onToggleCompleted: (todoId: string) => void;
   readonly onMention: (todo: BotTodo) => void;
-  readonly messageLinks: BotTodoMessageLinks;
+  readonly messageLinks: BotTodoMessageLinks | null;
   readonly renderClosed: (todos: ReadonlyArray<BotTodo>) => ReactNode;
   readonly renderRuns?: ((todoId: string) => ReactNode) | undefined;
 }
@@ -469,11 +469,11 @@ function useRowMenu({ key, todo, closeIds }: TodoNode, onShowMessage?: () => voi
         canDelete: canOperate,
         canMention: canOperate,
         onMention,
-        messageLinks: {
+        messageLinks: messageLinks && {
           ...messageLinks,
-          show: (target) => {
+          show: (target, opener) => {
             onShowMessage?.();
-            messageLinks.show(target);
+            messageLinks.show(target, opener);
           },
         },
         canClose: canClose && closeIds.length > 0,
@@ -578,7 +578,7 @@ function BranchHeader({ node, boxed }: { readonly node: TodoNode; readonly boxed
           >
             {todo.contextOnly ? (
               <ParentState todo={todo} />
-            ) : messageLinks.locatingId === todo.id ? (
+            ) : messageLinks?.locatingId === todo.id ? (
               <Spinner size="xs" />
             ) : (
               <LayersIcon aria-hidden className="size-3" />
@@ -639,8 +639,7 @@ function Under({ title }: { readonly title: string }) {
 
 function LeafRow({ node }: { readonly node: TodoNode }) {
   const gt = useGT();
-  const { botRef, canClose, canOperate, hold, messageLinks, onMention, renderRuns, style } =
-    useReview();
+  const { canClose, canOperate, hold, messageLinks, onMention, renderRuns, style } = useReview();
   const { todo, closeIds } = node;
   const [open, setOpen] = useState(false);
   // Open, the row shows on its button that the message is being looked for, or that there is none.
@@ -702,12 +701,9 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
                   context: "verb, mention a review to-do in the bot composer",
                 })`Mention this`}
               </Button>
-              <ShowBotTodoMessageButton
-                botRef={botRef}
-                todo={todo}
-                links={messageLinks}
-                size={style.button}
-              />
+              {messageLinks === null ? null : (
+                <ShowBotTodoMessageButton todo={todo} links={messageLinks} size={style.button} />
+              )}
             </span>
           </>
         ) : null}

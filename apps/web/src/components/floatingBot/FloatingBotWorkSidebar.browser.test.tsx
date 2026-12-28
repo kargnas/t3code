@@ -73,6 +73,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { BotTodoMessage, BotTodoMessages } from "@t3tools/contracts/botTodoMessages";
 import type { BotTokenUsage } from "@t3tools/contracts/botTokenUsage";
 import type {
   OrchestrationV2ThreadShell,
@@ -529,7 +530,7 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
       environmentId: ENVIRONMENT_ID,
       label: "mbp-m3",
       platform: { os: "darwin", machine: "mac" },
-      capabilities: { botTokenUsage: true },
+      capabilities: { botTokenUsage: true, botTodoMessages: true },
     },
     bot: {
       workspaceRoot: "/Users/dev/.t3/bot",
@@ -620,6 +621,7 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
 
   const tokenUsageAtom = Atom.make(AsyncResult.success(SAMPLE_TOKEN_USAGE));
   vi.spyOn(orchestrationEnvironment, "botTokenUsage").mockReturnValue(tokenUsageAtom as never);
+  const findTodoMessagesSpy = vi.spyOn(orchestrationEnvironment.findBotTodoMessages, "run");
 
   const atoms: Array<Atom.Atom<unknown>> = [];
   const seed = <A,>(atom: Atom.Atom<A>, value: A) => {
@@ -706,6 +708,7 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
     ignoreQuestionSpy,
     startTurnSpy,
     editQueuedRunSpy,
+    findTodoMessagesSpy,
     [Symbol.dispose]() {
       registry.dispose();
       vi.restoreAllMocks();
@@ -980,6 +983,87 @@ it("opens the links of a question without answering it", async () => {
     `- ${text} → ${draft}\n`,
   );
   expect(hrefs()).toContain("https://example.com/draft");
+});
+
+it("lets the user pick one of a closed to-do's messages from the keyboard, goes straight to an only one, and turns off without one", async () => {
+  using fixture = createSeededRegistry();
+  const added: BotTodoMessage = {
+    sourceId: "msg-u-1",
+    kinds: ["added", "assigned"],
+    at: "2020-01-01T09:05:00.000Z",
+    excerpt: "Check the floating sidebar tasks",
+  };
+  const closed: BotTodoMessage = {
+    sourceId: "msg-a-1",
+    kinds: ["closed"],
+    at: "2020-01-02T09:05:00.000Z",
+    excerpt: "",
+  };
+  const messagesOf: Readonly<Record<string, BotTodoMessages>> = {
+    "todo-closed-1": [added, closed],
+    "todo-open-1": [added],
+  };
+  fixture.findTodoMessagesSpy.mockImplementation(
+    (_registry, { input }) => Effect.succeed(messagesOf[input.todoId] ?? []) as never,
+  );
+  const onJumpToMessage = vi.fn();
+  const onError = vi.fn();
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <div className="flex h-[560px] w-[340px] p-2">
+        <FloatingBotWorkSidebar
+          open
+          target={fixture.botRef}
+          layoutMode="wide"
+          onCloseSidebar={vi.fn()}
+          onOpenMain={vi.fn()}
+          onCloseBot={vi.fn()}
+          onJumpToMessage={onJumpToMessage}
+          onFocusComposer={vi.fn()}
+          onError={onError}
+        />
+      </div>
+    </RegistryContext>,
+    { router: "/" },
+  );
+  await userEvent.click(screen.getByRole("tab", { name: /To-dos/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^Closed to-dos/ }));
+  const goToMessage = screen.getByRole("button", { name: "Go to related message" });
+
+  const closedRow = screen.getByRole("button", { name: /^Audit mobile BotWorkPanel tabs/ });
+  await userEvent.click(closedRow);
+  goToMessage.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const list = page.getByRole("menu", { name: "Related messages" });
+  await expect
+    .element(
+      list.getByRole("menuitem", {
+        name: /^Added · Handed over, .*2020.*:05.*, Check the floating sidebar tasks$/,
+      }),
+    )
+    .toHaveFocus();
+  expect(onJumpToMessage).not.toHaveBeenCalled();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect
+    .element(list.getByRole("menuitem", { name: /^Closed, .*2020.*:05[^,]*$/ }))
+    .toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => onJumpToMessage.mock.calls).toEqual([["item-assistant-1"]]);
+  await userEvent.click(closedRow);
+
+  const openRow = screen.getByRole("button", { name: /^Verify Windows glass fallback/ });
+  await userEvent.click(openRow);
+  await userEvent.click(goToMessage);
+  await expect.poll(() => onJumpToMessage.mock.calls).toEqual([["item-assistant-1"], ["msg-u-1"]]);
+  expect(list.query()).toBeNull();
+  await userEvent.click(openRow);
+
+  expect(onError).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: /^Unify bot token rollup helpers/ }));
+  await userEvent.click(goToMessage);
+  await expect.element(goToMessage).toHaveAttribute("aria-disabled", "true");
+  expect(onError.mock.calls).toEqual([["No message about this to-do was found"]]);
+  expect(onJumpToMessage).toHaveBeenCalledTimes(2);
 });
 
 it("takes a question off the list after asking, without a message, and brings it back when that fails", async () => {

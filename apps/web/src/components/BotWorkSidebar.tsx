@@ -138,7 +138,11 @@ import { BotReviewTodos, BotTodoCloseError } from "./botWork/BotReviewTodos";
 import { BotTokenUsageTab } from "./botWork/BotTokenUsageTab";
 import { mentionWebBotTodo, useBotTodos, useWebBotTodoClose } from "./botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "./botWork/BotTodoDelete";
-import { useBotTodoMessageLinks } from "./botWork/BotTodoMessage";
+import {
+  ShowBotTodoMessageButton,
+  useBotTodoMessageLinks,
+  type BotTodoMessageLinks,
+} from "./botWork/BotTodoMessage";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "./botWork/BotTodoSwipeRow";
 import { BotTodoTimes } from "./botWork/BotTodoTimes";
 import { RowsInTurn, skippedRowStyle } from "./botWork/RowsInTurn";
@@ -589,7 +593,7 @@ function BotWorkBoard({
       canClose={canCloseTodos}
       onCloseTodo={closeNow}
       closeErrors={closeErrors}
-      locatingId={messageLinks.locatingId}
+      messageLinks={messageLinks}
       runs={runs}
     />
   );
@@ -1777,8 +1781,7 @@ function TodoTree(props: {
   readonly canClose: boolean;
   readonly onCloseTodo: (todo: BotTodo) => void;
   readonly closeErrors: ReadonlyMap<string | null, BotTodoCloseFailure>;
-  /** The to-do whose message is being looked for, or null. */
-  readonly locatingId: string | null;
+  readonly messageLinks: BotTodoMessageLinks | null;
   /** What open to-dos look their agents up in, or null while the bot folder is unknown. */
   readonly runs: Omit<ComponentProps<typeof TodoRuns>, "todoId"> | null;
 }) {
@@ -1796,7 +1799,7 @@ function TodoTree(props: {
     canClose,
     onCloseTodo,
     closeErrors,
-    locatingId,
+    messageLinks,
     runs,
   } = props;
   const hasChildren = todo.children.length > 0;
@@ -1830,7 +1833,7 @@ function TodoTree(props: {
         })
       : null;
   const handleContextMenu =
-    deletable || closeable
+    deletable || closeable || messageLinks !== null
       ? (position: { readonly x: number; readonly y: number }, source: ContextMenuSource) =>
           onContextMenu(todo, position, source)
       : undefined;
@@ -1842,7 +1845,7 @@ function TodoTree(props: {
         onContextMenu={handleContextMenu}
         canClose={canClose}
         onClose={closeable ? () => onCloseTodo(todo) : undefined}
-        locating={locatingId === todo.id}
+        messageLinks={messageLinks}
         toggle={
           hasChildren ? (
             <Button
@@ -1984,13 +1987,13 @@ function TodoRow(props: {
   readonly summary: BotTodoCounts | null;
   readonly canClose: boolean;
   readonly onClose?: (() => void) | undefined;
-  readonly locating: boolean;
+  readonly messageLinks: BotTodoMessageLinks | null;
   readonly onContextMenu?:
     | ((position: { readonly x: number; readonly y: number }, source: ContextMenuSource) => void)
     | undefined;
   readonly children: ReactNode;
 }) {
-  const { todo, under, summary, canClose, onClose, locating, onContextMenu } = props;
+  const { todo, under, summary, canClose, onClose, messageLinks, onContextMenu } = props;
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [textOpen, setTextOpen] = useState(false);
@@ -2017,7 +2020,7 @@ function TodoRow(props: {
     >
       <span className="flex size-5 shrink-0 items-center justify-center">{props.toggle}</span>
       <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
-        {locating ? (
+        {!textOpen && messageLinks?.locatingId === todo.id ? (
           <Spinner size="sm" tone="muted" />
         ) : (
           <TodoStatusIcon
@@ -2112,6 +2115,11 @@ function TodoRow(props: {
           </span>
         ) : null}
         {props.children}
+        {textOpen && messageLinks !== null ? (
+          <span className="-ms-2 flex">
+            <ShowBotTodoMessageButton todo={todo} links={messageLinks} size="xs" />
+          </span>
+        ) : null}
       </span>
     </div>
   );

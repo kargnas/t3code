@@ -16,6 +16,7 @@ import { createContext, use, type ReactElement, type ReactNode, type RefObject }
 import { Pressable, View, type ScrollViewInstance, type ViewInstance } from "react-native";
 import Animated from "react-native-reanimated";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
@@ -25,6 +26,7 @@ import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 import { BotTodoTimeLabelsRow, BotTodoTimes, useBotTodoTimeLabels } from "./BotTodoTimes";
 import { botTodoRowDismissalKey } from "./botTodoClose";
+import type { BotTodoMessageLinks } from "./BotTodoMessages";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAnimatedStyle, withTiming } from "react-native-reanimated";
 
@@ -63,6 +65,7 @@ export interface BotReviewActions {
   readonly onToggleCompleted: (todoId: string) => void;
   readonly onMention: (todo: BotTodo) => void;
   readonly onDelete: (todo: BotTodo) => void;
+  readonly messages: BotTodoMessageLinks | null;
   readonly renderClosed: (todos: ReadonlyArray<BotTodo>) => ReactNode;
 }
 
@@ -271,7 +274,10 @@ export function BotReviewUndoRow({ held }: { readonly held: BotTodoHeldClose }) 
 /** Why the last close of a row or of the section failed. */
 export function BotTodoCloseError({ failure }: { readonly failure: BotTodoCloseFailure }) {
   const m = useMessages();
-  const text = botTodoCloseErrorText(failure, m);
+  return <BotTodoRowProblem text={botTodoCloseErrorText(failure, m)} />;
+}
+
+export function BotTodoRowProblem({ text }: { readonly text: string }) {
   return (
     <View
       accessible
@@ -341,6 +347,7 @@ export function BotReviewTodo({
   if (node.kind === "completed") return <CompletedRow node={node} />;
   const { todo } = node;
   const failure = review.closeErrors.get(node.key);
+  const messageNotice = todo.contextOnly ? null : (review.messages?.noticeOf(todo) ?? null);
   const row = node.branch ? <BranchHeader node={node} /> : <LeafRow node={node} />;
   const swipeable = review.canClose && canCloseBotTodo(todo) && node.closeIds.length > 0;
   return (
@@ -364,6 +371,7 @@ export function BotReviewTodo({
         row
       )}
       {failure === undefined ? null : <BotTodoCloseError failure={failure} />}
+      {messageNotice === null ? null : <BotTodoRowProblem text={messageNotice} />}
       {node.children.map((child, index) => (
         <View key={child.key} style={{ paddingLeft: BRANCH_INDENT }}>
           <View
@@ -408,7 +416,8 @@ function Chevron({ expanded }: { readonly expanded: boolean }) {
 /** What a row's long-press menu and its screen reader actions offer. */
 function useRowActions(node: TodoNode) {
   const gt = useGT();
-  const { canClose, canOperate, onDelete, onHold, onMention } = useReview();
+  const { canClose, canOperate, messages, onDelete, onHold, onMention, openTexts, onToggleText } =
+    useReview();
   const { todo, closeIds } = node;
   const count = closeIds.length;
   const actions = [
@@ -421,6 +430,21 @@ function useRowActions(node: TodoNode) {
       enabled: canOperate,
       run: () => onMention(todo),
     },
+    ...(messages === null
+      ? []
+      : [
+          {
+            id: "message",
+            title: messages.label,
+            image: "text.bubble",
+            enabled: true,
+            run: () => {
+              // The button that shows the search is under the open text. A group has no such button.
+              if (!node.branch && !openTexts.has(node.key)) onToggleText(node.key);
+              messages.show(todo);
+            },
+          },
+        ]),
     {
       id: "close",
       title:
@@ -477,7 +501,7 @@ function useRowActions(node: TodoNode) {
 /** A group, or a parent whose own work goes on, over the rows under it. */
 function BranchHeader({ node }: { readonly node: TodoNode }) {
   const gt = useGT();
-  const { onToggle, openTexts, onToggleText } = useReview();
+  const { messages, onToggle, openTexts, onToggleText } = useReview();
   const { todo, closeIds, expanded } = node;
   const { accessibility, menu } = useRowActions(node);
   const textOpen = openTexts.has(node.key);
@@ -485,6 +509,7 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
   const textIsTitle = todo.content === null;
   const count = closeIds.length;
   const contextOnly = todo.contextOnly === true;
+  const locating = !contextOnly && messages?.locatingId === todo.id;
   // Everything under the group is closed, and only the group itself still waits.
   const onlyGroupLeft = count === 1 && closeIds[0] === todo.id;
   const showsBulk = count > 1;
@@ -492,7 +517,7 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
   const title = (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ expanded }}
+      accessibilityState={{ expanded, busy: locating }}
       accessibilityLabel={todo.title}
       {...(contextOnly ? {} : accessibility)}
       onPress={toggle}
@@ -556,6 +581,8 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
           >
             {contextOnly ? (
               <ParentState todo={todo} />
+            ) : locating ? (
+              <AppActivityIndicator size={13} />
             ) : (
               <SymbolView
                 name="list.bullet.indent"
@@ -630,7 +657,8 @@ function Under({ title }: { readonly title: string }) {
 
 function LeafRow({ node }: { readonly node: TodoNode }) {
   const gt = useGT();
-  const { canClose, canOperate, openTexts, onHold, onMention, onToggleText } = useReview();
+  const { canClose, canOperate, messages, openTexts, onHold, onMention, onToggleText } =
+    useReview();
   const { todo, closeIds } = node;
   const { accessibility, menu } = useRowActions(node);
   const open = openTexts.has(node.key);
@@ -688,6 +716,7 @@ function LeafRow({ node }: { readonly node: TodoNode }) {
                 disabled={!canOperate}
                 onPress={() => onMention(todo)}
               />
+              {messages === null ? null : <ShowTodoMessageButton todo={todo} messages={messages} />}
             </View>
           </View>
         ) : null}
@@ -710,16 +739,33 @@ function DueTime({ dueAt }: { readonly dueAt: string | null }) {
   );
 }
 
+export function ShowTodoMessageButton(props: {
+  readonly todo: BotTodo;
+  readonly messages: BotTodoMessageLinks;
+}) {
+  const { todo, messages } = props;
+  return (
+    <DetailButton
+      icon="text.bubble"
+      label={messages.label}
+      disabled={false}
+      busy={messages.locatingId === todo.id}
+      onPress={() => messages.show(todo)}
+    />
+  );
+}
+
 function DetailButton(props: {
   readonly icon: AppSymbolName;
   readonly label: string;
   readonly disabled: boolean;
+  readonly busy?: boolean;
   readonly onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled: props.disabled }}
+      accessibilityState={{ disabled: props.disabled, busy: props.busy === true }}
       disabled={props.disabled}
       hitSlop={{ top: 4, bottom: 4 }}
       onPress={props.onPress}
@@ -728,7 +774,11 @@ function DetailButton(props: {
         props.disabled && "opacity-50",
       )}
     >
-      <SymbolView name={props.icon} size={13} tintColorClassName="accent-foreground" />
+      {props.busy ? (
+        <AppActivityIndicator accessible={false} size={13} />
+      ) : (
+        <SymbolView name={props.icon} size={13} tintColorClassName="accent-foreground" />
+      )}
       <Text className="font-t3-medium text-xs">{props.label}</Text>
     </Pressable>
   );

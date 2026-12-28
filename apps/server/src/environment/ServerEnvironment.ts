@@ -335,6 +335,7 @@ export const make = Effect.gen(function* () {
       threadBulkArchiveOlder: true,
       threadBulkArchiveBatches: true,
       botTokenUsage: true,
+      botTodoMessages: true,
       botMessageReactions: true,
       botQuestionIgnore: true,
       threadDeliveryStatusRefresh: true,

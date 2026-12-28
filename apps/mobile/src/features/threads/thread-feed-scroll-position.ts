@@ -62,6 +62,27 @@ export function resolveThreadFeedReflowAnchor(
   return undefined;
 }
 
+const ROW_SHOWN_MAX_CHECKS = 120;
+
+/**
+ * Resolves once the native list shows a row that `scrollToIndex` went to. The list also calls a
+ * scroll done on a late event from the end it left, and takes the feed back there as soon as it may
+ * follow the end again.
+ */
+export async function threadFeedShowsRow(
+  list: Pick<LegendListRef, "getState">,
+  index: number,
+): Promise<void> {
+  // Counts checks, not time: a busy UI thread holds back the scroll and these timers alike.
+  for (let check = 0; check < ROW_SHOWN_MAX_CHECKS; check++) {
+    const state = list.getState();
+    const nativeScroll = state.contentLength - state.scrollLength - state.distanceFromEnd;
+    const rowTop = state.positionAtIndex(index) - nativeScroll;
+    if (rowTop < state.scrollLength && rowTop + state.sizeAtIndex(index) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 16));
+  }
+}
+
 /** Where a reader left a feed: its first visible row, and how far the viewport's top is into it. */
 export interface ThreadFeedPosition {
   readonly rowId: string;
