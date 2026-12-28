@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts/environment";
+import { CLI_RELEASE_REPOSITORY, cliReleaseRepository } from "@t3tools/shared/cliRelease";
 import { findVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
@@ -220,6 +221,7 @@ export const make = Effect.gen(function* () {
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const windowsDrivePaths = yield* opensWindowsDrivePaths();
+  const releaseRepository = cliReleaseRepository(hostPlatform);
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
     serverVersion: packageJson.version,
@@ -339,6 +341,9 @@ export const make = Effect.gen(function* () {
       botMessageReactions: true,
       botQuestionIgnore: true,
       threadDeliveryStatusRefresh: true,
+      ...(releaseRepository === CLI_RELEASE_REPOSITORY
+        ? {}
+        : { cliReleaseRepository: releaseRepository }),
       htmlPreviewTheme: true,
       agentFeedback: true,
       cloudMintKeyManifests: true,

@@ -136,7 +136,18 @@ describe("ssh tunnel scripts", () => {
     );
   });
 
-  it("names a mirror without its credentials when its download fails", () => {
+  it.each([
+    {
+      source: "the fork's releases",
+      releaseBaseUrl: null,
+      shown: "https://github.com/kargnas/t3code/releases/download",
+    },
+    {
+      source: "a mirror without its credentials",
+      releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
+      shown: "mirror.example/t3",
+    },
+  ])("downloads from $source and names it on failure", ({ releaseBaseUrl, shown }) => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
     try {
       const bin = NodePath.join(root, "bin");
@@ -147,13 +158,17 @@ describe("ssh tunnel scripts", () => {
         `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
         { mode: 0o755 },
       );
-      NodeFS.writeFileSync(NodePath.join(bin, "curl"), "#!/bin/sh\nexit 22\n", { mode: 0o755 });
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "curl"),
+        '#!/bin/sh\necho "$*" >> "$HOME/requests"\nexit 22\n',
+        { mode: 0o755 },
+      );
       const runner = NodePath.join(root, "run-t3.sh");
       NodeFS.writeFileSync(
         runner,
         SshTunnel.buildRemoteT3RunnerScript({
           ...ARCHIVE,
-          releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
+          releaseBaseUrl,
         }),
       );
       const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
@@ -161,7 +176,11 @@ describe("ssh tunnel scripts", () => {
         env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
       });
       assert.notEqual(result.status, 0);
-      assert.include(result.stderr, "mirror.example/t3");
+      assert.include(result.stderr, shown);
+      assert.include(
+        NodeFS.readFileSync(NodePath.join(root, "home", "requests"), "utf8"),
+        `${shown}/v${ARCHIVE.archiveVersion}/SHA256SUMS`,
+      );
       assert.notInclude(result.stderr, "mirror-secret");
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });

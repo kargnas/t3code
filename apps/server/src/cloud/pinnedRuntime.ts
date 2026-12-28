@@ -24,6 +24,7 @@ import {
   cliReleaseAssetUrl,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
+  cliReleaseRepository,
   type CliArchivePlatformKey,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
@@ -197,10 +198,15 @@ const decodeGithubReleaseIndex = Schema.decodeUnknownEffect(
 );
 
 const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_github_release_assets")(
-  function* (httpClient: HttpClient.HttpClient, version: string, githubToken: string) {
+  function* (
+    httpClient: HttpClient.HttpClient,
+    repository: string,
+    version: string,
+    githubToken: string,
+  ) {
     const tag = `v${version}`;
     for (let page = 1; page <= GITHUB_RELEASE_INDEX_MAX_PAGES; page += 1) {
-      const url = cliReleaseIndexPageUrl(page);
+      const url = cliReleaseIndexPageUrl(repository, page);
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
         HttpClientRequest.setHeader("Authorization", `Bearer ${githubToken}`),
@@ -432,7 +438,12 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
     }
     return yield* fetchReleaseAsset(
       input.httpClient,
-      cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
+      cliReleaseAssetUrl(
+        cliReleaseRepository(input.platform),
+        input.version,
+        fileName,
+        input.releaseBaseUrl,
+      ),
       step,
       resume,
       onProgress,
@@ -523,6 +534,7 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
   const fetchChecksumsFromApi = Effect.gen(function* () {
     releaseAssets = yield* resolveGithubReleaseAssets(
       input.httpClient,
+      cliReleaseRepository(input.platform),
       input.version,
       input.githubToken!,
     );

@@ -173,9 +173,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   );
   it.effect.each([
     { platform: "darwin", architecture: "arm64", supported: true },
-    { platform: "linux", architecture: "x64", libc: "musl", supported: false },
+    {
+      platform: "linux",
+      architecture: "x64",
+      libc: "musl",
+      supported: false,
+      releases: "kargnas/t3code",
+    },
     { platform: "win32", architecture: "arm64", supported: false },
-  ] as const)("advertises voice transcription on $platform-$architecture: $supported", (host) =>
+  ] as const)("advertises what $platform-$architecture supports and who releases it", (host) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -191,6 +197,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         Effect.provideService(HostProcess.LinuxLibc, "libc" in host ? host.libc : "gnu"),
       );
       expect(descriptor.capabilities.voiceTranscription).toBe(host.supported);
+      expect(descriptor.capabilities.cliReleaseRepository).toBe(
+        "releases" in host ? host.releases : undefined,
+      );
     }),
   );
   it.effect.each([

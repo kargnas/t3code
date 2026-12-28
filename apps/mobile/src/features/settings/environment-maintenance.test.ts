@@ -62,6 +62,14 @@ describe("environment release checks", () => {
         .join("")}</feed>`,
     );
 
+  const server = (serverVersion: string, cliReleaseRepository?: string) => ({
+    serverVersion,
+    capabilities: {
+      repositoryIdentity: true,
+      ...(cliReleaseRepository === undefined ? {} : { cliReleaseRepository }),
+    },
+  });
+
   it("keeps nightly and preview hosts on their channel without using the anonymous API quota", async () => {
     vi.stubGlobal(
       "fetch",
@@ -77,13 +85,50 @@ describe("environment release checks", () => {
           : new Response(null, { status: 403 }),
       ),
     );
-    expect(await findEnvironmentUpdate("1.0.0-nightly.20260923.1", signal)).toBe(
+    expect(await findEnvironmentUpdate(server("1.0.0-nightly.20260923.1"), signal)).toBe(
       "1.0.0-nightly.20260924.2",
     );
-    expect(await findEnvironmentUpdate("1.0.0-nightly.20260924.2", signal)).toBeNull();
-    expect(await findEnvironmentUpdate("1.0.0-preview.20260923.1", signal)).toBe(
+    expect(await findEnvironmentUpdate(server("1.0.0-nightly.20260924.2"), signal)).toBeNull();
+    expect(await findEnvironmentUpdate(server("1.0.0-preview.20260923.1"), signal)).toBe(
       "1.0.0-preview.20260924.3",
     );
-    expect(await findEnvironmentUpdate("1.0.0-preview.20260925.1", signal)).toBeNull();
+    expect(await findEnvironmentUpdate(server("1.0.0-preview.20260925.1"), signal)).toBeNull();
   });
+
+  it.each([
+    {
+      names: "no repository",
+      repository: undefined,
+      requests: [
+        "https://github.com/pingdotgg/t3code/releases.atom",
+        "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=1",
+      ],
+    },
+    {
+      names: "kargnas/t3code",
+      repository: "kargnas/t3code",
+      requests: ["https://api.github.com/repos/kargnas/t3code/releases?per_page=100&page=1"],
+    },
+  ])(
+    "finds the newest release with a CLI for a server that names $names",
+    async ({ repository, requests }) => {
+      const requested: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          requested.push(url);
+          return url.endsWith(".atom")
+            ? feed("v1.0.0")
+            : Response.json([
+                { tag_name: "v1.0.0-nightly.20260924.3", assets: [{ name: "nightly-mac.yml" }] },
+                { tag_name: "v1.0.0-nightly.20260924.2", assets: [{ name: "SHA256SUMS" }] },
+              ]);
+        }),
+      );
+      expect(
+        await findEnvironmentUpdate(server("1.0.0-nightly.20260923.1", repository), signal),
+      ).toBe("1.0.0-nightly.20260924.2");
+      expect(requested).toEqual(requests);
+    },
+  );
 });

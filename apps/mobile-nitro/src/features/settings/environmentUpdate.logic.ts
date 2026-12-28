@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 export const Release = Schema.Struct({
   tag_name: Schema.String,
   draft: Schema.optionalKey(Schema.Boolean),
+  assets: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))),
 });
 type Release = typeof Release.Type;
 

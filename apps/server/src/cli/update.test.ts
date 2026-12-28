@@ -97,21 +97,32 @@ const unusedProcessRunnerLayer = Layer.succeed(
   }),
 );
 
-it.effect("authenticates each release page until the requested channel is found", () =>
+it.effect.each([
+  { platform: "linux", repository: "kargnas/t3code" },
+  { platform: "darwin", repository: "pingdotgg/t3code" },
+  { platform: "win32", repository: "pingdotgg/t3code" },
+] as const)("finds $platform's newest release with a CLI in $repository", (row) =>
   Effect.gen(function* () {
     const pages: string[] = [];
     const httpClient = HttpClient.make((request) => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/pingdotgg/t3code/releases");
+      assert.equal(url.pathname, `/repos/${row.repository}/releases`);
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
       pages.push(`${page}/${url.searchParams.get("per_page")}`);
-      const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
+      const releases =
+        page === "1"
+          ? [
+              { tag_name: "v1.2.4-preview.20260101.1", assets: [{ name: "SHA256SUMS" }] },
+              { tag_name: "v1.2.4", assets: [{ name: "latest-mac.yml" }] },
+            ]
+          : [{ tag_name: "v1.2.3", assets: [{ name: "SHA256SUMS" }] }];
+      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
     });
     const version = yield* resolveNewestVersion("stable").pipe(
+      Effect.provideService(HostProcess.Platform, row.platform),
       Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );

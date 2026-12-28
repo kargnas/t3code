@@ -109,6 +109,49 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
   );
 
   it.effect.each([
+    { platform: "linux", repository: "kargnas/t3code" },
+    { platform: "darwin", repository: "pingdotgg/t3code" },
+  ] as const)("looks for $platform's archive in $repository", ({ platform, repository }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-source-" });
+      const requests: string[] = [];
+      const install = (githubToken?: string) =>
+        ensurePinnedRuntimeInstalled({
+          baseDir,
+          version,
+          fs,
+          path,
+          platform,
+          arch: "arm64",
+          githubToken,
+          httpClient: HttpClient.make((request) => {
+            requests.push(request.url);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                request.url.startsWith("https://api.github.com/")
+                  ? Response.json([])
+                  : new Response(null, { status: 404 }),
+              ),
+            );
+          }),
+          runner: extractingRunner(fs, path),
+          validate: () => Effect.void,
+        }).pipe(Effect.flip);
+      yield* install();
+      yield* install("token");
+      const checksums = `https://github.com/${repository}/releases/download/v${version}/SHA256SUMS`;
+      assert.deepEqual(requests, [
+        checksums,
+        checksums,
+        `https://api.github.com/repos/${repository}/releases?per_page=100&page=1`,
+      ]);
+    }),
+  );
+
+  it.effect.each([
     { name: "body fails after the host answered", first: "body fails", honorsRange: true },
     {
       name: "body stalls and its resume ends early",
