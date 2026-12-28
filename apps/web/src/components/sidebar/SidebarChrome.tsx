@@ -187,8 +187,11 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
         // Modified clicks open another tab or window.
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         closeBotPane();
-        // Home would replace itself with this same draft, leaving a duplicate Back stop.
-        if (isHomeDraftOpen(router)) event.preventDefault();
+        // The home page opens its draft by itself. Going to it again would undo the draft it opens
+        // as the bot's pane closes, or leave a duplicate Back stop once that draft is open.
+        if (router.state.location.pathname === "/" || isHomeDraftOpen(router)) {
+          event.preventDefault();
+        }
       }}
       to="/"
     >
