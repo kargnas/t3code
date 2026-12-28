@@ -2,11 +2,12 @@
 # Installs the T3 Code CLI from a GitHub Release archive. Needs only sh, tar,
 # sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
-#   curl -fsSL https://t3.codes/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/kargnas/t3code/main/scripts/install.sh | sh
 #
 # Environment:
 #   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview
-#                            (default: stable; preview is a maintainers' test train)
+#                            (default: nightly on Linux, stable elsewhere; preview is a
+#                            maintainers' test train)
 #   T3CODE_VERSION           exact version to install (overrides T3CODE_CHANNEL)
 #   T3CODE_HOME              T3 home directory (default: ~/.t3)
 #   T3CODE_INSTALL_BIN_DIR   where the `t3` command goes (default: ~/.local/bin)
@@ -17,7 +18,11 @@
 # instead of fetching the release again.
 set -eu
 
-repo="pingdotgg/t3code"
+# This fork's releases carry the CLI for Linux only, and all of them are nightlies.
+case "$(uname -s)" in
+  Linux) repo="kargnas/t3code" default_channel=nightly ;;
+  *) repo="pingdotgg/t3code" default_channel=stable ;;
+esac
 base_url="${T3CODE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
 t3_home="${T3CODE_HOME:-$HOME/.t3}"
 case "$t3_home" in
@@ -182,7 +187,7 @@ else
   fail "sha256sum or shasum is required"
 fi
 
-channel="${T3CODE_CHANNEL:-stable}"
+channel="${T3CODE_CHANNEL:-$default_channel}"
 version="${T3CODE_VERSION:-}"
 if [ -z "$version" ]; then
   case "$channel" in
@@ -200,7 +205,8 @@ if [ -z "$version" ]; then
     page=1
     while [ -z "$version" ] && [ "$page" -le 10 ]; do
       fetch "https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
-      version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
+      # A fork release is public before its archives are attached, and SHA256SUMS comes last.
+      version="$(sed -n -e '/"tag_name":/h' -e "/\"name\": *\"SHA256SUMS\"/{g;s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p;}" "$tmp_index" | head -n 1)"
       grep -q '"tag_name"' "$tmp_index" || break
       page=$((page + 1))
     done
@@ -243,6 +249,9 @@ else
   fetch_status=0
   fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
   if [ "$fetch_status" -eq 44 ]; then
+    if [ "$platform" = linux ] && [ -z "${T3CODE_RELEASE_BASE_URL:-}" ]; then
+      fail "https://github.com/${repo}/releases has no Linux archive for t3 ${version}; a new nightly gets one a few minutes after it is published"
+    fi
     fail "t3 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g t3@${version}\`"
   elif [ "$fetch_status" -ne 0 ]; then
     fail "could not download the release checksums"

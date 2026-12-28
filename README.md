@@ -4,7 +4,7 @@
 
 This personal fork of [T3 Code](https://github.com/pingdotgg/t3code) adds a persistent bot that works across projects. Ask it to start coding threads, review its progress from your phone, or let a second machine take over when the first goes offline.
 
-**Fork downloads** · [macOS (Apple silicon) and Windows (x64)](https://github.com/kargnas/t3code/releases) · [Android APK](https://github.com/kargnas/t3code/releases/tag/android-latest)
+**Fork downloads** · [macOS (Apple silicon) and Windows (x64)](https://github.com/kargnas/t3code/releases) · [Linux server (x64 and arm64)](#run-the-bot-on-a-linux-server) · [Android APK](https://github.com/kargnas/t3code/releases/tag/android-latest)
 
 ## Keep the bot beside your work
 
@@ -48,6 +48,16 @@ The **Tokens** tab splits usage across the conversation, routines and delegated 
 </p>
 
 _The screenshots use fictional projects, conversations, machine names and usage data._
+
+## Run the bot on a Linux server
+
+On an x64 or arm64 Linux server, install the `t3` server and command line from this fork’s newest nightly:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kargnas/t3code/main/scripts/install.sh | sh
+```
+
+Start it with `t3 serve`, or run `t3 up --lan` to keep it running in the background and [connect your other devices](./docs/user/remote-access.md#pair-over-a-lan-or-private-network) over your network or Tailscale. This fork’s builds do not include T3 Connect. `t3 update` moves the server to this fork’s newest nightly. While it runs in the background, you can also update it from the app.
 
 ## More in this fork
 

@@ -3,8 +3,26 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
-export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
+export const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+
+/** The GitHub repository a host on `platform` installs and updates from: this fork's releases carry
+ * the CLI for Linux only. */
+export function cliReleaseRepository(platform: NodeJS.Platform): string {
+  return platform === "linux" ? "kargnas/t3code" : CLI_RELEASE_REPOSITORY;
+}
+
+/** The POSIX install script that follows {@link cliReleaseRepository}. */
+export function cliInstallScriptUrl(platform: NodeJS.Platform): string {
+  const repository = cliReleaseRepository(platform);
+  return repository === CLI_RELEASE_REPOSITORY
+    ? "https://t3.codes/install.sh"
+    : `https://raw.githubusercontent.com/${repository}/main/scripts/install.sh`;
+}
+
+export function cliReleasesPageUrl(repository: string): string {
+  return `https://github.com/${repository}/releases`;
+}
+
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
@@ -42,13 +60,15 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
-const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
+const cliReleaseDefaultBaseUrl = (repository: string) =>
+  `${cliReleasesPageUrl(repository)}/download`;
 
 export function cliReleaseDownloadBaseUrl(
+  repository: string,
   version: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
+  baseUrl?: string,
 ): string {
-  return `${(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
+  return `${(baseUrl?.trim() || cliReleaseDefaultBaseUrl(repository)).replace(/\/+$/, "")}/v${version}`;
 }
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
@@ -60,11 +80,16 @@ export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<stri
 
 /** A file of release `version`, from `baseUrl` laid out as GitHub's release downloads. */
 export function cliReleaseAssetUrl(
+  repository: string,
   version: string,
   fileName: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
+  baseUrl?: string,
 ): string {
-  return releaseAssetUrl(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL, `v${version}`, fileName);
+  return releaseAssetUrl(
+    baseUrl?.trim() || cliReleaseDefaultBaseUrl(repository),
+    `v${version}`,
+    fileName,
+  );
 }
 
 export function parseChecksums(text: string): ReadonlyMap<string, string> {
@@ -138,8 +163,8 @@ export function acceptsTrackSwitchRelease(
 }
 
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
-export function cliReleaseIndexPageUrl(page: number, pageSize = 100): string {
-  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=${pageSize}&page=${page}`;
+export function cliReleaseIndexPageUrl(repository: string, page: number, pageSize = 100): string {
+  return `https://api.github.com/repos/${repository}/releases?per_page=${pageSize}&page=${page}`;
 }
 
 /** Draft assets are not publicly downloadable; include them only when authenticated. */
@@ -147,12 +172,15 @@ export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
     readonly draft?: boolean | undefined;
+    readonly assets?: ReadonlyArray<{ readonly name: string }> | undefined;
   }>,
   channel: CliReleaseChannel,
   options?: { readonly includeDrafts?: boolean },
 ): string | undefined {
   for (const release of releases) {
     if (release.draft && options?.includeDrafts !== true) continue;
+    // A release can be public before its archives are attached, and the checksums come last.
+    if (release.assets?.every(({ name }) => name !== CLI_RELEASE_CHECKSUMS_FILE)) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined) continue;
     if (cliReleaseChannelOf(version) === channel) return version;

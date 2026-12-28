@@ -264,6 +264,12 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
               error,
             );
           }
+          if (platform === "linux" && isUnpublishedRelease(error)) {
+            return failWith(
+              `t3@${targetVersion} has no Linux download yet. A new nightly gets one a few minutes after it is published, so try again then.`,
+              error,
+            );
+          }
           const downloadFailure = [
             error.httpStatus === undefined ? undefined : `HTTP ${error.httpStatus}`,
             error.downloadHost === undefined ? undefined : `from ${error.downloadHost}`,

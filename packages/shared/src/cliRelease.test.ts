@@ -25,11 +25,12 @@ describe("cliRelease", () => {
     expect(cliArchiveTarCommand("win32", {})).toBe("C:\\Windows\\System32\\tar.exe");
   });
 
-  it("picks the newest non-draft release on the requested channel", () => {
+  it("picks the newest non-draft release with a CLI on the requested channel", () => {
     const releases = [
       { tag_name: "v1.2.4-preview.20260912.9", draft: true },
       { tag_name: "v1.2.4-preview.20260912.8" },
-      { tag_name: "v1.2.4-nightly.20260912.7" },
+      { tag_name: "v1.2.4-nightly.20260912.8", assets: [{ name: "nightly-mac.yml" }] },
+      { tag_name: "v1.2.4-nightly.20260912.7", assets: [{ name: "SHA256SUMS" }] },
       { tag_name: "desktop-preview" },
       { tag_name: "v1.2.3" },
       { tag_name: "v1.2.3-nightly.20260911.2" },
