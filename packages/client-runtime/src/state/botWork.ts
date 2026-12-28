@@ -11,6 +11,7 @@ import { ensureInlineContextReferences } from "../composerEditor/inlineContextRe
 import { errorDisplayMessage, type Marked } from "../errors/index.ts";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
+import { resolveUserMessageDelivery } from "../userMessage.ts";
 import {
   botHistoryGapBetween,
   findBotMessage,
@@ -25,17 +26,21 @@ import {
 import { threadKey } from "./entities.ts";
 import {
   delegatedChildIsWorking,
+  threadRunStatusIsActive,
   type EnvironmentProject,
   type EnvironmentThreadShell,
+  type ThreadStructure,
 } from "./models.ts";
 import type { createOrchestrationEnvironmentAtoms } from "./orchestration.ts";
 import {
+  isAtomCommandOutcomeUnknown,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommand,
   type AtomCommandResult,
 } from "./runtime.ts";
+import { threadHasCaughtUpTo, type EnvironmentThreadState } from "./threadState.ts";
 import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
 import {
   BOT_ANSWERS_MARKER,
@@ -55,7 +60,13 @@ import {
   type ExecutionEnvironmentCapabilities,
   type ScopedThreadRef,
 } from "@t3tools/contracts/environment";
-import type { EnvironmentId, MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type MessageId,
+  type NodeId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   BotTodoMessage,
   BotTodoMessageKind,
@@ -1028,10 +1039,10 @@ export function botAnswersAwaitRecord(groups: BotQuestionGroups | null, drafts: 
 }
 
 /**
- * The revision one of the bot's lists is read under. The bot's hook records a sent answer in the
- * middle of a turn unannounced, so while one waits the question list is read again at each step the
- * bot takes (`steps`, its thread's item count). `changed` counts what the server changed outside a
- * run of the bot there, such as what a sync brought.
+ * The revision one of the bot's lists is read under. The bot records a sent answer and regroups
+ * its to-dos in the middle of a turn unannounced, so meanwhile that list is read again at each step
+ * the bot takes (`steps`, its thread's item count). `changed` counts what the server changed
+ * outside a run of the bot there, such as what a sync brought.
  */
 export function botListRevision(
   runEndedAt: string | null,
@@ -1454,9 +1465,9 @@ export function parseBotDeletedTodosMessage(
 }
 
 /**
- * The send that carries the owner's answers or a to-do notice. It names no dispatch mode, so the
- * server puts it into a running turn that takes a steer, as it does with a typed message.
- * Claude Code runs the bot's prompt hook for a message it takes in the middle of a turn too.
+ * The send that carries the owner's answers, or a notice or request about to-dos. It names no
+ * dispatch mode, so the server puts it into a running turn that takes a steer, as it does with a
+ * typed message. Claude Code runs the bot's prompt hook for a message it takes in the middle of a turn too.
  */
 function botAnswersTurnInput(input: {
   readonly shell: EnvironmentThreadShell;
@@ -1471,6 +1482,114 @@ function botAnswersTurnInput(input: {
     runtimeMode: shell.runtimeMode,
     interactionMode: shell.interactionMode,
   };
+}
+
+// The bot's hook reads this text, so it is the same in every language.
+const BOT_TODO_REGROUP_MARKER = "[t3-todo-regroup v1]";
+const BOT_TODO_REGROUP_REQUEST = `${BOT_TODO_REGROUP_MARKER}\n할 일을 서비스별로 다시 묶어 줘`;
+
+/** A regroup request from any view of this device that the bot's thread does not show yet. */
+export const botTodoRegroupSendingAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make(false).pipe(Atom.keepAlive),
+);
+
+/** The message of a request that the server may have taken without answering. */
+const unansweredBotTodoRegroupAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<MessageId | null>(null).pipe(Atom.keepAlive),
+);
+
+/**
+ * Whether the bot still has a regroup request to finish, from any window or device. Null while its
+ * thread is not loaded.
+ */
+export function hasOpenBotTodoRegroup(
+  thread: Pick<ThreadStructure, "messages" | "runs" | "turnItems"> | null,
+): boolean | null {
+  if (thread === null) return null;
+  const isRequest = (text: string) => text.startsWith(`${BOT_TODO_REGROUP_MARKER}\n`);
+  const openRuns = new Set(
+    thread.runs.flatMap((run) => (threadRunStatusIsActive(run.status) ? [run.id] : [])),
+  );
+  return (
+    thread.messages.some(
+      (message) =>
+        message.role === "user" &&
+        message.runId !== null &&
+        openRuns.has(message.runId) &&
+        isRequest(message.text),
+    ) ||
+    // A turn can end before it read a steer. The server then moves the steer into a new run.
+    thread.turnItems.some(
+      (item) =>
+        item.type === "user_message" &&
+        isRequest(item.text) &&
+        resolveUserMessageDelivery({
+          intent: item.inputIntent,
+          status: item.status,
+          continuesSteer: false,
+        })?.state === "unread",
+    )
+  );
+}
+
+/** Asks the bot to regroup its to-dos, or returns null while an earlier request is still open. */
+export async function requestBotTodoRegroup(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly shell: EnvironmentThreadShell;
+  readonly messageId: MessageId;
+  readonly threadStateAtom: Atom.Atom<EnvironmentThreadState>;
+  readonly startTurn: (args: {
+    readonly environmentId: EnvironmentId;
+    readonly input: StartThreadTurnInput;
+  }) => Promise<AtomCommandResult<{ readonly sequence?: number }, unknown>>;
+}) {
+  const { registry, shell, threadStateAtom } = input;
+  const { environmentId } = shell;
+  const sending = botTodoRegroupSendingAtom(environmentId);
+  const unanswered = unansweredBotTodoRegroupAtom(environmentId);
+  const thread = Option.getOrNull(registry.get(threadStateAtom).data);
+  if (thread === null || registry.get(sending) || hasOpenBotTodoRegroup(thread)) return null;
+  const earlier = registry.get(unanswered);
+  const messageId =
+    earlier === null || thread.messages.some(({ id }) => id === earlier)
+      ? input.messageId
+      : earlier;
+
+  registry.set(sending, true);
+  try {
+    const result = await input.startTurn({
+      environmentId,
+      input: {
+        ...botAnswersTurnInput({ shell, messageId, text: BOT_TODO_REGROUP_REQUEST }),
+        // The server takes a command id once, so repeating an unanswered request sends it once.
+        commandId: CommandId.make(`bot-todo-regroup:${messageId}`),
+      },
+    });
+    registry.set(unanswered, isAtomCommandOutcomeUnknown(result) ? messageId : null);
+    if (result._tag === "Success") {
+      const { sequence } = result.value;
+      const caughtUp = (state: EnvironmentThreadState) =>
+        threadHasCaughtUpTo(
+          { messageId, sequence },
+          { sequence: state.sequence, messages: Option.getOrUndefined(state.data)?.messages },
+        );
+      // Until the thread shows the request, only this lock keeps another press from sending it again.
+      await new Promise<void>((resolve) => {
+        const stop = registry.subscribe(threadStateAtom, (state) => {
+          if (!caughtUp(state)) return;
+          stop();
+          resolve();
+        });
+        if (caughtUp(registry.get(threadStateAtom))) {
+          stop();
+          resolve();
+        }
+      });
+    }
+    return result;
+  } finally {
+    registry.set(sending, false);
+  }
 }
 
 export interface BotQueuedRunCandidate {

@@ -1,10 +1,12 @@
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import {
   BOT_CODING_UNGROUPED_REPO_KEY,
   BOT_DELETED_TODOS_MARKER,
@@ -59,6 +61,7 @@ import {
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
   groupBotAgentsByRepository,
+  hasOpenBotTodoRegroup,
   isBotDeletedTodosMessage,
   isBotLaunchedThread,
   isBotRemoteDelegatedThread,
@@ -74,6 +77,7 @@ import {
   partitionBotTodoChildren,
   resolveBotTodoRowPresentation,
   resolveClosedTodoGroupRowPresentation,
+  requestBotTodoRegroup,
   reviewBotTodoCount,
   sendBotQuestionAnswers,
   toggleCollapsedBotCodingRepo,
@@ -93,8 +97,9 @@ import {
 } from "./botWork.ts";
 import { threadKey } from "./entities.ts";
 import { presentThreadShell } from "./models.ts";
-import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { v2MessageRow, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import type { AtomCommandResult } from "./runtime.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
 import {
   BOT_ANSWERS_MARKER,
@@ -117,6 +122,9 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+  OrchestrationV2RunStatus,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -2024,6 +2032,176 @@ describe("bot to-do deletion", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("bot to-do regrouping", () => {
+  const environmentId = EnvironmentId.make("bot-regroup");
+  const threadId = botThreadId(environmentId);
+  const shell = presentThreadShell(environmentId, { ...v2ThreadShell, id: threadId });
+  const at = DateTime.makeUnsafe("2026-12-29T00:00:00.000Z");
+  const request = "[t3-todo-regroup v1]\n할 일을 서비스별로 다시 묶어 줘";
+  const threadWith = (runStatus: OrchestrationV2RunStatus, text: string) => {
+    const run: OrchestrationV2Run = {
+      id: RunId.make("run"),
+      threadId,
+      ordinal: 1,
+      providerInstanceId: shell.providerInstanceId,
+      modelSelection: shell.modelSelection,
+      providerThreadId: null,
+      // A steered request joins a turn that another message started.
+      userMessageId: MessageId.make("turn-start"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: runStatus,
+      requestedAt: at,
+      startedAt: at,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    const message: OrchestrationV2ConversationMessage = {
+      createdBy: "user",
+      creationSource: "web",
+      id: MessageId.make("regroup"),
+      threadId,
+      runId: run.id,
+      nodeId: null,
+      role: "user",
+      text,
+      attachments: [],
+      streaming: false,
+      createdAt: at,
+      updatedAt: at,
+    };
+    return { ...v2Projection, runs: [run], messages: [message] };
+  };
+  const liveState = (sequence: number, data = v2Projection): EnvironmentThreadState => ({
+    ...EMPTY_ENVIRONMENT_THREAD_STATE,
+    status: "live",
+    sequence,
+    data: Option.some(data),
+  });
+  const setup = () => {
+    const registry = AtomRegistry.make();
+    const threadStateAtom = Atom.make(liveState(1)).pipe(Atom.keepAlive);
+    const startTurn = vi.fn<Parameters<typeof requestBotTodoRegroup>[0]["startTurn"]>();
+    const press = (messageId = "regroup") =>
+      requestBotTodoRegroup({
+        registry,
+        shell,
+        messageId: MessageId.make(messageId),
+        threadStateAtom,
+        startTurn,
+      });
+    return {
+      registry,
+      threadStateAtom,
+      startTurn,
+      press,
+      [Symbol.dispose]: () => registry.dispose(),
+    };
+  };
+
+  it("sends one request however often it is pressed, and the next only after that run ended", async () => {
+    using fixture = setup();
+    const { registry, threadStateAtom, startTurn, press } = fixture;
+    const { promise: accepted, resolve: accept } =
+      Promise.withResolvers<AtomCommandResult<{ readonly sequence: number }, unknown>>();
+    startTurn.mockReturnValueOnce(accepted).mockResolvedValue(AsyncResult.success({ sequence: 9 }));
+
+    const first = press();
+    expect(await Promise.all([press(), press()])).toEqual([null, null]);
+    accept(AsyncResult.success({ sequence: 5 }));
+    await accepted;
+    // The server has the request, and the thread on this device does not show it yet.
+    expect(await press()).toBeNull();
+    registry.set(threadStateAtom, liveState(4));
+    expect(await press()).toBeNull();
+
+    registry.set(threadStateAtom, liveState(5, threadWith("queued", request)));
+    expect((await first)?._tag).toBe("Success");
+    expect(await press()).toBeNull();
+    registry.set(threadStateAtom, liveState(6, threadWith("running", request)));
+    expect(await press()).toBeNull();
+    expect(startTurn).toHaveBeenCalledTimes(1);
+    const { input } = startTurn.mock.calls[0]![0];
+    expect(input.threadId).toBe(threadId);
+    expect(input.message.text).toBe(request);
+    // No queue pin: the server steers it into a running turn, as it does a typed message.
+    expect(input.dispatchMode).toBeUndefined();
+
+    registry.set(threadStateAtom, liveState(9, threadWith("completed", request)));
+    expect((await press())?._tag).toBe("Success");
+    expect(startTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it("can be pressed again after a send that failed, and sends nothing before the thread is loaded", async () => {
+    using fixture = setup();
+    const { registry, threadStateAtom, startTurn, press } = fixture;
+    startTurn
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))))
+      .mockResolvedValue(AsyncResult.success({ sequence: 1 }));
+    expect((await press())?._tag).toBe("Failure");
+    expect((await press())?._tag).toBe("Success");
+    registry.set(threadStateAtom, EMPTY_ENVIRONMENT_THREAD_STATE);
+    expect(await press()).toBeNull();
+    expect(startTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it("repeats a request without an answer as the same command, until the thread shows it", async () => {
+    using fixture = setup();
+    const { registry, threadStateAtom, startTurn, press } = fixture;
+    startTurn.mockResolvedValue(
+      AsyncResult.failure(
+        Cause.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId,
+            message: "Late",
+            outcomeUnknown: true,
+          }),
+        ),
+      ),
+    );
+    await press("regroup");
+    await press("again");
+    registry.set(threadStateAtom, liveState(5, threadWith("completed", request)));
+    await press("later");
+    const [first, repeated, later] = startTurn.mock.calls.map(([{ input }]) => ({
+      commandId: input.commandId,
+      messageId: input.message.messageId,
+    }));
+    expect(first).toEqual({ commandId: expect.any(String), messageId: "regroup" });
+    expect(repeated).toEqual(first);
+    expect(later).toMatchObject({ messageId: "later" });
+    expect(later?.commandId).not.toBe(first?.commandId);
+  });
+
+  it("counts a request only while its run is unfinished, and never a message that quotes one", () => {
+    const openIn = (status: OrchestrationV2RunStatus, text = request) =>
+      hasOpenBotTodoRegroup(threadWith(status, text));
+    expect([openIn("queued"), openIn("running")]).toEqual([true, true]);
+    expect([openIn("failed"), openIn("interrupted"), openIn("cancelled")]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(openIn("running", `What does this do?\n${request}`)).toBe(false);
+  });
+
+  it("stays open after a turn that ended without reading it, until the server moved or dropped it", () => {
+    const { item } = v2MessageRow(request, 1);
+    if (item.type !== "user_message") throw new Error("Expected a user message");
+    const openWith = (status: OrchestrationV2TurnItem["status"]) =>
+      hasOpenBotTodoRegroup({
+        ...threadWith("completed", request),
+        turnItems: [{ ...item, inputIntent: "steer", status }],
+      });
+    expect([openWith("pending"), openWith("completed"), openWith("cancelled")]).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 });
 
