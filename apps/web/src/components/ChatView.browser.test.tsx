@@ -28,14 +28,17 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { startBotPaneTracking, useBotPaneStore } from "~/botPane";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readProjects } from "~/state/entities";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
@@ -50,6 +53,7 @@ import {
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import type { AppRouter } from "~/router";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -462,6 +466,46 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   // Typed text belongs after the chip; before it, `/` touches the chip's link and reads as a path.
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
+
+it.each([
+  {
+    way: "by the home link",
+    closePane: () => userEvent.click(page.getByRole("link", { name: "T3 Code home" })),
+  },
+  {
+    way: "for a page that is left before it has loaded",
+    closePane: (router: AppRouter) => {
+      void router.navigate({ to: "/usage" });
+      // The home page sees the pane close while the other page loads.
+      flushSync(() => {});
+      return router.navigate({ to: "/" });
+    },
+  },
+])(
+  "a project that arrives behind the open bot pane opens its draft once the pane closes $way",
+  async ({ closePane }) => {
+    await page.viewport(1400, 900);
+    using _environment = installFakeEnvironment([]);
+    using stack = new DisposableStack();
+    stack.defer(() => useBotPaneStore.setState({ open: false }));
+    useBotPaneStore.setState({ open: true });
+    await using app = await openApp("/");
+    stack.defer(startBotPaneTracking(app.router));
+
+    // Once the project is here, the page shows either the home page or that project's draft.
+    await vi.waitFor(() => {
+      expect(readProjects()).toHaveLength(1);
+      expect(document.querySelector("main")).not.toBeNull();
+    });
+    expect(useBotPaneStore.getState().open).toBe(true);
+    expect(app.router.state.location.pathname).toBe("/");
+
+    await closePane(app.router);
+    await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+    expect(useBotPaneStore.getState().open).toBe(false);
+    expect(app.router.state.location.pathname).toMatch(/^\/draft\//);
+  },
+);
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
