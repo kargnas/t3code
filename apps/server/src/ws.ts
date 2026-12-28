@@ -178,6 +178,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as BotTodoMessages from "./orchestration-v2/BotTodoMessages.ts";
 import * as BotTokenUsage from "./orchestration-v2/BotTokenUsage.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
@@ -3930,6 +3931,18 @@ const layerWsRpc = (
                 (cause) =>
                   new OrchestrationV2GetShellSnapshotError({
                     message: "Failed to load token usage",
+                    cause,
+                  }),
+              ),
+            ),
+          [ORCHESTRATION_V2_WS_METHODS.findBotTodoMessages]: (input) =>
+            managedFolders.botFolder.pipe(
+              Effect.flatMap((folder) => BotTodoMessages.find(input, folder)),
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2GetShellSnapshotError({
+                    message: "Failed to find the messages about a to-do",
                     cause,
                   }),
               ),

@@ -284,6 +284,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadBulkArchiveBatches: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.getBotTokenUsage`, the bot room's token usage by source. */
   botTokenUsage: Schema.optionalKey(Schema.Boolean),
+  /** Serves `orchestration.findBotTodoMessages`, the messages about one of the bot's to-dos. */
+  botTodoMessages: Schema.optionalKey(Schema.Boolean),
   /** Serves `bot.setMessageReaction` and keeps emoji reactions on the bot conversation's messages. */
   botMessageReactions: Schema.optionalKey(Schema.Boolean),
   /** Serves `bot.ignoreQuestion` and tells about it through `bot.subscribeQuestions`. */

@@ -108,6 +108,7 @@ import {
   ThreadTokenUsageSnapshot,
 } from "./providerRuntime.ts";
 
+import { BotTodoMessages, FindBotTodoMessagesInput } from "./botTodoMessages.ts";
 import { BotTokenUsage, GetBotTokenUsageInput } from "./botTokenUsage.ts";
 
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
@@ -4668,6 +4669,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   archiveOlderThreads: "orchestration.archiveOlderThreads",
   getBotTokenUsage: "orchestration.getBotTokenUsage",
+  findBotTodoMessages: "orchestration.findBotTodoMessages",
   refreshThreadDeliveryStatus: "orchestration.refreshThreadDeliveryStatus",
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
@@ -5641,6 +5643,10 @@ export const OrchestrationV2RpcSchemas = {
   getBotTokenUsage: {
     input: GetBotTokenUsageInput,
     output: BotTokenUsage,
+  },
+  findBotTodoMessages: {
+    input: FindBotTodoMessagesInput,
+    output: BotTodoMessages,
   },
   refreshThreadDeliveryStatus: {
     input: OrchestrationV2RefreshThreadDeliveryStatusInput,

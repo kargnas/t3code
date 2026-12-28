@@ -18,6 +18,7 @@
     "./background": "./src/background.ts",
     "./baseSchemas": "./src/baseSchemas.ts",
     "./botSync": "./src/botSync.ts",
+    "./botTodoMessages": "./src/botTodoMessages.ts",
     "./botTokenUsage": "./src/botTokenUsage.ts",
     "./browserImport": "./src/browserImport.ts",
     "./browserProfile": "./src/browserProfile.ts",

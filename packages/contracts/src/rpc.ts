@@ -2513,6 +2513,15 @@ const WsOrchestrationV2GetBotTokenUsageRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2FindBotTodoMessagesRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.findBotTodoMessages,
+  {
+    payload: OrchestrationV2RpcSchemas.findBotTodoMessages.input,
+    success: OrchestrationV2RpcSchemas.findBotTodoMessages.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2ArchiveOlderThreadsRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.archiveOlderThreads,
   {
@@ -3147,6 +3156,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetOlderSettledThreadsRpc,
   WsOrchestrationV2ArchiveOlderThreadsRpc,
   WsOrchestrationV2GetBotTokenUsageRpc,
+  WsOrchestrationV2FindBotTodoMessagesRpc,
   WsOrchestrationV2RefreshThreadDeliveryStatusRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2LaunchThreadRpc,

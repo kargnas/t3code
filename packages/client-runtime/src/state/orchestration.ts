@@ -263,6 +263,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 60_000,
     }),
+    findBotTodoMessages: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:find-bot-todo-messages",
+      tag: ORCHESTRATION_V2_WS_METHODS.findBotTodoMessages,
+    }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
