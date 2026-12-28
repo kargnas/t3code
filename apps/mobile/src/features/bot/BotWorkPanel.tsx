@@ -183,8 +183,11 @@ import {
   BotReviewTodo,
   BotReviewUndoRow,
   BotTodoCloseError,
+  BotTodoRowProblem,
+  ShowTodoMessageButton,
   SwipeToCloseTodo,
 } from "./BotReviewTodos";
+import { useBotTodoMessageLinks, type BotTodoMessageLinks } from "./BotTodoMessages";
 import { BotTodoTimeLabelsRow, useBotTodoTimeLabels } from "./BotTodoTimes";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
 import { mentionMobileBotTodo, useBotTodos, useMobileBotTodoClose } from "./botTodoClose";
@@ -665,6 +668,10 @@ export function BotWorkContent(props: {
     props.onCloseDrawer?.();
     mentionMobileBotTodo(botRef, targetTodo);
   };
+  const { links: messageLinks, sheet: messageSheet } = useBotTodoMessageLinks(
+    botRef,
+    props.onCloseDrawer,
+  );
   const collapsedPrefix = `${props.environmentId}:`;
   const collapsedTodos = new Set(
     collapsedKeys.flatMap((key) =>
@@ -803,6 +810,7 @@ export function BotWorkContent(props: {
     );
   const addTodoRow = (rows: ReactElement[], todo: BotTodo, row: ReactElement) => {
     const failure = canCloseBotTodo(todo) ? closeErrors.get(todo.id) : undefined;
+    const messageNotice = messageLinks?.noticeOf(todo) ?? null;
     add(
       rows,
       `todo:${todo.id}`,
@@ -821,6 +829,7 @@ export function BotWorkContent(props: {
           row
         )}
         {failure === undefined ? null : <BotTodoCloseError failure={failure} />}
+        {messageNotice === null ? null : <BotTodoRowProblem text={messageNotice} />}
       </>,
     );
   };
@@ -896,6 +905,7 @@ export function BotWorkContent(props: {
           onMention={closeable ? () => handleMentionTodo(todo) : undefined}
           canClose={canCloseTodos}
           onClose={closeable ? () => void closeNow(todo) : undefined}
+          messages={messageLinks}
         />,
       );
     }
@@ -1156,6 +1166,7 @@ export function BotWorkContent(props: {
           onToggleCompleted: toggleExpandedClosedTodos,
           onMention: handleMentionTodo,
           onDelete: (todo) => requestMobileBotTodoDelete({ botRef, todo, rawTodos }),
+          messages: messageLinks,
           renderClosed: (trees) => {
             const rows: ReactElement[] = [];
             addTodoTrees(rows, trees);
@@ -1197,6 +1208,7 @@ export function BotWorkContent(props: {
           open={<BotWorkList width={width} rowHeight={96} rows={openRows} />}
         />
       </BotReviewProvider>
+      {messageSheet}
     </View>
   );
 }
@@ -1665,6 +1677,7 @@ function TodoRow(props: {
   readonly onMention?: (() => void) | undefined;
   readonly canClose: boolean;
   readonly onClose?: (() => void) | undefined;
+  readonly messages: BotTodoMessageLinks | null;
 }) {
   const {
     todo,
@@ -1679,6 +1692,7 @@ function TodoRow(props: {
     onMention,
     canClose,
     onClose,
+    messages,
   } = props;
   const gt = useGT();
   const [icon, tint] = todoIconOf(todo.status);
@@ -1691,6 +1705,10 @@ function TodoRow(props: {
   })`Mention this`;
   const closeLabel = gt({ context: "verb, close a reviewed to-do as done" })`Close`;
   const deleteLabel = gt({ context: "verb, delete the to-do" })`Delete`;
+  const unfoldAndShowMessage = () => {
+    if (!textOpen) props.onToggleText();
+    messages?.show(todo);
+  };
   const menuActions = [
     ...(onMention === undefined
       ? []
@@ -1702,6 +1720,7 @@ function TodoRow(props: {
             attributes: { disabled: !canMention },
           },
         ]),
+    ...(messages === null ? [] : [{ id: "message", title: messages.label, image: "text.bubble" }]),
     ...(onDelete === undefined
       ? []
       : [
@@ -1715,6 +1734,7 @@ function TodoRow(props: {
   ];
   const accessibilityActions = [
     ...(onMention !== undefined && canMention ? [{ name: "mention", label: mentionLabel }] : []),
+    ...(messages === null ? [] : [{ name: "message", label: messages.label }]),
     ...(onClose !== undefined && canClose ? [{ name: "close", label: closeLabel }] : []),
     ...(onDelete !== undefined && canDelete ? [{ name: "delete", label: deleteLabel }] : []),
   ];
@@ -1787,6 +1807,7 @@ function TodoRow(props: {
       accessibilityActions={accessibilityActions.length > 0 ? accessibilityActions : undefined}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === "mention" && canMention) onMention?.();
+        else if (nativeEvent.actionName === "message") unfoldAndShowMessage();
         else if (nativeEvent.actionName === "close" && canClose) onClose?.();
         else if (nativeEvent.actionName === "delete" && canDelete) onDelete?.();
       }}
@@ -1794,7 +1815,7 @@ function TodoRow(props: {
       onPress={props.onToggleText}
       className={cn(
         "active:opacity-70",
-        closed ? "-my-1.5 justify-center gap-0.5 py-1.5" : "min-h-[46px] gap-1 py-2.5",
+        closed ? "justify-center gap-0.5 py-1.5" : "min-h-[46px] gap-1 py-2.5",
       )}
     >
       <View className={cn("flex-row gap-1.5", textOpen ? "items-start" : "items-center")}>
@@ -1899,7 +1920,7 @@ function TodoRow(props: {
           {marker}
         </Pressable>
       )}
-      <View className={cn("min-w-0 flex-1", !closed && "-my-2.5")}>
+      <View className={cn("min-w-0 flex-1", closed ? "-my-1.5" : "-my-2.5")}>
         {menuActions.length === 0 ? (
           content
         ) : (
@@ -1908,12 +1929,18 @@ function TodoRow(props: {
             actions={menuActions}
             onPressAction={({ nativeEvent }) => {
               if (nativeEvent.event === "mention" && canMention) onMention?.();
+              else if (nativeEvent.event === "message") unfoldAndShowMessage();
               else if (nativeEvent.event === "delete" && canDelete) onDelete?.();
             }}
           >
             {content}
           </Menu>
         )}
+        {textOpen && messages !== null ? (
+          <View className="flex-row pb-2 pt-1">
+            <ShowTodoMessageButton todo={todo} messages={messages} />
+          </View>
+        ) : null}
       </View>
       {onClose === undefined ? null : (
         <Pressable
