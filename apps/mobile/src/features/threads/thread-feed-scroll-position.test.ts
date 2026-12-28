@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
+import type { LegendListRef } from "@legendapp/list/react-native";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   resolveThreadFeedPosition,
   resolveThreadFeedReflowAnchor,
   resolveThreadFeedSubmissionAnchor,
+  threadFeedShowsRow,
 } from "./thread-feed-scroll-position";
 
 describe("resolveThreadFeedSubmissionAnchor", () => {
@@ -56,6 +58,33 @@ describe("resolveThreadFeedReflowAnchor", () => {
 
   it("finds no anchor when the reading line is past the visible rows", () => {
     expect(resolveThreadFeedReflowAnchor(rows, state, 2150)).toBeUndefined();
+  });
+});
+
+describe("threadFeedShowsRow", () => {
+  it("waits for the native scroll when the list already calls it done at the end", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    let nativeScroll = 15_200;
+    const list = {
+      getState: () => ({
+        contentLength: 16_000,
+        scrollLength: 800,
+        distanceFromEnd: 15_200 - nativeScroll,
+        positionAtIndex: () => 1_660,
+        sizeAtIndex: () => 100,
+      }),
+    } as unknown as Pick<LegendListRef, "getState">;
+    let shown = false;
+    void threadFeedShowsRow(list, 2).then(() => {
+      shown = true;
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(shown).toBe(false);
+
+    nativeScroll = 1_500;
+    await vi.advanceTimersByTimeAsync(16);
+    expect(shown).toBe(true);
   });
 });
 

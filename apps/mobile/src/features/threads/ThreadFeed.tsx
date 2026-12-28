@@ -363,6 +363,7 @@ import {
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import {
   resolveThreadFeedReflowAnchor,
+  threadFeedShowsRow,
   type ThreadFeedReflowAnchor,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
@@ -5581,7 +5582,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 }
               : { index, viewPosition: 0.2, animated: false },
           );
-    void Promise.resolve(positioning).then(() => {
+    const landed = Promise.resolve(positioning).then(() =>
+      jumpsToOpenAnchor || index === -1 ? undefined : threadFeedShowsRow(list, index),
+    );
+    void landed.then(() => {
       if (cancelled || listRef.current !== list) return;
       if (jumpsToOpenAnchor) {
         setOpenAnchorMessageId(null);
