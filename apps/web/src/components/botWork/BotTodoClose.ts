@@ -22,9 +22,10 @@ import { useContext, useEffect } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { botQuestionIgnore } from "../../state/bot";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useThreadItemCount } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useBotFileRevision, useBotFolderFile } from "./BotQuestions";
+import { useBotTodoRegrouping } from "./BotTodoRegroup";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -57,11 +58,13 @@ export function useBotTodos(botRef: ScopedThreadRef) {
   const registry = useContext(RegistryContext);
   const botShell = useQuietThreadShell(botRef);
   const runEndedAt = useBotFileRevision(botShell);
+  const regrouping = useBotTodoRegrouping(botRef);
+  const steps = useThreadItemCount(regrouping ? botRef : null);
   const changed = useAtomValue(botQuestionIgnore.changedAtom(botRef.environmentId));
   const todoFile = useBotFolderFile(
     botRef.environmentId,
     BOT_TODO_FILE,
-    botListRevision(runEndedAt, null, changed),
+    botListRevision(runEndedAt, steps, changed),
   );
   const file = todoFile.data;
   const rawTodos = file === null || file.exists === false ? null : botTodoTreeOf(file.contents);

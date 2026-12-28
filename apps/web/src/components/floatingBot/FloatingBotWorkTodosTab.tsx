@@ -58,6 +58,7 @@ import {
   useBotTodoMessageLinks,
   type BotTodoMessageLinks,
 } from "../botWork/BotTodoMessage";
+import { BotTodoRegroupFooter } from "../botWork/BotTodoRegroup";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "../botWork/BotTodoSwipeRow";
 import { BotTodoTimes } from "../botWork/BotTodoTimes";
 import { Spinner } from "../ui/spinner";
@@ -442,6 +443,9 @@ export function FloatingBotWorkTodosTab({
           <FloatingBotWorkNote>{gt`The to-do list is empty.`}</FloatingBotWorkNote>
         ) : null}
       </div>
+      {todos !== null && todos.open.length + todos.review.length > 0 ? (
+        <BotTodoRegroupFooter look="floating" botRef={botRef} botShell={botShell} />
+      ) : null}
     </div>
   );
 }

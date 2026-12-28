@@ -143,6 +143,7 @@ import {
   useBotTodoMessageLinks,
   type BotTodoMessageLinks,
 } from "./botWork/BotTodoMessage";
+import { BotTodoRegroupFooter } from "./botWork/BotTodoRegroup";
 import { BotTodoSwipeRow, useBotTodoTrackpadSwipe } from "./botWork/BotTodoSwipeRow";
 import { BotTodoTimes } from "./botWork/BotTodoTimes";
 import { RowsInTurn, skippedRowStyle } from "./botWork/RowsInTurn";
@@ -783,7 +784,16 @@ function BotWorkBoard({
             botShell={botShell}
             questions={questions}
           />
-          <BoardTab shown={tab === "todos"} fade={false} onWheel={onTodosWheel}>
+          <BoardTab
+            shown={tab === "todos"}
+            fade={false}
+            footer={
+              todos !== null && todos.open.length + todos.review.length > 0 ? (
+                <BotTodoRegroupFooter look="sidebar" botRef={botRef} botShell={botShell} />
+              ) : null
+            }
+            onWheel={onTodosWheel}
+          >
             {todos !== null && todos.open.length > 0 ? (
               <Section
                 title={gt({
