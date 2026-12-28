@@ -1467,7 +1467,8 @@ export function parseBotDeletedTodosMessage(
 /**
  * The send that carries the owner's answers, or a notice or request about to-dos. It names no
  * dispatch mode, so the server puts it into a running turn that takes a steer, as it does with a
- * typed message. Claude Code runs the bot's prompt hook for a message it takes in the middle of a turn too.
+ * typed message. Claude Code runs the bot's prompt hook for a message it takes in the middle of a
+ * turn too.
  */
 function botAnswersTurnInput(input: {
   readonly shell: EnvironmentThreadShell;
