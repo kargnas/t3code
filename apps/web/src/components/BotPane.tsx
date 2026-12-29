@@ -87,19 +87,22 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 // Open layers that take Escape before the bot pane, even when focus is outside them
 // (for instance a popover with `initialFocus={false}` opened after the pane).
+// Each Esc searches the whole page with it, so `[data-open]`, which few elements have, comes first.
 const OPEN_ESCAPE_LAYER_SELECTOR = [
   '[role="dialog"][aria-modal="true"]',
   "dialog[open]",
-  '[data-slot="alert-dialog-popup"][data-open]',
-  '[data-slot="command-dialog-popup"][data-open]',
-  '[data-slot="dialog-popup"][data-open]',
-  '[data-slot="sheet-popup"][data-open]',
-  '[data-slot="sidebar"][data-mobile="true"][data-open]',
-  '[data-slot="menu-popup"][data-open]',
-  '[data-slot="select-popup"][data-open]',
-  '[data-slot="popover-popup"][data-open]',
-  '[data-slot="combobox-popup"][data-open]',
-  '[data-slot="autocomplete-popup"][data-open]',
+  `[data-open]:is(${[
+    '[data-slot="alert-dialog-popup"]',
+    '[data-slot="command-dialog-popup"]',
+    '[data-slot="dialog-popup"]',
+    '[data-slot="sheet-popup"]',
+    '[data-slot="sidebar"][data-mobile="true"]',
+    '[data-slot="menu-popup"]',
+    '[data-slot="select-popup"]',
+    '[data-slot="popover-popup"]',
+    '[data-slot="combobox-popup"]',
+    '[data-slot="autocomplete-popup"]',
+  ].join(",")})`,
   '[data-context-menu="true"]',
   '[data-composer-stash-drawer="true"]',
   "[data-mcp-app-fullscreen]",

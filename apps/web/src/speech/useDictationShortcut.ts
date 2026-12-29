@@ -214,17 +214,14 @@ export function useDictationShortcut(input: ShortcutInput) {
         (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]"))
       )
         return;
-      if (
-        event.key === "Escape" &&
-        !current.current.menuOpen &&
-        !inOtherShortcutTarget(targets, id.current, event)
-      ) {
+      if (event.key === "Escape" && !current.current.menuOpen) {
         // Switching routes can unmount the composer while its recording stays in the global pill.
         const recording =
           held !== null || (speech.state.phase !== "idle" && speech.state.phase !== "error")
             ? speech
             : backgroundVoiceInput();
-        if (!recording) return;
+        // Asked last: it searches the whole page.
+        if (!recording || inOtherShortcutTarget(targets, id.current, event)) return;
         event.stopImmediatePropagation();
         // Some browsers drop isComposing on an Escape the input method still owns.
         if (event.target === composingIn) return;
