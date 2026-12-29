@@ -745,7 +745,7 @@ export function ClosedBotQuestionRow(props: {
 function ShowMessageButton(props: { readonly locating: boolean; readonly onPress: () => void }) {
   const gt = useGT();
   return props.locating ? (
-    <View className="-my-3.5 -mr-2 size-12 items-center justify-center">
+    <View className="-my-4.5 -mr-3 size-14 items-center justify-center">
       <AppActivityIndicator />
     </View>
   ) : (
@@ -772,7 +772,7 @@ function QuestionIconButton(props: {
       accessibilityHint={props.hint}
       disabled={props.disabled}
       onPress={props.onPress}
-      className="-my-3.5 -mr-2 size-12 items-center justify-center rounded-full active:opacity-60 disabled:opacity-50"
+      className="-my-4.5 -mr-3 size-14 items-center justify-center rounded-full active:opacity-60 disabled:opacity-50"
     >
       <SymbolView name={props.icon} size={16} tintColorClassName="accent-icon-muted" />
     </Pressable>
