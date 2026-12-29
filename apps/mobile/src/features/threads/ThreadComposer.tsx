@@ -37,7 +37,6 @@ import {
   use,
   useCallback,
   useEffect,
-  useEffectEvent,
   useRef,
   useState,
   type RefObject,
@@ -151,6 +150,7 @@ import {
   ComposerDictationLevelPill,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { KeptScreenContext, useScreenClose } from "../layout/useKeptScreen";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
@@ -176,7 +176,10 @@ export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
-/** A host that opens a thread to write in, like the bot sheet, raises the keyboard on mount. */
+/**
+ * A host that opens a thread to write in, like the bot sheet, focuses the composer. On Android the
+ * keyboard still waits for a touch.
+ */
 export const ComposerAutoFocusContext = createContext(false);
 
 export interface ThreadComposerProps {
@@ -348,7 +351,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     },
   });
-  const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
   const wasExpandedBeforePreviewRef = useRef(false);
   const inFlightThreadIdsRef = useRef(new Set<string>());
 
@@ -683,7 +685,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.state.phase === "post-processing";
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
-  const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
+  // A closed screen that is kept is laid out for the focus its next opening gives the composer.
+  const { open } = use(KeptScreenContext);
+  const [awaitsFocus, setAwaitsFocus] = useState(!open);
+  if (!open && !awaitsFocus) setAwaitsFocus(true);
+  const isExpanded = isFocused || awaitsFocus || settingsSheetPresentation.keepsComposerExpanded;
   const showAttachmentStrip =
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
@@ -767,15 +773,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     : canSend;
 
   // A pending sheet presentation or focus restore has no composer left to act on.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
-  useEffect(() => () => disposeSettingsSheetPresentation(), []);
+  useScreenClose(settingsSheetPresentation.dispose);
 
   const hostFocusesComposer = use(ComposerAutoFocusContext);
   const autoFocus = props.autoFocus === true || hostFocusesComposer;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- iOS applies autoFocus only when the native editor enters the window; a draft shown in place reuses the editor, so it asks for focus itself
   useEffect(() => {
-    if (autoFocus) inputRef.current?.focus();
-  }, [autoFocus, inputRef]);
+    if (autoFocus) inputRef.current?.focus({ keyboard: !hostFocusesComposer });
+  }, [autoFocus, hostFocusesComposer, inputRef]);
 
   const focusRequest = useAtomValue(composerDraftFocusRequestAtom(composerDraftKey));
   const lastFocusRequestRef = useRef(focusRequest);
@@ -818,6 +823,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const onEditorFocusChange = props.onEditorFocusChange;
   const handleFocus = () => {
     setIsFocused(true);
+    setAwaitsFocus(false);
     settingsSheetPresentation.onEditorFocusChange(true);
     onEditorFocusChange?.(true);
   };

@@ -1,8 +1,11 @@
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import { LoadingIndicator } from "@expo/ui/jetpack-compose";
 import { size as composeSize } from "@expo/ui/jetpack-compose/modifiers";
+import { use } from "react";
 import { StyleSheet, View, type ActivityIndicatorProps } from "react-native";
 import { useResolveClassNames, withUniwind } from "uniwind";
+
+import { KeptScreenContext } from "../../features/layout/useKeptScreen";
 
 function AndroidActivityIndicator({
   animating = true,
@@ -16,6 +19,7 @@ function AndroidActivityIndicator({
 }: ActivityIndicatorProps) {
   const { color: primaryColor } = useResolveClassNames("text-primary");
   const diameter = typeof size === "number" ? size : size === "large" ? 48 : 20;
+  const { open } = use(KeptScreenContext);
 
   return (
     <View
@@ -30,7 +34,7 @@ function AndroidActivityIndicator({
         importantForAccessibility="no-hide-descendants"
         style={{ width: diameter, height: diameter }}
       >
-        {animating ? (
+        {animating && open ? (
           <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ flex: 1 }}>
             <LoadingIndicator
               color={color ?? primaryColor}

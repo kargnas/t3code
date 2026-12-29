@@ -21,7 +21,8 @@ export type ComposerTextPaste = {
 };
 
 export interface ComposerEditorHandle {
-  focus: () => void;
+  /** On Android, `keyboard: false` leaves the on-screen keyboard down until a touch raises it. */
+  focus: (options?: { readonly keyboard: boolean }) => void;
   blur: () => void;
   setSelection: (selection: ComposerEditorSelection) => void;
   /** False when a native paste still needs to deliver its payload before the draft can be read. */

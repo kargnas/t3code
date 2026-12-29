@@ -62,6 +62,7 @@ import {
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
+import { useScreenClose } from "../layout/useKeptScreen";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import {
   ThreadMarkdownVideo,
@@ -116,6 +117,7 @@ import {
   BotTimestampSwipeHost,
   type BotBubbleSide,
   botBubbleContentWidth,
+  FeedLandedContext,
 } from "./BotFeedBubbles";
 import { computeBotTimestampSeparators, filterBotCleanFeedEntries } from "./botCleanFeed";
 import {
@@ -4431,13 +4433,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (readAloudController.getSnapshot().id && !readsHere()) readAloudController.stop();
     }, [readsHere]),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the thread stops its reading, which outlives the screen otherwise.
-  useEffect(
-    () => () => {
-      if (readsHere()) readAloudController.stop();
-    },
-    [readsHere],
-  );
+  useScreenClose(() => {
+    if (readsHere()) readAloudController.stop();
+  });
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
@@ -5330,6 +5328,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
+  const landed = props.feed.length > 0 && !settling;
+  const reportLanded = use(FeedLandedContext);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the bot's closed sheet that its native rows are in place, so that further changes can wait
+  useEffect(() => {
+    if (landed) reportLanded();
+  }, [landed, reportLanded]);
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
   const positionMemory = useThreadFeedPositionMemory({
     listRef,
@@ -5395,12 +5399,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the committed list holds the target row with end maintenance off.
   // Opening at the last user message rides the same path once, from the first rows the feed shows.
   const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
+  const lastUserMessage = props.openAtLastUserMessage
+    ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
+    : undefined;
+  const lastUserMessageId = lastUserMessage?.type === "message" ? lastUserMessage.message.id : null;
   if (openAnchorMessageId === undefined && props.feed.length > 0 && !positionMemory.restoring) {
-    const lastUserMessage =
-      props.openAtLastUserMessage && !props.jumpToMessageId && !positionMemory.restored
-        ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
-        : undefined;
-    setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
+    setOpenAnchorMessageId(
+      props.jumpToMessageId || positionMemory.restored ? null : lastUserMessageId,
+    );
+  }
+  // A feed kept while it is closed moves on to where a new one would open.
+  const closedAnchor = positionMemory.closedAtEnd ? lastUserMessageId : null;
+  const [movedTo, setMovedTo] = useState<MessageId | null>(null);
+  if (movedTo !== closedAnchor) {
+    setMovedTo(closedAnchor);
+    if (closedAnchor !== null) setOpenAnchorMessageId(closedAnchor);
   }
   // An explicit jump owns the opening; the feed must not return to the anchor after it lands.
   if (props.jumpToMessageId && openAnchorMessageId) setOpenAnchorMessageId(null);
@@ -5504,6 +5517,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       });
     }
   };
+  const hideActionRow = () => {
+    if (revealedActionRowId === null) return;
+    setInteractionState((current) => ({ ...current, revealedActionRowId: null }));
+  };
+  useScreenClose(hideActionRow);
   const [observeFeedArrivals] = useState(createFeedArrivalObserver);
   const botConversation = isBotThreadId(props.threadId);
   const isArriving = botConversation ? observeFeedArrivals(groupedFeed) : noFeedArrivals;
@@ -6435,13 +6453,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
-              if (revealedActionRowId !== null) {
-                setInteractionState((current) =>
-                  current.revealedActionRowId === null
-                    ? current
-                    : { ...current, revealedActionRowId: null },
-                );
-              }
+              hideActionRow();
               isDraggingRef.current = true;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()

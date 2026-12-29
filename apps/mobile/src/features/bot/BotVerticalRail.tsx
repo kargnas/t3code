@@ -22,6 +22,7 @@ import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotQuestions } from "./BotQuestions";
+import { botSheetUpdatesHeld } from "./botSheetUpdates";
 import { useBotTodos } from "./botTodoClose";
 import { useBotWorkTab } from "./botWorkPanelPreferences";
 import { botThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -73,7 +74,8 @@ export function CloseBotButton(props: { readonly onPress: () => void }) {
         accessibilityRole="button"
         accessibilityLabel={gt`Close bot`}
         onPress={props.onPress}
-        className="size-11 items-center justify-center rounded-full active:opacity-70"
+        // A look that changes back while the sheet slides out has Android draw all of the sheet anew.
+        className="size-11 items-center justify-center rounded-full ios:active:opacity-70"
       >
         <SymbolView name="xmark" size={17} tintColorClassName="accent-foreground" />
       </Pressable>
@@ -134,7 +136,9 @@ export function useBotChromeIndicators(environmentId: EnvironmentId) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- toggles the working indicator dot on an interval while active
   useEffect(() => {
     if (!stepping) return;
-    const timer = setInterval(() => setLit((current) => !current), WORKING_DOT_STEP_MS);
+    const timer = setInterval(() => {
+      if (!botSheetUpdatesHeld()) setLit((current) => !current);
+    }, WORKING_DOT_STEP_MS);
     return () => clearInterval(timer);
   }, [stepping]);
 

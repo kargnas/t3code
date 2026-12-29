@@ -394,8 +394,9 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     editor.maxInputChars = maxInputChars
   }
 
-  fun focusEditor() {
+  fun focusEditor(raisesKeyboard: Boolean = true) {
     editor.requestFocus()
+    if (!raisesKeyboard) return
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
     imm?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
   }
