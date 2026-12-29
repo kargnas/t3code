@@ -4,6 +4,8 @@ export type ConfirmDialogRequest = {
   readonly cancelText?: string;
   readonly confirmText: string;
   readonly destructive?: boolean;
+  /** Android only: an iOS alert never closes on a press outside it. */
+  readonly dismissOnClickOutside?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel?: () => void;
 };

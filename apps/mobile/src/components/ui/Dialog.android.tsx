@@ -221,7 +221,7 @@ function DialogPresentation(props: DialogPresentationProps) {
         onDismissRequest={props.onCancel}
         properties={{
           dismissOnBackPress: props.dismissable ?? true,
-          dismissOnClickOutside: props.dismissable ?? true,
+          dismissOnClickOutside: props.request.dismissOnClickOutside ?? props.dismissable ?? true,
         }}
         tonalElevation={0}
         colors={{
@@ -310,7 +310,7 @@ interface DialogPresentationProps {
   readonly dismissable?: boolean;
   readonly request: Pick<
     ConfirmDialogRequest,
-    "title" | "message" | "cancelText" | "confirmText" | "destructive"
+    "title" | "message" | "cancelText" | "confirmText" | "destructive" | "dismissOnClickOutside"
   >;
   readonly inputInitialValue?: string;
   readonly inputPlaceholder?: string;

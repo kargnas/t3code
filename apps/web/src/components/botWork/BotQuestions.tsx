@@ -46,6 +46,7 @@ import {
   EyeOffIcon,
   MessageSquareTextIcon,
   SendIcon,
+  XIcon,
 } from "lucide-react";
 import {
   memo,
@@ -472,7 +473,7 @@ function ShowMessageButton({ link }: { readonly link: QuestionMessageLink }) {
   );
 }
 
-/** One way to set a question aside, with a tooltip that tells it from the other two. */
+/** One way to set a question aside, with a tooltip that tells it from the other. */
 function QuestionAction({
   label,
   hint,
@@ -629,7 +630,31 @@ export function PendingQuestionRow({
           >
             <QuestionText question={question} botRef={botRef} />
           </span>
-          {messageLink === undefined ? null : <ShowMessageButton link={messageLink} />}
+          <span
+            className={cn(
+              "flex shrink-0 items-center gap-1 empty:hidden pointer-coarse:gap-5",
+              line,
+            )}
+          >
+            {messageLink === undefined ? null : <ShowMessageButton link={messageLink} />}
+            {answers.canIgnore && state !== "sent" ? (
+              <SharedTooltipTrigger
+                label={gt({ context: "ignore a bot question" })`Ignore`}
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt({ context: "ignore a bot question" })`Ignore`}
+                    aria-describedby={textId}
+                    disabled={disabled}
+                    onClick={() => void answers.ignore(question)}
+                  />
+                }
+              >
+                <XIcon />
+              </SharedTooltipTrigger>
+            ) : null}
+          </span>
         </span>
         {question.reason === null ? null : (
           <span className="text-2xs text-muted-foreground wrap-anywhere">
@@ -716,42 +741,31 @@ export function PendingQuestionRow({
                 disabled={disabled}
                 onClick={() => onChange({ skipped: true })}
               />
-              <span className="flex max-w-full flex-wrap justify-end gap-1.5">
-                {answers.canIgnore ? (
-                  <QuestionAction
-                    label={gt({ context: "ignore a bot question" })`Ignore`}
-                    hint={gt`Takes the question off the list without an answer. The bot gets no message.`}
-                    questionTextId={textId}
-                    disabled={disabled}
-                    onClick={() => void answers.ignore(question)}
-                  />
-                ) : null}
-                <QuestionAction
-                  label={gt({ context: "decline a bot question" })`Decline`}
-                  hint={gt`Declines what the bot suggests and closes the question.`}
-                  questionTextId={textId}
-                  disabled={disabled}
-                  onClick={() => void answers.decline(question)}
-                />
-              </span>
+              <QuestionAction
+                label={gt({ context: "decline a bot question" })`Decline`}
+                hint={gt`Declines what the bot suggests and closes the question.`}
+                questionTextId={textId}
+                disabled={disabled}
+                onClick={() => void answers.decline(question)}
+              />
             </span>
-            {ignoreFailure === undefined ? null : (
-              <p
-                role="alert"
-                className={cn(
-                  "flex items-start gap-1.5 text-destructive-foreground",
-                  compact ? "text-xs" : "text-sm",
-                )}
-              >
-                <span className={cn("flex shrink-0 items-center", line)}>
-                  <CircleAlertIcon aria-hidden className="size-3.5" />
-                </span>
-                <span className="min-w-0 break-keep wrap-anywhere">
-                  {botQuestionIgnoreErrorText(ignoreFailure, m)}
-                </span>
-              </p>
-            )}
           </>
+        )}
+        {ignoreFailure === undefined ? null : (
+          <p
+            role="alert"
+            className={cn(
+              "flex items-start gap-1.5 text-destructive-foreground",
+              compact ? "text-xs" : "text-sm",
+            )}
+          >
+            <span className={cn("flex shrink-0 items-center", line)}>
+              <CircleAlertIcon aria-hidden className="size-3.5" />
+            </span>
+            <span className="min-w-0 break-keep wrap-anywhere">
+              {botQuestionIgnoreErrorText(ignoreFailure, m)}
+            </span>
+          </p>
         )}
       </div>
     </li>
