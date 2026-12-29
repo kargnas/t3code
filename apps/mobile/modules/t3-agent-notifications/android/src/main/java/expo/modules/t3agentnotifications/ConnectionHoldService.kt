@@ -13,7 +13,6 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 
 /**
  * Android blocks a background app's network a few seconds after it leaves the
@@ -88,8 +87,9 @@ class ConnectionHoldService : Service() {
 
     fun start(context: Context, title: String, text: String, holdMs: Long): Boolean =
       try {
-        ContextCompat.startForegroundService(
-          context,
+        // Android ends the app when a service begun with startForegroundService is stopped before it
+        // reaches the foreground, and replacing the activity leaves and returns within milliseconds.
+        context.startService(
           Intent(context, ConnectionHoldService::class.java)
             .putExtra(EXTRA_TITLE, title)
             .putExtra(EXTRA_TEXT, text)
