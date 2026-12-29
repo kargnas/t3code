@@ -274,7 +274,7 @@ describe("BotPaneView", () => {
     closeBotPane();
     expect(await checkMotion(), "the folded pane shows again for a frame").toBe(false);
     await expect.poll(folded).toBe(true);
-    expect(place()).toBe("free");
+    await expect.poll(place).toBe("free");
     useBotPaneStore.setState({ open: true });
     expect(await checkMotion()).toBe(true);
     await expect.poll(place).toBe("covered");
