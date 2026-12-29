@@ -2110,21 +2110,23 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      const peerContext =
+      const readPeerContext = (isLost: boolean) =>
         isBotThreadId(threadId) &&
         !slashCommand &&
         // The provider already holds what this one goes on from, and gets no prompt.
         !isBufferedProviderNotification(providerMessage) &&
         (!run.freshContext || botCarryOver) &&
         !continuedScheduledSession(run)
-          ? yield* BotPeerContext.readBotPeerContext(projectionStore, {
+          ? BotPeerContext.readBotPeerContext(projectionStore, {
               threadId,
               run,
               providerThread,
+              isLost,
               projection,
               carryOver: botCarryOver,
             })
-          : null;
+          : Effect.succeed(null);
+      let peerContext = yield* readPeerContext(false);
       const reactionContext =
         Option.isSome(botReactions) &&
         isBotThreadId(threadId) &&
@@ -2135,8 +2137,7 @@ export const layer: Layer.Layer<
         (!run.freshContext || botCarryOver)
           ? yield* botReactions.value.userNotice({ threadId, messageId: providerMessage.id })
           : "";
-      const turnContext = [
-        peerContext?.text ?? "",
+      const noteContext = [
         reactionContext,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -2150,9 +2151,9 @@ export const layer: Layer.Layer<
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
         scheduledContext,
-      ]
-        .filter((part) => part !== "")
-        .join("\n\n");
+      ];
+      const turnContext = () =>
+        [peerContext?.text ?? "", ...noteContext].filter((part) => part !== "").join("\n\n");
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
@@ -2316,7 +2317,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
+              userText: withInlineContext(turnContext(), userText),
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -3088,6 +3089,7 @@ export const layer: Layer.Layer<
       if (!(yield* isCurrentAttemptInStatus("starting"))) {
         return;
       }
+      if (resumeFellBack) peerContext = yield* readPeerContext(true);
       const now = yield* DateTime.now;
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
       const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, budget } =
@@ -3174,7 +3176,7 @@ export const layer: Layer.Layer<
         pendingAttachments(retryHandoff).length > 0 ||
         botCarryOver !== undefined ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
-        turnContext !== "" ||
+        turnContext() !== "" ||
         noteContinuation;
       const carriesContext = carriesPendingContext || peerContext !== null;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
@@ -3503,14 +3505,14 @@ export const layer: Layer.Layer<
                 : handoff,
             ),
             ...(botContext === undefined ? [] : [botContext]),
-            ...(peerHandoff === undefined ? [] : [peerHandoff]),
+            ...(peerHandoff === undefined ? [] : [Struct.omit(peerHandoff, ["delivery"])]),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
           const context = [
             botContext?.summaryText ?? "",
             delivery.context,
             sideChatContext,
-            turnContext,
+            turnContext(),
           ]
             .filter((part) => part !== "")
             .join("\n\n");
@@ -3762,6 +3764,7 @@ export const layer: Layer.Layer<
           });
           if (!recoveryWrite.committed) return undefined;
           resumeFellBack = true;
+          peerContext = yield* readPeerContext(true);
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,

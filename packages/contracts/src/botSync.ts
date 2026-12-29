@@ -193,6 +193,8 @@ export const BotMessage = Schema.Struct({
   sender: Schema.optionalKey(BotMessageSender),
   /** `text` is the summary the bot's session was compacted to. */
   summary: Schema.optionalKey(Schema.Literal(true)),
+  /** The user began a new conversation with it, as `/clear` does. What came before is over. */
+  startsConversation: Schema.optionalKey(Schema.Literal(true)),
   key: BotDigest,
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,

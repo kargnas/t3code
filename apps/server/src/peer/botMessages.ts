@@ -82,6 +82,7 @@ function messageOf(threadId: ThreadId, item: OrchestrationV2TurnItem): BotMessag
     ...sendable,
     ...(origin?.kind === "handoff" ? { handoff: true as const } : {}),
     ...(origin?.kind === "auto" ? { automatic: true as const } : {}),
+    ...(origin?.isStart ? { startsConversation: true as const } : {}),
     ...(item.type === "compaction" ? { summary: true as const } : {}),
     ...(item.type === "user_message" && isPromptOfNoPerson(item)
       ? {
@@ -100,16 +101,13 @@ function messageOf(threadId: ThreadId, item: OrchestrationV2TurnItem): BotMessag
   return message;
 }
 
-const automaticCopies = new WeakMap<BotMessage, BotMessage>();
-
-function asAutomatic(message: BotMessage): BotMessage {
-  if (message.automatic) return message;
-  const known = automaticCopies.get(message);
-  if (known !== undefined) return known;
-  const copy: BotMessage = { ...message, automatic: true };
+function marked(
+  message: BotMessage,
+  marks: Pick<BotMessage, "automatic" | "startsConversation">,
+): BotMessage {
+  const copy: BotMessage = { ...message, ...marks };
   const item = storedItems.get(message);
   if (item !== undefined) storedItems.set(copy, item);
-  automaticCopies.set(message, copy);
   return copy;
 }
 
@@ -147,13 +145,23 @@ export const makeReader = Effect.fn("BotMessages.makeReader")(function* (threadI
       (rows) => new Set(rows.map(({ id }) => id)),
     );
 
+  /** The runs that began a new conversation, as `/clear` does, and the prompt of each. */
+  const readStarts = Effect.fn("BotMessages.readStarts")(function* (
+    items: ReadonlyArray<ReadItem>,
+  ) {
+    const fresh = items.flatMap(({ runId, startsSession, ordinal }) =>
+      startsSession === "conversation" && runId !== null ? [{ runId, ordinal }] : [],
+    );
+    if (fresh.length === 0) return fresh;
+    const goesOn = yield* runsWithCarryOver(fresh.map(({ runId }) => runId));
+    return fresh.filter(({ runId }) => !goesOn.has(runId));
+  });
+
   /**
    * The summary that the bot's session here goes on from. One from before a `/clear` is over, and a
    * routine's own session has nothing to do with the conversation.
    */
-  const currentSummary = Effect.fn("BotMessages.currentSummary")(function* (
-    items: ReadonlyArray<ReadItem>,
-  ) {
+  const currentSummary = (items: ReadonlyArray<ReadItem>, lastStart: number) => {
     const ownSessions = new Set(
       items.flatMap(({ runId, startsSession }) => (startsSession === "routine" ? [runId] : [])),
     );
@@ -161,14 +169,8 @@ export const makeReader = Effect.fn("BotMessages.makeReader")(function* (threadI
       ({ runId, message }) =>
         runId !== null && message?.summary === true && !ownSessions.has(runId),
     );
-    if (newest === undefined) return null;
-    const startsAfter = items.flatMap(({ runId, startsSession, ordinal }) =>
-      startsSession === "conversation" && runId !== null && ordinal > newest.ordinal ? [runId] : [],
-    );
-    if (startsAfter.length === 0) return newest.message;
-    const goesOn = yield* runsWithCarryOver(startsAfter);
-    return startsAfter.every((runId) => goesOn.has(runId)) ? newest.message : null;
-  });
+    return newest === undefined || newest.ordinal < lastStart ? null : newest.message;
+  };
 
   return Effect.gen(function* () {
     const before = known;
@@ -236,18 +238,27 @@ export const makeReader = Effect.fn("BotMessages.makeReader")(function* (threadI
     const kept = [...items.values()].filter(
       ({ runId }) => runId === null || statusOf.get(runId) !== "rolled_back",
     );
-    const summary = yield* currentSummary(kept);
+    const starts = yield* readStarts(kept);
+    const startRuns = new Set<RunId>(starts.map(({ runId }) => runId));
+    const summary = currentSummary(kept, Math.max(0, ...starts.map(({ ordinal }) => ordinal)));
     const messages: BotMessage[] = [];
     const unfinished: BotMessage[] = [];
     const withdrawn: BotMessage[] = [];
-    for (const { runId, message } of items.values()) {
+    for (const { runId, startsSession, message } of items.values()) {
       if (message === null) continue;
       if (runId === null) {
         messages.push(message);
         continue;
       }
       if (message.summary && message !== summary) continue;
-      const said = automaticRuns.has(runId) ? asAutomatic(message) : message;
+      const isStart = startsSession === "conversation" && startRuns.has(runId);
+      const said =
+        isStart || automaticRuns.has(runId)
+          ? marked(message, {
+              ...(automaticRuns.has(runId) ? { automatic: true as const } : {}),
+              ...(isStart ? { startsConversation: true as const } : {}),
+            })
+          : message;
       const status = statusOf.get(runId);
       if (status === undefined) messages.push(said);
       else if (status === "rolled_back") withdrawn.push(said);

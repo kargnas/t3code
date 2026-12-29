@@ -288,7 +288,11 @@ const isAutomatic = (row: BotMessage) => row.automatic === true || row.summary =
 const keysOf = (rows: readonly BotMessage[]) => rows.map(({ key }) => key);
 
 /** What a machine lists besides people's messages, and what it sends to a peer that takes the rest. */
-const automaticRows = ({ messages: rows, withdrawn }: Messages.BotMessages, now: DateTime.Utc) => {
+const automaticRows = (
+  { messages: rows, withdrawn }: Messages.BotMessages,
+  now: DateTime.Utc,
+  isPrimary: boolean,
+) => {
   const since = (days: number) => DateTime.formatIso(DateTime.subtract(now, { days }));
   const sentSince = since(AUTOMATIC_SYNC_WINDOW_DAYS);
   // A day more than what is sent, so that two clocks that differ send nothing twice.
@@ -302,9 +306,21 @@ const automaticRows = ({ messages: rows, withdrawn }: Messages.BotMessages, now:
       ...withdrawn,
     ]),
     sends: (row: BotMessage) =>
-      row.summary ? Messages.isFromHere(row) : !row.automatic || row.createdAt >= sentSince,
+      // Only the machine that runs the bot has the session that its summary belongs to.
+      row.summary
+        ? isPrimary && Messages.isFromHere(row)
+        : !row.automatic || row.createdAt >= sentSince,
   };
 };
+
+const isOrdinary = (row: BotMessage) => !isAutomatic(row);
+
+/** The keys that make a peer send its other messages. With the ones that were taken back here, they stay away. */
+const listOrdinary = ({ messages, withdrawn }: Messages.BotMessages) =>
+  keysOf([...messages, ...withdrawn].filter(isOrdinary));
+
+const heldKeys = ({ messages, unfinished, withdrawn }: Messages.BotMessages) =>
+  keysOf([...messages, ...unfinished, ...withdrawn]);
 
 const page = (messages: readonly BotMessage[], known: readonly string[]) => {
   const seen = new Set(known);
@@ -492,8 +508,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     yield* commands.withLock(
       threadId,
       Effect.gen(function* () {
-        const { messages, unfinished, withdrawn } = yield* readMessages(false);
-        const existing = new Set(keysOf([...messages, ...unfinished, ...withdrawn]));
+        const existing = new Set(heldKeys(yield* readMessages(false)));
         const events = rows.flatMap((message, index) => {
           if (existing.has(message.key)) return [];
           existing.add(message.key);
@@ -501,8 +516,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           const sendable = Documents.sendableMessage({ text: message.text, context });
           if (sendable === null) return [];
           const mark = message.handoff ? "handoff:" : message.automatic ? "auto:" : "";
+          const start = message.startsConversation ? "clear:" : "";
           return importedMessageEvents({
-            prefix: `bot-sync:${mark}${botThreadId(from)}`,
+            prefix: `bot-sync:${mark}${start}${botThreadId(from)}`,
             threadId,
             index,
             stableKey: message.key,
@@ -564,11 +580,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       if (request.folderId !== folderId || (proposal && !Negotiation.safeProposal(proposal))) {
         return yield* new Refused();
       }
-      const rows = (yield* readMessages(true)).messages;
+      const read = yield* readMessages(true);
+      const rows = read.messages;
       const completed = rows.find((row) => row.handoff && row.key === key);
       if (completed) return { ...empty, messages: [completed] };
       const branch = (yield* negotiation.pending(from))[0];
-      const known = new Set(rows.map((row) => row.key));
+      const known = new Set(heldKeys(read));
       if (
         !branch ||
         branch.key !== key ||
@@ -667,17 +684,16 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     const reactions = yield* recentReactions(rows);
     yield* mergeReactions(rows, request.reactions);
     const takesAutomatic = request.alsoKnown !== undefined;
-    const automatic = automaticRows(read, yield* DateTime.now);
+    const automatic = automaticRows(read, yield* DateTime.now, isPrimary);
     const peerKnows = [...request.known, ...(request.alsoKnown ?? [])];
-    const outgoing = page(
-      rows.filter((row) => (takesAutomatic ? automatic.sends(row) : !isAutomatic(row))),
-      peerKnows,
-    );
+    const outgoing = page(rows.filter(takesAutomatic ? automatic.sends : isOrdinary), peerKnows);
     yield* rememberPeerKeys(takesAutomatic ? [...peerKnows, ...keysOf(outgoing)] : null);
+    const alsoKnown = new Set(request.alsoKnown);
     const branch = yield* negotiation.observe(
       request.from,
-      { ordinary: request.known, all: peerKnows },
+      { ordinary: request.known.filter((key) => !alsoKnown.has(key)), all: peerKnows },
       rows,
+      heldKeys(read),
     );
     const { files, blocked } = yield* scan;
     const localSqliteDigest = yield* fileOperation(() =>
@@ -717,7 +733,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       ...address,
       ...(branch ? { branch } : {}),
       blocked,
-      known: keysOf(rows.filter((row) => !isAutomatic(row))),
+      known: listOrdinary(read),
       ...(takesAutomatic ? { alsoKnown: automatic.known } : {}),
       messages: outgoing,
       reactions,
@@ -792,7 +808,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     const sender = { fromFolderId: folderId, ...(claim ? { ha: claim.ha } : {}) };
     const read = yield* readMessages(!isPrimary);
     const rows = read.messages;
-    const automatic = automaticRows(read, yield* DateTime.now);
+    const automatic = automaticRows(read, yield* DateTime.now, isPrimary);
     const local = yield* scan;
     const localSqliteMeta = yield* fileOperation(() =>
       SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
@@ -811,7 +827,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       type: "compare",
       from: id,
       to,
-      known: keysOf(rows.filter((row) => !isAutomatic(row))),
+      known: listOrdinary(read),
       alsoKnown: automatic.known,
       reactions: yield* recentReactions(rows),
       files: local.files.map(({ path: filePath, hash, executable }) => ({
@@ -838,10 +854,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     yield* mergeReactions(rows, remote.reactions);
     const takesAutomatic = remote.alsoKnown !== undefined;
     const peerKnows = [...remote.known, ...(remote.alsoKnown ?? [])];
-    const outgoing = page(
-      rows.filter((row) => (takesAutomatic ? automatic.sends(row) : !isAutomatic(row))),
-      peerKnows,
-    );
+    const outgoing = page(rows.filter(takesAutomatic ? automatic.sends : isOrdinary), peerKnows);
     const baseFile = baseFileOf(to, remote.folderId);
     const base = yield* fileOperation(() => Documents.loadBase(baseFile));
     const plan = yield* Effect.try({
@@ -1007,7 +1020,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     const branch = remote.branch;
     const combined = [...rows, ...remote.messages];
     const shared = new Set([...peerKnows, ...keysOf(outgoing)]);
-    const present = new Set(combined.map((row) => row.key));
+    const present = new Set([...heldKeys(read), ...keysOf(remote.messages)]);
     if (
       !branch ||
       ![...branch.source, ...branch.target].every((key) => present.has(key) && shared.has(key))
@@ -1312,12 +1325,15 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     return Failover.toHaSummary(state, shell !== null && shell.activeRunId !== null);
   });
 
-  /** What was said here since the last sync, for a peer that would have to take over right now. */
+  /**
+   * What was said here since the last sync, for a peer that takes over right now. Undefined until a
+   * sync has told what the peer has, so that it keeps what it heard before.
+   */
   const readUnsent = Effect.fn("BotSync.readUnsent")(function* () {
     const known = yield* Ref.get(peerKeys);
-    if (known === null) return [];
+    if (known === null) return undefined;
     const read = yield* messageReader;
-    const { sends } = automaticRows(read, yield* DateTime.now);
+    const { sends } = automaticRows(read, yield* DateTime.now, true);
     return page([...read.messages.filter(sends), ...read.unfinished], [...known]);
   }, Effect.mapError(refused));
 
@@ -1340,11 +1356,12 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       Effect.mapError(refused),
     );
     const modelSelection = yield* readModel(state);
+    const unsent = yield* readUnsent();
     return {
       ha,
       pendingRuns,
       takenRuns: state.takenRuns,
-      unsent: state.role === "primary" ? yield* readUnsent() : [],
+      ...(unsent === undefined ? {} : { unsent }),
       ...(modelSelection === undefined ? {} : { modelSelection }),
     };
   });

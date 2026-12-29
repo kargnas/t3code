@@ -489,8 +489,12 @@ const openPair = Effect.fn("test.openPair")(function* (
           message,
         })),
       );
+      return run;
     });
-    const endRun = (run: OrchestrationV2Run, status: "running" | "interrupted" | "cancelled") =>
+    const endRun = (
+      run: OrchestrationV2Run,
+      status: "running" | "interrupted" | "cancelled" | "rolled_back",
+    ) =>
       sink.write({
         events: [
           runEvent(`${status}:${run.id}`, "run.updated", {
@@ -1745,6 +1749,47 @@ it.live(
     }).pipe(Effect.provide(layerPair)),
 );
 
+it.live.each(["both", "b-to-a"] as const)(
+  "a message that was taken back stays away and splits no conversation, links %s",
+  (links) =>
+    Effect.gen(function* () {
+      let splits = 0;
+      const {
+        a: main,
+        b: backup,
+        settle,
+      } = yield* openPair({
+        links,
+        negotiate: () =>
+          Effect.sync(() => {
+            splits += 1;
+            return { accept: true, summary: "merged", question: "" };
+          }),
+      });
+      const taken = yield* main.converse("Ship RED", "RED shipped");
+      yield* settle(1);
+      expect(yield* backup.bot.texts).toEqual(["RED shipped", "Ship RED"]);
+      yield* main.endRun(taken, "rolled_back");
+      yield* main.converse("Ship BLUE", "BLUE shipped");
+      yield* settle(2);
+      const all = ["BLUE shipped", "RED shipped", "Ship BLUE", "Ship RED"];
+      expect(yield* backup.bot.texts).toEqual(all);
+      yield* backup.move(runHere);
+      yield* backup.converse("Ship BLACK", "BLACK shipped");
+      yield* settle(2);
+      expect(yield* backup.bot.texts).toEqual(["BLACK shipped", ...all, "Ship BLACK"].sort());
+      const { turnItems } = yield* Context.get(
+        main.bot.context,
+        ProjectionStore.ProjectionStoreV2,
+      ).getThreadRecords(botThreadId(main.id), ["turnItems"], { turnItemRunIds: [null] });
+      expect(turnItems.map((item) => ("text" in item ? item.text : item.type))).toEqual([
+        "Ship BLACK",
+        "BLACK shipped",
+      ]);
+      expect(splits).toBe(0);
+    }).pipe(Effect.provide(layerPair)),
+);
+
 it.live("the bot keeps its model when it moves, or the machine tells that it lacks the model", () =>
   Effect.gen(function* () {
     const { a: main, b: backup, settle } = yield* openPair();
@@ -1945,7 +1990,7 @@ it.live.each([
   }).pipe(Effect.provide(layerPair)),
 );
 
-it.live("a move whose last sync fails loses no file and no routine", () =>
+it.live("a move whose last sync fails loses no message, no file and no routine", () =>
   Effect.gen(function* () {
     const { a: old, b: next, roles, settle } = yield* openPair();
     yield* old.write("TODO.json", "synced");
@@ -1956,7 +2001,9 @@ it.live("a move whose last sync fails loses no file and no routine", () =>
     const broken = Effect.fail(new BotSync.Refused({ status: 500 }));
     old.before.compare = broken;
     next.before.compare = broken;
+    yield* old.converse("Ship RED", "RED shipped");
     yield* next.move(runHere);
+    expect(yield* next.bot.texts).toEqual(["RED shipped", "Ship RED"]);
     delete old.before.compare;
     delete next.before.compare;
     yield* settle(3);

@@ -36,11 +36,18 @@ type PeerRow = Extract<OrchestrationV2TurnItem, { type: (typeof PEER_ROW_TYPES)[
 const isPeerRow = (item: OrchestrationV2TurnItem): item is PeerRow =>
   PEER_ROW_TYPES.some((type) => type === item.type);
 
+interface BotRowOrigin {
+  readonly kind: "handoff" | "auto" | null;
+  /** The row began a new conversation, as `/clear` does. */
+  readonly isStart: boolean;
+}
+
 /** What a sync marked a row as in its id: the joint handoff, or a turn that no person began. */
-export const botRowOrigin = (id: string): { readonly kind: "handoff" | "auto" | null } | null => {
-  const match = /^bot-sync:(?:(handoff|auto):)?/.exec(id);
+export const botRowOrigin = (id: string): BotRowOrigin | null => {
+  const match = /^bot-sync:(?:(handoff|auto):)?(clear:)?/.exec(id);
   if (match === null) return null;
-  return { kind: match[1] === "handoff" || match[1] === "auto" ? match[1] : null };
+  const kind = match[1] === "handoff" || match[1] === "auto" ? match[1] : null;
+  return { kind, isStart: match[2] !== undefined };
 };
 
 const INTRO =
@@ -55,11 +62,13 @@ function whoSaid(item: Exclude<PeerRow, { type: "compaction" }>): string {
 
 /** What was said on the other machine, as one block ahead of a prompt. */
 export function formatBotPeerRows(threadId: ThreadId, unseen: ReadonlyArray<PeerRow>): string {
-  const rows = unseen.toSorted(
+  const sorted = unseen.toSorted(
     (left, right) =>
       DateTime.toEpochMillis(left.startedAt ?? left.updatedAt) -
         DateTime.toEpochMillis(right.startedAt ?? right.updatedAt) || left.ordinal - right.ordinal,
   );
+  const start = sorted.findLastIndex(({ id }) => botRowOrigin(id)?.isStart);
+  const rows = start === -1 ? sorted : sorted.slice(start);
   const summary = rows.findLast((row) => row.type === "compaction")?.summary;
   const lines: string[] = [];
   let left = CONVERSATION_CHARS;
@@ -160,6 +169,8 @@ interface Session {
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run;
   readonly providerThread: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">;
+  /** The provider lost the session, so its replacement has seen nothing yet. */
+  readonly isLost: boolean;
   readonly projection: Pick<OrchestrationV2ThreadProjection, "runs" | "contextHandoffs">;
   /** What this session goes on from, when the bot's previous one was compacted. */
   readonly carryOver: OrchestrationV2ContextHandoff | undefined;
@@ -189,6 +200,7 @@ const seenWithoutRecord = Effect.fn("BotPeerContext.seenWithoutRecord")(function
   store: Store,
   { threadId, run, providerThread, projection }: Session,
   coveredThrough: number,
+  firstRecorded: number,
 ) {
   const carried = new Set(
     projection.contextHandoffs.filter(isBotCarryOverHandoff).map(({ targetRunId }) => targetRunId),
@@ -210,7 +222,8 @@ const seenWithoutRecord = Effect.fn("BotPeerContext.seenWithoutRecord")(function
   );
   const read = new Set(
     earlier.flatMap(({ id, ordinal, providerThreadId, status }) =>
-      (providerThreadId === providerThread.id || ordinal <= coveredThrough) &&
+      ((providerThreadId === providerThread.id && ordinal < firstRecorded) ||
+        ordinal <= coveredThrough) &&
       (status === "completed" || status === "interrupted")
         ? [id]
         : [],
@@ -238,7 +251,7 @@ export const readBotPeerContext = Effect.fn("BotPeerContext.read")(function* (
   store: Store,
   session: Session,
 ) {
-  const { threadId, providerThread, projection } = session;
+  const { threadId, run, providerThread, isLost, projection } = session;
   const readPage = (before?: OrchestrationV2TurnItem) =>
     store.getTurnItemTail(threadId, {
       runIds: [null],
@@ -252,28 +265,44 @@ export const readBotPeerContext = Effect.fn("BotPeerContext.read")(function* (
 
   const records = projection.contextHandoffs.flatMap((handoff) => {
     const target = projection.runs.find(({ id }) => id === handoff.targetRunId);
-    return isBotPeerHandoff(handoff) &&
-      handoff.delivery !== undefined &&
-      target !== undefined &&
-      target.status !== "rolled_back"
-      ? [{ handoff, delivery: handoff.delivery, ordinal: target.ordinal }]
+    return isBotPeerHandoff(handoff) && target !== undefined && target.status !== "rolled_back"
+      ? [{ handoff, ordinal: target.ordinal }]
       : [];
   });
-  const isThisSession = ({ handoff, delivery }: (typeof records)[number]) =>
-    handoff.toProviderThreadId === providerThread.id &&
-    delivery.nativeThreadId === providerThread.nativeThreadRef?.nativeId;
-  if (
-    records.some((record) => isThisSession(record) && record.delivery.itemIds.includes(newest.id))
-  )
+  // A record without its delivery is one whose prompt never reached the provider.
+  const delivered = records.flatMap(({ handoff, ordinal }) =>
+    handoff.delivery === undefined
+      ? []
+      : [
+          {
+            ordinal,
+            itemIds: handoff.delivery.itemIds,
+            isThisSession:
+              !isLost &&
+              handoff.toProviderThreadId === providerThread.id &&
+              handoff.delivery.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
+          },
+        ],
+  );
+  if (delivered.some(({ isThisSession, itemIds }) => isThisSession && itemIds.includes(newest.id)))
     return null;
 
   const coveredThrough = yield* summarizedThrough(store, session);
   const seen = new Set(
-    records.flatMap((record) =>
-      isThisSession(record) || record.ordinal <= coveredThrough ? record.delivery.itemIds : [],
+    delivered.flatMap(({ isThisSession, ordinal, itemIds }) =>
+      isThisSession || ordinal <= coveredThrough ? itemIds : [],
     ),
   );
-  const seenOrdinal = seen.size > 0 ? 0 : yield* seenWithoutRecord(store, session, coveredThrough);
+  const firstRecorded = isLost
+    ? 0
+    : Math.min(
+        run.ordinal,
+        ...records.flatMap(({ handoff, ordinal }) =>
+          handoff.toProviderThreadId === providerThread.id ? [ordinal] : [],
+        ),
+      );
+  const seenOrdinal =
+    seen.size > 0 ? 0 : yield* seenWithoutRecord(store, session, coveredThrough, firstRecorded);
 
   const unseen: PeerRow[] = [];
   const isUnseen = (item: OrchestrationV2TurnItem) =>

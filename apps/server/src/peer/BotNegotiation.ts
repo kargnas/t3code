@@ -79,9 +79,10 @@ export const make = Effect.fn("BotNegotiation.make")(function* (
     /** Only what people wrote and its answers tells whether the bot had two conversations at once. */
     known: { readonly ordinary: readonly string[]; readonly all: readonly string[] },
     rows: readonly BotMessage[],
+    held: readonly string[],
   ) {
     const previous = yield* pending(from);
-    const here = new Set(rows.map((row) => row.key));
+    const here = new Set(held);
     const there = new Set(known.all);
     const jobs = previous.filter((branch) => !here.has(branch.key));
     const covered = new Set(jobs.flatMap((branch) => [...branch.source, ...branch.target]));

@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderSessionId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import { importedMessageEvents } from "../src/orchestration-v2/importedHistory.ts";
 
@@ -568,24 +569,27 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   );
 
+  type Landed = Parameters<typeof importedMessageEvents>[0]["message"];
+  /** What a sync writes to the bot's thread. */
+  const landed = (
+    threadId: ThreadId,
+    index: number,
+    role: Landed["role"],
+    text: string,
+    { mark = "", sender }: { mark?: string; sender?: Landed["sender"] } = {},
+  ) =>
+    importedMessageEvents({
+      prefix: `bot-sync:${mark}bot-there`,
+      threadId,
+      index,
+      message: { role, text, createdAt: "2026-01-02T00:00:00.000Z", ...(sender && { sender }) },
+    });
+
   it.effect(
     "gives the bot what was said on the other machine once, whoever starts its next turn",
     () => {
       const bot = ThreadId.make("bot-here");
       const task = ScheduledTaskId.make("task:hourly");
-      type Landed = Parameters<typeof importedMessageEvents>[0]["message"];
-      const landed = (
-        index: number,
-        role: Landed["role"],
-        text: string,
-        { mark = "", sender }: { mark?: "auto:" | "handoff:" | ""; sender?: Landed["sender"] } = {},
-      ) =>
-        importedMessageEvents({
-          prefix: `bot-sync:${mark}bot-there`,
-          threadId: bot,
-          index,
-          message: { role, text, createdAt: "2026-01-02T00:00:00.000Z", ...(sender && { sender }) },
-        });
       const auto = { mark: "auto:" } as const;
       return story(
         Story.runningTurn(bot, "Remember local BLUE"),
@@ -593,19 +597,21 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         {
           _tag: "History",
           events: [
-            ...landed(0, "compaction", "SUMMARY_THERE"),
-            ...landed(1, "user", "Ship RED"),
-            ...landed(2, "assistant", "RED shipped"),
-            ...landed(3, "user", "Count GREEN", {
+            ...landed(bot, 0, "compaction", "SUMMARY_THERE"),
+            ...landed(bot, 1, "user", "Ship RED"),
+            ...landed(bot, 2, "assistant", "RED shipped"),
+            ...landed(bot, 3, "user", "Count GREEN", {
               ...auto,
               sender: { createdBy: "agent", creationSource: "mcp" },
             }),
-            ...landed(4, "assistant", "Three GREEN", auto),
-            ...landed(5, "user", "Check WHITE", {
+            ...landed(bot, 4, "assistant", "Three GREEN", auto),
+            ...landed(bot, 5, "user", "Check WHITE", {
               ...auto,
               sender: { createdBy: "user", creationSource: "server", scheduledTaskId: task },
             }),
-            ...landed(6, "assistant", "Both bots agreed: wait for approval", { mark: "handoff:" }),
+            ...landed(bot, 6, "assistant", "Both bots agreed: wait for approval", {
+              mark: "handoff:",
+            }),
           ],
         },
         Story.runs(bot, ["completed"]),
@@ -618,14 +624,28 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.when(Thread.send(bot, "Next")),
         Story.turnStarts(bot, "Next"),
         Story.emit(Provider.turnCompleted(bot)),
-        { _tag: "History", events: landed(7, "user", "Ship BLACK") },
+        { _tag: "History", events: landed(bot, 7, "user", "Ship BLACK") },
         Story.when(Thread.send(bot, "Look again", { scheduledTaskId: task })),
         Story.turnStarts(
           bot,
           /^(?![\s\S]*Ship RED)[\s\S]*\["user","Ship BLACK"\][\s\S]*Look again$/,
         ),
         Story.emit(Provider.turnCompleted(bot)),
-        { _tag: "History", events: landed(8, "user", "Before clear") },
+        {
+          _tag: "History",
+          events: [
+            ...landed(bot, 8, "compaction", "SUMMARY_BEFORE"),
+            ...landed(bot, 9, "user", "Before clear there"),
+            ...landed(bot, 10, "user", "Cleared there", { mark: "clear:" }),
+          ],
+        },
+        Story.when(Thread.send(bot, "Same start")),
+        Story.turnStarts(
+          bot,
+          /^(?![\s\S]*(?:SUMMARY_BEFORE|Before clear))[\s\S]*"Cleared there"[\s\S]*Same start$/,
+        ),
+        Story.emit(Provider.turnCompleted(bot)),
+        { _tag: "History", events: landed(bot, 11, "user", "Before clear") },
         Story.when(Thread.send(bot, "Clear", { freshContext: true })),
         Story.turnStarts(bot, "Clear"),
         Story.emit(Provider.turnCompleted(bot)),
@@ -635,6 +655,49 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect("gives the bot those messages again when the session that got them is gone", () => {
+    const bot = ThreadId.make("bot-here");
+    return Story.make({
+      name: "bot-session-lost",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex", scriptResumeThread: true } },
+    })(
+      Story.runningTurn(bot, "Remember local BLUE"),
+      Story.emit(Provider.turnCompleted(bot)),
+      { _tag: "History", events: landed(bot, 0, "user", "Ship RED") },
+
+      // Stopped before the provider took the prompt.
+      Story.when(Thread.send(bot, "Report")),
+      Story.turnStarts(bot, /"Ship RED"[\s\S]*Report$/),
+      Story.emit(Provider.turnInterrupted(bot, { promptDropped: true })),
+      Story.when(Thread.send(bot, "Report now")),
+      Story.turnStarts(bot, /"Ship RED"[\s\S]*Report now$/),
+      Story.emit(Provider.turnCompleted(bot)),
+      Story.when(Thread.send(bot, "Next")),
+      Story.turnStarts(bot, "Next"),
+      Story.emit(Provider.turnCompleted(bot)),
+
+      // The provider lost the session, and what was said here comes back as a summary.
+      Story.emit(Provider.streamEnded(bot)),
+      Story.when(Thread.send(bot, "Go on")),
+      Story.call(Provider.resumeThread, { threadId: bot }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerThreadId,
+            providerSessionId: ProviderSessionId.make("missing"),
+          }),
+      ),
+      Story.turnStarts(bot, /Remember local BLUE[\s\S]*"Ship RED"[\s\S]*Go on$/),
+      Story.emit(Provider.turnCompleted(bot)),
+      Story.when(Thread.send(bot, "And next")),
+      Story.turnStarts(bot, "And next"),
+      Story.emit(Provider.turnCompleted(bot)),
+    );
+  });
 
   const compacted = (threadId: ThreadId, id: string, summary?: string) =>
     Provider.turnItem(threadId, {
