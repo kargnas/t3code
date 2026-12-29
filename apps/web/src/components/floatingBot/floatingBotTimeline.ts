@@ -331,8 +331,8 @@ export interface FloatingBotBubbleGroup {
 export type FloatingBotGroupTurns = ReadonlyMap<number, "hidden" | "built">;
 
 const BUBBLES_PER_GROUP = 8;
-/** 9 bubbles or more, because the last group can hold a single one. */
-const NEWEST_GROUPS = 2;
+/** 17 bubbles or more, because the last group can hold a single one. They fill a tall panel. */
+const NEWEST_GROUPS = 3;
 
 /**
  * Groups the conversation's bubbles. A bubble stays in the group it was first put in while others

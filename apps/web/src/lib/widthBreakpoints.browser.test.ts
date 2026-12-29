@@ -21,7 +21,7 @@ it.each([
   expect(mediaTextAtWidth(mediaText, width)).toBe(expected);
 });
 
-it("gives the wide parts and the rest of a document each their own width", () => {
+it("gives the wide parts and the rest of a document each their own width, and no part a height", () => {
   using stack = new DisposableStack();
   const frame = document.createElement("iframe");
   document.body.append(frame);
@@ -33,6 +33,8 @@ it("gives the wide parts and the rest of a document each their own width", () =>
     @media (width < 40rem) { .flat { margin-left: 1px } }
     @media (width >= 40rem) { .flat { margin-left: 2px } @media (width < 48rem) { .flat { margin-top: 3px } } }
     .nested { @media (width < 40rem) { margin-left: 1px } @media (width >= 40rem) { margin-left: 2px } }
+    @media (height <= 100rem) { .flat { margin-left: 4px !important } }
+    .nested { @media (max-height: 100rem) { margin-left: 4px !important } }
   `;
   target.head.append(style);
   target.body.innerHTML = `<p class="flat"></p><p class="nested"></p><div ${WIDE_BREAKPOINTS_ATTRIBUTE}><p class="flat"></p><p class="nested"></p></div>`;
