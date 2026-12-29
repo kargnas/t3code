@@ -158,11 +158,20 @@ export function useBotTokenUsage(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls connected servers: running counts and the rolling window change without an event
   useEffect(() => {
     if (!polling) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
+    const readAgain = () => {
       for (const entry of registry.get(snapshotsAtom)) {
         if (entry.connected && entry.queryAtom !== null) registry.refresh(entry.queryAtom);
       }
+    };
+    // A panel that stays built while it is closed starts to poll with what it last read.
+    const oldestReadAt = Math.min(
+      ...registry
+        .get(snapshotsAtom)
+        .map(({ result }) => (result?._tag === "Success" ? result.timestamp : Infinity)),
+    );
+    if (Date.now() - oldestReadAt >= pollMs) readAgain();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") readAgain();
     }, pollMs);
     return () => clearInterval(timer);
   }, [polling, pollMs, registry, snapshotsAtom]);

@@ -81,6 +81,8 @@ interface SharedTooltipApi {
   dismiss(anchor: HTMLElement): void;
   /** An unmounting trigger drops its own pending open and closes the popup only if it is its. */
   release(anchor: HTMLElement): void;
+  /** As `release`, for a trigger in a panel that closes and stays mounted: it gets no pointerleave. */
+  releaseWithin(panel: HTMLElement): void;
   holdOpen(): void;
   stopSafePolygon(): void;
 }
@@ -228,6 +230,16 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         if (current.current) commit({ ...current.current, open: false });
       }, CLOSE_GRACE_MS);
     };
+    const release: SharedTooltipApi["release"] = (anchor) => {
+      hovered.current.delete(anchor);
+      if (safePolygon.current?.anchor === anchor) stopSafePolygon();
+      else if (safePolygon.current?.pending === anchor) safePolygon.current.pending = null;
+      if (pending.current?.anchor === anchor) clearTimer();
+      if (current.current?.anchor === anchor && current.current.open) {
+        current.current.positionAnchor?.freeze();
+        commit({ ...current.current, open: false });
+      }
+    };
     return {
       hover,
       leave(anchor, event) {
@@ -347,15 +359,10 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         current.current.positionAnchor?.freeze();
         commit({ ...current.current, open: false });
       },
-      release(anchor) {
-        hovered.current.delete(anchor);
-        if (safePolygon.current?.anchor === anchor) stopSafePolygon();
-        else if (safePolygon.current?.pending === anchor) safePolygon.current.pending = null;
-        if (pending.current?.anchor === anchor) clearTimer();
-        if (current.current?.anchor === anchor && current.current.open) {
-          current.current.positionAnchor?.freeze();
-          commit({ ...current.current, open: false });
-        }
+      release,
+      releaseWithin(panel) {
+        const anchor = pending.current?.anchor ?? current.current?.anchor;
+        if (anchor && panel.contains(anchor)) release(anchor);
       },
       holdOpen() {
         stopSafePolygon();
@@ -411,6 +418,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     </SharedTooltipContext>
   );
 }
+
+export const useReleaseSharedTooltipWithin = () => use(SharedTooltipContext)?.releaseWithin;
 
 export interface SharedTooltipTriggerProps {
   onPointerEnter: (event: PointerEvent<HTMLElement>) => void;

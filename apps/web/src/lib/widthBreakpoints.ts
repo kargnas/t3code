@@ -1,5 +1,6 @@
 const WIDTH_FEATURE =
   /\(\s*(?:width\s*(?<compare>>=|<=|>|<)|(?<bound>min|max)-width\s*:)\s*(?<value>[\d.]+)(?<unit>px|rem)\s*\)/g;
+const HEIGHT_FEATURE = /\((?:min-|max-)?height\b/;
 // A rem in a media query is the browser's own font size, whatever the page sets.
 const MEDIA_REM_PX = 16;
 
@@ -44,7 +45,10 @@ function collectWidthRules(rule: CSSRule, queries: Map<CSSMediaRule, string>): v
   if (hasRules(rule)) for (const inner of rule.cssRules) collectWidthRules(inner, queries);
 }
 
-/** Splits each rule under a width condition into one for the wide parts and one for all the rest. */
+/**
+ * Splits each rule under a width condition into one for the wide parts and one for all the rest, and
+ * takes out those under a height condition.
+ */
 function splitWidthRules(owner: CSSStyleSheet | CSSGroupingRule, queries: WidthQueries): void {
   const wide = `[${WIDE_BREAKPOINTS_ATTRIBUTE}]`;
   // A condition nested in a style rule holds plain declarations, which `@scope` cannot take.
@@ -54,6 +58,10 @@ function splitWidthRules(owner: CSSStyleSheet | CSSGroupingRule, queries: WidthQ
       : [`@scope (${wide})`, `@scope (:root) to (${wide})`];
   for (let index = owner.cssRules.length - 1; index >= 0; index -= 1) {
     const rule = owner.cssRules[index]!;
+    if (isMediaRule(rule) && HEIGHT_FEATURE.test(rule.media.mediaText)) {
+      owner.deleteRule(index);
+      continue;
+    }
     if (!isMediaRule(rule) || mediaTextAtWidth(rule.media.mediaText, 0) === rule.media.mediaText) {
       if (hasRules(rule)) splitWidthRules(rule, queries);
       continue;
@@ -69,8 +77,9 @@ function splitWidthRules(owner: CSSStyleSheet | CSSGroupingRule, queries: WidthQ
 }
 
 /**
- * Lets a document's width breakpoints follow the widths it is given instead of its window's. When a
- * window crosses a breakpoint, Chromium styles and lays out everything the document shows again.
+ * Lets a document's width breakpoints follow the widths it is given instead of its window's, and
+ * leaves it without height breakpoints. When a window crosses a breakpoint, Chromium styles and lays
+ * out everything the document shows again.
  */
 export function createWidthBreakpoints(target: Document): {
   /** Takes in the style sheets the document has now. */

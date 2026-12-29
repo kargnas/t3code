@@ -25,11 +25,18 @@ const MAX_CHIPS = 3;
  * The last 24 hours of the bot room under its conversation, aggregated across connected paired
  * machines: what the user asked for beside what the bot did on its own, and running turns.
  */
-export function BotTokenStrip({ target }: { readonly target: BotTarget }) {
+export function BotTokenStrip({
+  target,
+  open,
+}: {
+  readonly target: BotTarget;
+  /** False while the pane it stands in is closed, which keeps it built. */
+  readonly open: boolean;
+}) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const showTab = useShowBotWorkTab();
-  const { supported, sources } = useBotTokenUsage(target, "24h", { poll: true });
+  const { supported, sources } = useBotTokenUsage(target, "24h", { poll: open });
   const merged = mergeBotTokenUsages(sources, "all");
   if (!supported || merged === null) return null;
   const { asked, own, costUsd } = merged.live;

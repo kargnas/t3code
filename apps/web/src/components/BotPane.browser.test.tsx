@@ -1,20 +1,21 @@
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../test/render";
-import { useBotPaneStore } from "../botPane";
+import { act, fakeTimers, render } from "../../test/render";
+import { tracePage } from "../../test/tracePage";
+import { closeBotPane, untilPageIsFree, useBotPaneStore } from "../botPane";
 import { BotPaneView } from "./BotPane";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { BotBand } from "./sidebar/SidebarBotBand";
 import { CommandDialog } from "./ui/command";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
-import { SidebarProvider } from "./ui/sidebar";
+import { SidebarInset, SidebarProvider } from "./ui/sidebar";
 import { botThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const environmentId = EnvironmentId.make("environment-laptop");
@@ -45,6 +46,19 @@ function giveHeadersTheDesktopClass(container: HTMLElement) {
 function centerOf(element: Element) {
   const box = element.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+}
+
+function PageUnderPane({ children }: { readonly children: ReactNode }) {
+  const place = useBotPaneStore((state) => state.page);
+  return (
+    <div className="contents" data-under-bot-pane={place === "free" ? undefined : place}>
+      <SidebarInset inert={place === "covered"}>
+        <div data-chat-canvas="">
+          <div>{children}</div>
+        </div>
+      </SidebarInset>
+    </div>
+  );
 }
 
 function SidebarEscapeFixture({ onSidebarPress }: { readonly onSidebarPress: () => void }) {
@@ -189,6 +203,129 @@ describe("BotPaneView", () => {
     await expect.poll(spin).toBe("paused");
   });
 
+  // regression: opening restyled the open conversation twice in the press's frame, and what moved the
+  // pane was a `clip-path`, which stands still while the page's thread is busy.
+  it("spreads and folds on the compositor, without restyling the page or its chat or drawing it larger than it is", async () => {
+    await page.viewport(1280, 800);
+    useBotPaneStore.setState({ open: false, page: "free", creation: null });
+    const messages = Array.from({ length: 400 }, (_, index) => <span key={index}>{index}</span>);
+    await using screen = await render(
+      <SidebarProvider>
+        <BotBand target={target} />
+        <main className="relative min-w-0 flex-1">
+          <PageUnderPane>{messages}</PageUnderPane>
+          <BotPaneView target={target} />
+        </main>
+      </SidebarProvider>,
+      { router: "/" },
+    );
+    const place = () => useBotPaneStore.getState().page;
+    useBotPaneStore.setState({ open: true });
+    await expect.poll(place, { timeout: 10_000 }).toBe("covered");
+    const pane = page.getByRole("dialog", { name: "Bot · environment-laptop" }).element();
+    const chat = document.createElement("div");
+    chat.append(...Array.from(messages, () => document.createElement("span")));
+    pane.append(chat);
+    const rest = pane.getBoundingClientRect();
+    const motion = () =>
+      document
+        .getAnimations()
+        .filter(
+          ({ effect }) =>
+            effect instanceof KeyframeEffect &&
+            effect.target !== pane &&
+            effect.target?.contains(pane),
+        );
+    const folded = () => !pane.checkVisibility();
+    /** Resolves as the motion ends, with whether the pane then stands there whole. */
+    const checkMotion = async () => {
+      await expect.poll(() => motion().length, { interval: 5 }).toBe(2);
+      const animations = motion();
+      const [circle] = animations.map(({ effect }) => (effect as KeyframeEffect).target!);
+      const duration = Number(animations[0]!.effect!.getComputedTiming().endTime);
+      for (const animation of animations) {
+        animation.pause();
+        const keyframes = (animation.effect as KeyframeEffect).getKeyframes();
+        const names = new Set(keyframes.flatMap((keyframe) => Object.keys(keyframe)));
+        const timing = ["offset", "computedOffset", "easing", "composite"];
+        expect([...timing, "opacity", "transform"]).toEqual(expect.arrayContaining([...names]));
+      }
+      for (let time = 0; time <= duration; time++) {
+        for (const animation of animations) animation.currentTime = time;
+        const box = pane.getBoundingClientRect();
+        const slip = Math.max(
+          Math.abs(box.left - rest.left),
+          Math.abs(box.top - rest.top),
+          Math.abs(box.right - rest.right),
+          Math.abs(box.bottom - rest.bottom),
+        );
+        expect(slip, `the pane has moved ${time} ms into its motion`).toBeLessThan(0.5);
+        const opacity = Number(getComputedStyle(circle!).opacity);
+        expect(opacity > 0.001 && opacity < 1, `half seen at ${time} ms`).toBe(false);
+      }
+      const ended = new Promise<boolean>((resolve) => {
+        animations[0]!.addEventListener("finish", () => {
+          resolve(motion().length === 0 && !folded());
+        });
+      });
+      for (const animation of animations) animation.finish();
+      return ended;
+    };
+    closeBotPane();
+    expect(await checkMotion(), "the folded pane shows again for a frame").toBe(false);
+    await expect.poll(folded).toBe(true);
+    await expect.poll(place).toBe("free");
+    useBotPaneStore.setState({ open: true });
+    expect(await checkMotion()).toBe(true);
+    await expect.poll(place).toBe("covered");
+    // A page that loads under the open pane does not wait; the one that closed the pane does.
+    await untilPageIsFree();
+    closeBotPane();
+    expect(place(), "the page is drawn before the fold has begun").toBe("covered");
+    await untilPageIsFree();
+    expect(place()).toBe("free");
+    await expect.poll(folded).toBe(true);
+
+    // No locators in here: they read the style of every element, those that are not drawn included.
+    const { restyles, largestRasterScale } = await tracePage(async () => {
+      useBotPaneStore.setState({ open: true });
+      await expect.poll(place).toBe("covered");
+      closeBotPane();
+      await expect.poll(folded).toBe(true);
+    });
+    const restyledAtOnce = Math.max(...restyles);
+    expect(restyledAtOnce).toBeGreaterThan(0);
+    expect(restyledAtOnce).toBeLessThan(messages.length / 2);
+    expect(largestRasterScale).toBeLessThan(2 * devicePixelRatio);
+
+    // Two steps of a press in one frame can outlast a refresh of the screen, which the motion then misses.
+    {
+      using _clock = fakeTimers();
+      for (const open of [true, false]) {
+        let frame = 0;
+        const framesOfSteps: number[] = [];
+        const stopWatching = useBotPaneStore.subscribe((now, before) => {
+          // The end of an opening comes by the browser's own clock.
+          const spread = now.page === "covered" && before.page !== "covered";
+          if (now.creation === before.creation && !spread) framesOfSteps.push(frame);
+        });
+        await act(() => useBotPaneStore.setState({ open }));
+        await act(() => {
+          for (frame = 1; frame < 10; frame++) vi.advanceTimersToNextFrame();
+          stopWatching();
+        });
+        const count = framesOfSteps.length;
+        expect(count, "the press, the page and the chats").toBeGreaterThanOrEqual(3);
+        expect(new Set(framesOfSteps).size, "steps of a press share a frame").toBe(count);
+      }
+    }
+
+    useBotPaneStore.setState({ open: true });
+    await expect.poll(place).toBe("covered");
+    await screen.unmount();
+    expect(place(), "the page stays under a pane that is gone").toBe("free");
+  });
+
   it("lets the desktop window be dragged by the empty parts of the title bar and of its own header", async () => {
     await page.viewport(1280, 800);
     useBotPaneStore.setState({ open: true, creation: null });
@@ -219,6 +356,13 @@ describe("BotPaneView", () => {
     await panelRail.click();
     await expect.element(codingTab).toBeVisible();
     expect(windowRegionAt(tabPlace)).toBe("no-drag");
+
+    const tab = codingTab.element();
+    closeBotPane();
+    await expect.poll(() => tab.checkVisibility()).toBe(false);
+    expect(windowRegionAt(tabPlace), "the closed pane takes presses meant for the page").toBe(
+      "none",
+    );
   });
 
   it("leaves an Esc the composer used to the composer, and closes on any other Esc there", async () => {

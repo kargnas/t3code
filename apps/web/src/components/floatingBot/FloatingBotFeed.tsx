@@ -614,11 +614,12 @@ export function FloatingBotFeed({
       const ignoreError = options?.ignoreError === true;
       const allowAtBottom = options?.allowAtBottom === true;
       const scroller = scrollRef.current;
-      if (!open || scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
+      if (scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
       if (!ignoreError && threadHistory.error !== null) return;
       const fill =
         scroller.scrollHeight <= scroller.clientHeight && fillLoadsRef.current < MAX_FILL_LOADS;
-      if (!fill && !allowAtBottom && stickToBottomRef.current) return;
+      // Closed, the feed loads only what fills its view, so that it opens full.
+      if (!fill && (!open || (!allowAtBottom && stickToBottomRef.current))) return;
 
       const shouldLoadHistory = ignoreError
         ? hasMoreHistory
@@ -800,11 +801,16 @@ export function FloatingBotFeed({
     reconcileFeedScroll(threadHistory.loading);
   }, [feedVisible, dockReady, feedLayoutKey, threadHistory.loading, reconcileFeedScroll]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing observed reports from a closed feed, whose contents the browser skips, so what fills its view is asked for here
+  useEffect(() => {
+    if (!open && feedVisible && feedLayoutKey.length > 0) triggerLoadEarlier();
+  }, [open, feedVisible, feedLayoutKey, triggerLoadEarlier]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- chains the next earlier history page when a completed load still leaves the reader inside the top threshold
   useEffect(() => {
     const wasLoading = previousLoadingRef.current;
     previousLoadingRef.current = threadHistory.loading;
-    if (!wasLoading || threadHistory.loading || !open || !feedVisible || !hasAnyEarlier) return;
+    if (!wasLoading || threadHistory.loading || !feedVisible || !hasAnyEarlier) return;
     // The store has already transitioned loading -> false, so clear loadingInFlightRef ahead of .finally().
     loadingInFlightRef.current = false;
     const scroller = scrollRef.current;
@@ -825,7 +831,6 @@ export function FloatingBotFeed({
   }, [
     threadHistory.loading,
     threadHistory.error,
-    open,
     feedVisible,
     hasAnyEarlier,
     visibleTurnItems.length,
@@ -1066,6 +1071,7 @@ export function FloatingBotFeed({
               ) : (
                 <BotQuestionPlaceContext value={holdQuestionPlace}>
                   <FloatingBotFeedRows
+                    open={open}
                     bubbles={bubbles}
                     placeKey={keepPlace ? threadKey : null}
                     jumpBubbleId={jump?.itemId ?? null}
@@ -1133,8 +1139,12 @@ export function FloatingBotFeed({
   );
 }
 
+// A closed feed leaves the rest for its next opening: another view may have loaded all of the history.
+const MAX_GROUPS_BUILT_WHILE_CLOSED = 12;
+
 /** Apart from the feed, whose scroll flags and dock change while the rows stay as they are. */
 const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
+  open,
   bubbles,
   placeKey,
   jumpBubbleId,
@@ -1146,6 +1156,7 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   ComponentProps<typeof FloatingBotFeedGroup>,
   "bubbles" | "stage" | "laidOut" | "questionsByMessage" | "pendingQuestions" | "reactToMessage"
 > & {
+  readonly open: boolean;
   readonly bubbles: ReadonlyArray<FloatingBotBubble>;
   /** Whose reading place the feed opens on; null opens it on the newest message. */
   readonly placeKey: string | null;
@@ -1169,15 +1180,12 @@ const FloatingBotFeedRows = memo(function FloatingBotFeedRows({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the other rows in the page between frames, once the ones the reader sees are drawn
   useEffect(() => {
     const scroller = scrollRef.current;
-    if (
-      scroller === null ||
-      groups.every((group) => floatingBotGroupStage(group, turns) === "built")
-    ) {
-      return;
-    }
+    const built = groups.filter((group) => floatingBotGroupStage(group, turns) === "built").length;
+    const enough = open ? groups.length : Math.min(groups.length, MAX_GROUPS_BUILT_WHILE_CLOSED);
+    if (scroller === null || built >= enough) return;
     const viewIndex = lowestGroupInView(scroller);
     startTransition(() => setTurns((taken) => takeFloatingBotGroupTurn(taken, groups, viewIndex)));
-  }, [groups, turns, scrollRef]);
+  }, [open, groups, turns, scrollRef]);
   return groups.map((group) => (
     <FloatingBotFeedGroup
       key={group.key}

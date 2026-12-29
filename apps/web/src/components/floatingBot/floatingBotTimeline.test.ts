@@ -535,9 +535,12 @@ describe("floatingBotTimeline", () => {
     const atOnce = (groups: ReadonlyArray<FloatingBotBubbleGroup>) =>
       groups.flatMap((group) => (group.atOnce ? group.bubbles.map(({ id }) => id) : []));
     expect(atOnce(opened)).toEqual(
-      [...all.slice(82, 114), ...all.slice(146, 160)].map(({ id }) => id),
+      [...all.slice(82, 114), ...all.slice(138, 160)].map(({ id }) => id),
     );
     expect(groupFloatingBotBubbles(opened, all.slice(50, 160), "b90")).toBe(opened);
+    // What loads around a single bubble leaves it a group of its own.
+    const single = groupFloatingBotBubbles([], all.slice(159, 160));
+    expect(atOnce(groupFloatingBotBubbles(single, all.slice(50, 160)))).toHaveLength(22);
 
     // Older history arrives in two pages with a gap between them, and new messages at the end.
     const settled = bubble("settled");
@@ -553,8 +556,8 @@ describe("floatingBotTimeline", () => {
     const before = keysOf(opened);
     const after = keysOf(grown);
     for (const { id } of all.slice(50, 159)) expect(after.get(id)).toBe(before.get(id));
-    // Apart from the two that were the newest, whose place among the newest is taken.
-    expect(grown.filter((group) => opened.includes(group))).toEqual(opened.slice(0, -2));
+    // Apart from the three that were the newest, whose place among the newest is taken.
+    expect(grown.filter((group) => opened.includes(group))).toEqual(opened.slice(0, -3));
     expect(grown.at(0)?.atOnce).toBe(false);
     expect(grown.at(-1)?.atOnce).toBe(true);
     // A jump to an older message puts it in the page at once, and what was there stays.

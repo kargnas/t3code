@@ -284,7 +284,14 @@ function WaitingCount({ count }: { readonly count: number }) {
 }
 
 /** What the bot has started and what it tracks, beside its conversation. */
-export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
+export function BotWorkSidebar({
+  target,
+  undrawn = false,
+}: {
+  readonly target: BotTarget;
+  /** For an opening pane, whose chat alone fills a frame. */
+  readonly undrawn?: boolean;
+}) {
   const gt = useGT();
   const { narrow, open, setOpen } = useBotWorkSidebarOpen();
   const { built, contentRef } = usePrebuiltPanel(open);
@@ -308,7 +315,7 @@ export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
         // Contained, its rows need no work of their own while the pane's other edge moves.
         className={cn(
           "flex min-h-0 flex-1 flex-col [contain:layout_paint]",
-          !open && "[content-visibility:hidden]",
+          (!open || undrawn) && "[content-visibility:hidden]",
         )}
       >
         {built ? (

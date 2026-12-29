@@ -68,6 +68,7 @@ interface FloatingBotState {
 const SIZE_STORAGE_KEY = "t3code:floating-bot-size:v1";
 const COMPOSER_ONLY_STORAGE_KEY = "t3code:floating-bot-composer-only:v1";
 const WORK_OPEN_STORAGE_KEY = "t3code:floating-bot-work-open:v1";
+const GLASS_KIND_STORAGE_KEY = "t3code:floating-bot-glass-kind:v1";
 
 function readStoredWorkOpen(): boolean {
   try {
@@ -96,6 +97,22 @@ function writeStoredComposerOnly(composerOnly: boolean): void {
   try {
     if (composerOnly) window.localStorage.setItem(COMPOSER_ONLY_STORAGE_KEY, "1");
     else window.localStorage.removeItem(COMPOSER_ONLY_STORAGE_KEY);
+  } catch {}
+}
+
+/** The windows' glass at their last opening. Each app start learns its own only as they first show. */
+function readStoredGlassKind(): FloatingBotNativeGlassKind {
+  try {
+    const saved = window.localStorage.getItem(GLASS_KIND_STORAGE_KEY);
+    return saved === "liquid" || saved === "vibrancy" ? saved : "none";
+  } catch {
+    return "none";
+  }
+}
+
+function writeStoredGlassKind(glassKind: FloatingBotNativeGlassKind): void {
+  try {
+    window.localStorage.setItem(GLASS_KIND_STORAGE_KEY, glassKind);
   } catch {}
 }
 
@@ -303,6 +320,12 @@ function closeFloatingBotLayer(layer: FloatingBotLayer) {
   if (!layer.window.closed) layer.window.close();
 }
 
+/** The size the panel opens with. */
+function openingContentSize(): FloatingBotContentSize {
+  const { size, expanded, workAutoWidened, workAutoHeightened } = useFloatingBotStore.getState();
+  return floatingBotTargetContentSize(size, expanded, { workAutoWidened, workAutoHeightened });
+}
+
 export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
   const existing = useFloatingBotStore.getState().surface;
   if (existing !== null && !existing.window.closed) {
@@ -316,6 +339,8 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
   const task = (async (): Promise<FloatingBotSurface | null> => {
     openedSurfaces += 1;
     const name = `t3-floating-bot:${openedSurfaces}`;
+    // Or the first opening resizes the windows, and all that was built in them is laid out again.
+    await window.desktopBridge?.resizeFloatingBot?.(openingContentSize());
     const history = await openFloatingBotLayer(name);
     if (!history) return null;
     const dock = await openFloatingBotLayer(`${name}:dock`).catch((error) => {
@@ -333,7 +358,7 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
     };
     history.window.addEventListener("pagehide", onClose, { once: true });
     dock.window.addEventListener("pagehide", onClose, { once: true });
-    useFloatingBotStore.setState({ surface });
+    useFloatingBotStore.setState({ surface, nativeGlassKind: readStoredGlassKind() });
     return surface;
   })();
 
@@ -362,13 +387,7 @@ export async function openFloatingBot(options?: { readonly expanded?: boolean })
       expanded: nextExpanded,
       stash: null,
     });
-    const current = useFloatingBotStore.getState();
-    await window.desktopBridge.resizeFloatingBot?.(
-      floatingBotTargetContentSize(current.size, nextExpanded, {
-        workAutoWidened: current.workAutoWidened,
-        workAutoHeightened: current.workAutoHeightened,
-      }),
-    );
+    await window.desktopBridge.resizeFloatingBot?.(openingContentSize());
     if (generation !== openGeneration || !useFloatingBotStore.getState().open) return false;
 
     const glassKind = await window.desktopBridge.showFloatingBot();
@@ -377,7 +396,10 @@ export async function openFloatingBot(options?: { readonly expanded?: boolean })
       void window.desktopBridge.hideFloatingBot?.();
       return false;
     }
-    useFloatingBotStore.setState({ nativeGlassKind: glassKind });
+    if (useFloatingBotStore.getState().nativeGlassKind !== glassKind) {
+      useFloatingBotStore.setState({ nativeGlassKind: glassKind });
+      writeStoredGlassKind(glassKind);
+    }
     return true;
   }
 
