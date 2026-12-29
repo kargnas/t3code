@@ -135,6 +135,8 @@ export function FloatingBotMenu({
           <span className="shrink-0 text-2xs text-muted-foreground">
             {m(botMachineStateLabel("backup"))}
           </span>
+        ) : syncPresentation?.kind === "different-model" ? (
+          <span className="shrink-0 text-2xs text-muted-foreground">{gt`Different model`}</span>
         ) : null}
         {syncPresentation?.prominent ? (
           <AlertTriangleIcon
@@ -176,19 +178,21 @@ export function FloatingBotMenu({
                 ? gt`Sync off · Open in main window`
                 : syncPresentation.kind === "no-main-machine"
                   ? gt`No main machine · Open in main window`
-                  : syncPresentation.kind === "peer-offline"
-                    ? syncStatus?.role === "standby"
-                      ? gt`Bot sync: Running machine offline`
-                      : gt`Bot sync: Backup offline`
-                    : syncPresentation.kind === "error"
-                      ? gt`Bot sync: Sync error`
-                      : syncPresentation.kind === "stale"
-                        ? gt`Bot sync: Sync delayed`
-                        : syncPresentation.kind === "failover-active"
-                          ? gt`Bot sync: Running as backup`
-                          : syncPresentation.kind === "healthy-primary"
-                            ? gt`Bot sync: Running here`
-                            : gt`Bot sync: Backup ready`}
+                  : syncPresentation.kind === "different-model"
+                    ? gt`Bot sync: Different model`
+                    : syncPresentation.kind === "peer-offline"
+                      ? syncStatus?.role === "standby"
+                        ? gt`Bot sync: Running machine offline`
+                        : gt`Bot sync: Backup offline`
+                      : syncPresentation.kind === "error"
+                        ? gt`Bot sync: Sync error`
+                        : syncPresentation.kind === "stale"
+                          ? gt`Bot sync: Sync delayed`
+                          : syncPresentation.kind === "failover-active"
+                            ? gt`Bot sync: Running as backup`
+                            : syncPresentation.kind === "healthy-primary"
+                              ? gt`Bot sync: Running here`
+                              : gt`Bot sync: Backup ready`}
             </span>
           </MenuItem>
         ) : null}

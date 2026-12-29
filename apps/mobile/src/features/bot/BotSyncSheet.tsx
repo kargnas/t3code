@@ -3,6 +3,7 @@ import {
   BOT_SYNC_INELIGIBLE_NO_BOT,
   BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE,
   BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION,
+  botModelSubstitutionMessage,
   botSyncAgeSeconds,
   botSyncSkippedFileMessage,
   deriveBotSyncPresentation,
@@ -465,6 +466,13 @@ export function BotSyncSheet(props: {
   return (
     <Sheet title={gt`Bot sync`} onClose={props.onClose}>
       <SheetScrollView className="flex-1" contentContainerClassName="gap-4 px-4 pt-3 pb-6">
+        {status?.modelSubstitution ? (
+          <StatusCard
+            tone="warning"
+            title={gt`Bot runs on a different model`}
+            lines={[m(botModelSubstitutionMessage(status.modelSubstitution))]}
+          />
+        ) : null}
         {status?.skippedFiles?.length ? (
           <StatusCard
             tone="warning"

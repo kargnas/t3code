@@ -9,10 +9,15 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 
 /** One message of a conversation that happened before its thread ran here. */
 export interface ImportedHistoryMessage {
-  readonly role: "user" | "assistant" | "reasoning";
+  readonly role: "user" | "assistant" | "reasoning" | "compaction";
   readonly text: string;
   readonly createdAt: string;
   readonly context?: OrchestrationMessageContext;
+  /** Who sent a prompt that no person wrote. */
+  readonly sender?: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "creationSource" | "scheduledTaskId"
+  >;
 }
 
 /**
@@ -59,9 +64,15 @@ export function importedMessageEvents(input: {
       turnItemEvent({ ...common, type: "reasoning", text: input.message.text, streaming: false }),
     ];
   }
+  if (input.message.role === "compaction") {
+    return [
+      turnItemEvent({ ...common, type: "compaction", driver: null, summary: input.message.text }),
+    ];
+  }
   const message: OrchestrationV2ConversationMessage = {
     createdBy: input.message.role === "user" ? "user" : "agent",
     creationSource: "server",
+    ...input.message.sender,
     id: messageId,
     threadId: input.threadId,
     runId: null,
@@ -80,6 +91,7 @@ export function importedMessageEvents(input: {
           ...common,
           createdBy: "user",
           creationSource: "server",
+          ...input.message.sender,
           type: "user_message",
           messageId,
           inputIntent: "turn_start",

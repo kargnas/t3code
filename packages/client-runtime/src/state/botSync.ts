@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -27,6 +28,7 @@ import {
   BotSyncPairInput,
   BotSyncPeerWorkResponse,
   BotSyncStatus,
+  type BotModelSubstitution,
   type BotPeerWorkSnapshot,
   type BotSyncCandidate,
   type BotSyncSkippedFile,
@@ -63,6 +65,7 @@ class BotSyncClientError extends Schema.TaggedError<BotSyncClientError>()("BotSy
 export type BotSyncBadgeKind =
   | "off"
   | "no-main-machine"
+  | "different-model"
   | "peer-offline"
   | "error"
   | "stale"
@@ -87,6 +90,10 @@ export function botSyncSkippedFileMessage({ path, reason }: BotSyncSkippedFile) 
   }
 }
 
+export function botModelSubstitutionMessage({ wanted, used }: BotModelSubstitution) {
+  return msg`This machine cannot use ${{ wanted: formatModelSlugName(wanted.model) }}, so the bot runs on ${{ used: formatModelSlugName(used.model) }} here. Pick another model for the bot, or move it back to use ${{ wanted: formatModelSlugName(wanted.model) }} again.`;
+}
+
 export interface BotSyncPresentation {
   readonly kind: BotSyncBadgeKind;
   readonly tone: BotSyncBadgeTone;
@@ -103,6 +110,10 @@ export function deriveBotSyncPresentation(
   }
   if (status.role === null) {
     return { kind: "no-main-machine", tone: "warning", prominent: true };
+  }
+  // It often comes with a machine that is off, which the details still tell.
+  if (status.modelSubstitution !== undefined) {
+    return { kind: "different-model", tone: "warning", prominent: true };
   }
   if (status.peerConnection === "unreachable") {
     return { kind: "peer-offline", tone: "error", prominent: true };

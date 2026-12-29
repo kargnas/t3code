@@ -651,21 +651,29 @@ function BotMachineMenu(props: {
       ? gt`Bot sync: Off (set up…)`
       : syncPresentation?.kind === "no-main-machine"
         ? gt`Bot sync: No main machine (set up…)`
-        : syncPresentation?.kind === "peer-offline"
-          ? syncStatus?.role === "standby"
-            ? gt`Bot sync: Running machine offline…`
-            : gt`Bot sync: Backup offline…`
-          : syncPresentation?.kind === "error"
-            ? gt`Bot sync: Sync error…`
-            : syncPresentation?.kind === "stale"
-              ? gt`Bot sync: Sync delayed…`
-              : syncPresentation?.kind === "failover-active"
-                ? gt`Bot sync: Running as backup…`
-                : syncPresentation?.kind === "healthy-primary"
-                  ? gt`Bot sync: Running here…`
-                  : syncPresentation?.kind === "healthy-standby"
-                    ? gt`Bot sync: Backup ready…`
-                    : gt`Bot sync…`;
+        : syncPresentation?.kind === "different-model"
+          ? gt`Bot sync: Different model…`
+          : syncPresentation?.kind === "peer-offline"
+            ? syncStatus?.role === "standby"
+              ? gt`Bot sync: Running machine offline…`
+              : gt`Bot sync: Backup offline…`
+            : syncPresentation?.kind === "error"
+              ? gt`Bot sync: Sync error…`
+              : syncPresentation?.kind === "stale"
+                ? gt`Bot sync: Sync delayed…`
+                : syncPresentation?.kind === "failover-active"
+                  ? gt`Bot sync: Running as backup…`
+                  : syncPresentation?.kind === "healthy-primary"
+                    ? gt`Bot sync: Running here…`
+                    : syncPresentation?.kind === "healthy-standby"
+                      ? gt`Bot sync: Backup ready…`
+                      : gt`Bot sync…`;
+  const stateLabel =
+    shown?.state === "backup"
+      ? m(botMachineStateLabel("backup"))
+      : syncPresentation?.kind === "different-model"
+        ? gt`Different model`
+        : null;
 
   return (
     <Menu
@@ -714,11 +722,7 @@ function BotMachineMenu(props: {
         if (selected) props.onChooseMachine(pickedBotMachine(selected.environmentId));
       }}
     >
-      {props.children(
-        shown?.state === "backup"
-          ? `${shownLabel} · ${m(botMachineStateLabel("backup"))}`
-          : shownLabel,
-      )}
+      {props.children(stateLabel === null ? shownLabel : `${shownLabel} · ${stateLabel}`)}
     </Menu>
   );
 }

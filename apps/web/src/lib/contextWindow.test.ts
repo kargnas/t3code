@@ -58,6 +58,12 @@ describe("V2 context window presentation", () => {
     expect(snapshot?.usedTokens).toBe(2_000);
     expect(snapshot?.maxTokens).toBe(1_000_000);
 
+    // The summary of the bot's session on its other machine says nothing about this one.
+    const synced = { ...compactionEntry(null).item, id: "bot-sync:bot-b:turn-item:1" as never };
+    expect(
+      deriveLatestContextWindowSnapshot([{ item: synced }], usageBeforeCompaction)?.usedTokens,
+    ).toBe(985_000);
+
     // A report in the compaction's own millisecond is the provider's post-compaction usage.
     const reportedWithCompaction = decodeTokenUsage({
       usedTokens: 2_000,

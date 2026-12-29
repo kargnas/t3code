@@ -76,17 +76,26 @@ export const make = Effect.fn("BotNegotiation.make")(function* (
   });
   const observe = Effect.fn("BotNegotiation.observe")(function* (
     from: EnvironmentId,
-    known: readonly string[],
+    /** Only what people wrote and its answers tells whether the bot had two conversations at once. */
+    known: { readonly ordinary: readonly string[]; readonly all: readonly string[] },
     rows: readonly BotMessage[],
+    held: readonly string[],
   ) {
     const previous = yield* pending(from);
-    const here = new Set(rows.map((row) => row.key));
-    const there = new Set(known);
+    const here = new Set(held);
+    const there = new Set(known.all);
     const jobs = previous.filter((branch) => !here.has(branch.key));
     const covered = new Set(jobs.flatMap((branch) => [...branch.source, ...branch.target]));
-    const source = known.filter((key) => !here.has(key) && !covered.has(key));
+    const source = known.ordinary.filter((key) => !here.has(key) && !covered.has(key));
     const target = rows
-      .filter((row) => !row.handoff && !there.has(row.key) && !covered.has(row.key))
+      .filter(
+        (row) =>
+          !row.handoff &&
+          !row.automatic &&
+          !row.summary &&
+          !there.has(row.key) &&
+          !covered.has(row.key),
+      )
       .map((row) => row.key);
     const split = source.length > 0 && target.length > 0;
     if (split) {

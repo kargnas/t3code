@@ -98,11 +98,13 @@ export function latestProviderTurnTokenUsage(
 
 type CompactionItem = Extract<ThreadStructureTurnItem, { readonly type: "compaction" }>;
 
-// A retired provider thread's items say nothing about the active conversation.
+// A retired provider thread's items say nothing about the active conversation, and neither does a
+// summary that a sync brought from the bot's other machine.
 function isRetiredProviderThreadItem(
   item: CompactionItem,
   providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined,
 ): boolean {
+  if (item.id.startsWith("bot-sync:")) return true;
   return (
     providerThread != null &&
     item.providerThreadId != null &&
