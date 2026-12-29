@@ -3,7 +3,7 @@ import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { Activity, useLayoutEffect, useState } from "react";
 
-import { useBotPaneStore } from "../botPane";
+import { freePageForNavigation, useBotPaneStore } from "../botPane";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
@@ -21,21 +21,11 @@ import {
   useShownThreadRouteTarget,
 } from "../hooks/useShownThreadRouteTarget";
 import { useThreadRouteTargetTab } from "../hooks/useThreadRouteTargetTab";
-import { cn } from "../lib/utils";
 import { useUiStateStore } from "../uiStateStore";
 
 import { isBotThreadId } from "@t3tools/contracts/baseSchemas";
 
 const THREAD_LIST_TABS = ["projects", "no-project"] as const satisfies readonly ThreadListTab[];
-
-// The page's fixed z-50 layers would draw over the bot pane's z-46 sheet on a phone, where the
-// sheet covers it all. Wider, its top shows above the sheet, without titlebar controls that look
-// usable while the page is inert.
-const BEHIND_BOT_PANE_CLASS_NAME =
-  "max-md:invisible md:*:behind-bot-pane md:**:data-workspace-titlebar-controls:invisible " +
-  // Once the pane has spread over it, the page's chat is skipped, so it is not laid out and painted
-  // again in every frame that moves the sidebar.
-  "md:**:data-chat-canvas:[content-visibility:hidden] md:**:data-chat-canvas:transition-[content-visibility] md:**:data-chat-canvas:transition-discrete md:**:data-chat-canvas:duration-500";
 
 function tabShowing(views: ThreadTabViews, target: ThreadRouteTarget): ThreadListTab | undefined {
   const key = threadRouteTargetKey(target);
@@ -67,7 +57,13 @@ function ChatRouteLayout() {
   const [views, setViews] = useState(() => tabMemory.views);
   const targetTab = useThreadRouteTargetTab(shownTarget);
   const persistedTab = useUiStateStore((store) => store.sidebarThreadTab);
-  const botPaneOpen = useBotPaneStore((store) => store.open);
+  const underBotPane = useBotPaneStore((store) => store.page);
+  const behindBotPane = underBotPane !== "free";
+  const behindPaneChat = useBotPaneStore((store) => store.chatInFront === "pane");
+  const inertUnderBotPane = underBotPane === "covered" && behindPaneChat;
+  const underBotPaneProps = behindBotPane
+    ? { "data-under-bot-pane": underBotPane, "data-workspace-unavailable": "true" }
+    : {};
   const shownTab =
     shownTarget === null ? null : (targetTab ?? tabShowing(views, shownTarget) ?? persistedTab);
   const nextViews =
@@ -90,10 +86,11 @@ function ChatRouteLayout() {
         }
         return (
           <Activity key={tab} mode={shown ? "visible" : "hidden"}>
-            <div className={cn("contents", botPaneOpen && BEHIND_BOT_PANE_CLASS_NAME)}>
+            <div className="contents" {...underBotPaneProps}>
               <ThreadRouteView
                 target={target}
-                background={shown ? modalOpen || botPaneOpen : true}
+                background={shown ? modalOpen || behindPaneChat : true}
+                inert={shown ? modalOpen || inertUnderBotPane : true}
               />
             </div>
           </Activity>
@@ -102,10 +99,7 @@ function ChatRouteLayout() {
       {shownTarget ? null : modalOpen ? (
         <SidebarInset className="h-dvh" />
       ) : (
-        <div
-          className={cn("contents", botPaneOpen && BEHIND_BOT_PANE_CLASS_NAME)}
-          inert={botPaneOpen}
-        >
+        <div className="contents" {...underBotPaneProps} inert={inertUnderBotPane}>
           <Outlet />
         </div>
       )}
@@ -123,6 +117,7 @@ export const Route = createFileRoute("/_chat")({
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
+    await freePageForNavigation();
     return { appModalPage: isAppModalPage(location.pathname) };
   },
   component: ChatRouteLayout,

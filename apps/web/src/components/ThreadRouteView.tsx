@@ -86,9 +86,12 @@ export function useThreadLoadFailure(
 export function ThreadRouteView({
   target,
   background = false,
+  inert = background,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  /** Under a bot pane that is still spreading, the page is in the background and not yet inert. */
+  inert?: boolean;
 }) {
   const navigate = useNavigate();
   // Matches still name the thread being left while a navigation away from it loads.
@@ -279,7 +282,7 @@ export function ThreadRouteView({
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
+      inert={inert}
     >
       <BackgroundThreadContext value={background}>
         <HiddenThreadContext value={background}>{view}</HiddenThreadContext>

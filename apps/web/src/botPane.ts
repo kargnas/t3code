@@ -9,6 +9,7 @@ import type { AnyRouter, NavigateOptions } from "@tanstack/react-router";
 import { create } from "zustand";
 
 import { isAppModalPage } from "./components/sidebar/mainAppLocation";
+import { afterPaint } from "./lib/afterPaint";
 import { botThreadLaunchDefaults } from "./lib/botThread";
 import { requestWorkspaceFocus } from "./lib/workspaceFocus";
 import type { AppRouter } from "./router";
@@ -24,6 +25,14 @@ export type BotThreadCreationFailure =
 interface BotPaneState {
   /** Whether the main pane shows the bot conversation over the page. It never changes the route. */
   readonly open: boolean;
+  /**
+   * What the page shows. It and `chatInFront` follow a press some frames later, each in a frame of its
+   * own, because together they would hold up the motion. Covered, the page's chat is out of sight and
+   * need not be drawn.
+   */
+  readonly page: "free" | "behind" | "covered";
+  /** Whose chat takes the app's shortcuts and shows its menus. */
+  readonly chatInFront: "page" | "pane";
   /** The bot thread being created on its machine; a failure stays until the next attempt. */
   readonly creation: {
     readonly threadKey: string;
@@ -31,7 +40,12 @@ interface BotPaneState {
   } | null;
 }
 
-export const useBotPaneStore = create<BotPaneState>(() => ({ open: false, creation: null }));
+export const useBotPaneStore = create<BotPaneState>(() => ({
+  open: false,
+  page: "free",
+  chatInFront: "page",
+  creation: null,
+}));
 
 export const isBotPaneOpen = () => useBotPaneStore.getState().open;
 
@@ -43,6 +57,38 @@ export function subscribeBotPaneOpen(listener: () => void): () => void {
 
 export function closeBotPane(): void {
   useBotPaneStore.setState({ open: false });
+}
+
+export function setPageUnderBotPane(page: BotPaneState["page"]): void {
+  useBotPaneStore.setState({ page });
+}
+
+export function setChatInFront(chatInFront: BotPaneState["chatInFront"]): void {
+  useBotPaneStore.setState({ chatInFront });
+}
+
+/** Waits for a pane that has just closed to give the page back, a few frames into its fold. */
+export function untilPageIsFree(): Promise<void> {
+  return new Promise((resolve) => {
+    const settle = ({ open, page, chatInFront }: BotPaneState) => {
+      if (!open && (page !== "free" || chatInFront !== "page")) return;
+      stop();
+      resolve();
+    };
+    const stop = useBotPaneStore.subscribe(settle);
+    settle(useBotPaneStore.getState());
+  });
+}
+
+/**
+ * For a navigation, whose page takes longer to draw than a frame: a pane that has just closed draws
+ * the first frame of its fold, and the page is then back without the pane's own steps.
+ */
+export async function freePageForNavigation(): Promise<void> {
+  const { page, chatInFront } = useBotPaneStore.getState();
+  if (isBotPaneOpen() || (page === "free" && chatInFront === "page")) return;
+  await new Promise<void>((resolve) => void afterPaint(resolve));
+  if (!isBotPaneOpen()) useBotPaneStore.setState({ page: "free", chatInFront: "page" });
 }
 
 export function createBotRouter(router: AppRouter): AppRouter {

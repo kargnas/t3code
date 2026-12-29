@@ -1,4 +1,3 @@
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
@@ -14,13 +13,24 @@ import {
   SettingsIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 
 import {
   closeBotPane,
   createBotRouter,
   createBotThread,
   type BotThreadCreationFailure,
+  isBotPaneOpen,
+  setChatInFront,
+  setPageUnderBotPane,
   useBotPaneStore,
 } from "../botPane";
 import { ComposerHandleContext } from "../composerHandleContext";
@@ -29,8 +39,10 @@ import { openFloatingBot } from "../floatingBotStore";
 import { CLOSED_PANEL_CLASS_NAME, useAnimationsHeldWhileClosed } from "../hooks/usePrebuiltPanel";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { shortcutLabelForCommand } from "../keybindings";
+import { afterPaint } from "../lib/afterPaint";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
@@ -46,6 +58,7 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { BotPaneReveal } from "./BotPaneReveal";
 import { BotWorkSidebar, BotWorkSidebarRail } from "./BotWorkSidebar";
 import { BotMachineMenuItems } from "./botWork/BotMachineMenuItems";
 import { BotSyncControl } from "./botWork/BotSyncControl";
@@ -62,7 +75,8 @@ import { ComposerFooterActionsContext } from "./chat/composerFooterActions";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "./ui/menu";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { PortalContainerContext } from "./ui/portal-container";
+import { SharedTooltipTrigger, useReleaseSharedTooltipWithin } from "./ui/shared-tooltip";
 import { useSidebar } from "./ui/sidebar";
 import { Spinner } from "./ui/spinner";
 import { Toggle } from "./ui/toggle";
@@ -112,10 +126,10 @@ function shouldCancelBotPaneEscape(event: KeyboardEvent, popup: HTMLDivElement |
 }
 
 /**
- * Whether a pane that has just folded away keeps its chat for the next open. Not with a popup open
- * in the chat: kept, it would stay open out of sight and hold the keys of the page behind.
+ * Whether a pane that has just folded away is kept for the next open. Not with a popup open in it:
+ * kept, it would stay open out of sight and hold the keys of the page behind.
  */
-function keepsChat(container: HTMLElement, popup: HTMLElement | null): boolean {
+function keepsPane(container: HTMLElement, popup: HTMLElement | null): boolean {
   const layers = container.querySelectorAll(ESCAPE_LAYER_SELECTOR);
   return !Array.from(layers).some((layer) => layer !== popup);
 }
@@ -127,6 +141,16 @@ function keepsChat(container: HTMLElement, popup: HTMLElement | null): boolean {
 function clearSelectionWithin(container: HTMLElement) {
   const selection = container.ownerDocument.getSelection();
   if (selection !== null && container.contains(selection.anchorNode)) selection.removeAllRanges();
+}
+
+/** What each opening shows at its last message or at its top. The view of every step keeps its place. */
+function rewindPane(container: HTMLElement) {
+  for (const feed of container.querySelectorAll(".floating-bot-feed[data-pane]")) {
+    feed.scrollTop = feed.scrollHeight;
+  }
+  for (const list of container.querySelectorAll('aside [data-slot="scroll-area-viewport"]')) {
+    list.scrollTop = 0;
+  }
 }
 
 /**
@@ -148,115 +172,213 @@ export function BotPane() {
   );
 }
 
+// Past the work the app does as it starts.
+const PREBUILD_DELAY_MS = 3000;
+
 export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const open = useBotPaneStore((state) => state.open);
+  const pageIsFree = useBotPaneStore((state) => state.page === "free");
   const { isMobile, state: sidebarState } = useSidebar();
   // Not tied to `open`, so a closing pane keeps its place beside the sidebar while it folds away.
   const besideSidebar = !isMobile && sidebarState === "expanded";
-  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const titleId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
-  // After its first open the pane keeps its chat, so opening it again shows the conversation
-  // instead of building the whole chat in the press's frame. Closed, the chat is a hidden thread;
-  // the rest of the pane, with menus and polls of its own, leaves.
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const [popups, setPopups] = useState<HTMLDivElement | null>(null);
+  // Closed, the pane stays built, so opening it only shows it, and its chat is a hidden thread.
   const [presence, setPresence] = useState<"never" | "shown" | "hidden">("never");
-  if (open && presence !== "shown") setPresence("shown");
   const shown = presence === "shown";
+  // Its chat's shortcuts and menus, and the polls beside it.
+  const [inUse, setInUse] = useState(false);
   useAnimationsHeldWhileClosed(shown, popupRef);
+  const releaseTooltipWithin = useReleaseSharedTooltipWithin();
+
+  const pressedAtRef = useRef(0);
+  const openerRef = useRef<Element | null>(null);
+  const followPress = useStableCallback((opening: boolean) => {
+    if (opening) {
+      pressedAtRef.current = performance.now();
+      const focused = document.activeElement;
+      if (!containerRef.current?.contains(focused)) openerRef.current = focused;
+    } else if (container !== null) {
+      releaseTooltipWithin?.(container);
+    }
+    // Each takes less than a refresh of the screen. The compositor waits for a page that takes longer,
+    // and the motion misses a frame. The first is a small one, because the press can be drawn late in
+    // its refresh.
+    const steps = opening
+      ? [
+          () => {
+            if (useBotPaneStore.getState().page === "free") setPageUnderBotPane("behind");
+          },
+          () => setPresence("shown"),
+          () => setInUse(true),
+          () => setChatInFront("pane"),
+        ]
+      : [() => setChatInFront("page"), () => setPageUnderBotPane("free"), () => setInUse(false)];
+    if (besideSidebar) return afterPaint(...steps);
+    for (const step of steps) step();
+    return undefined;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shows the pane and frees the page only once the browser has drawn the first frame of the motion
+  useLayoutEffect(() => followPress(open), [open, followPress]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a machine that goes away takes its open pane along, which must not leave the page inert
+  useLayoutEffect(
+    () => () => {
+      setPageUnderBotPane("free");
+      setChatInFront("page");
+    },
+    [],
+  );
+  const inPlace = open && inUse;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the pane the keyboard focus when no composer in it takes it
+  useEffect(() => {
+    if (!inPlace) return;
+    const frame = requestAnimationFrame(() => {
+      const popup = popupRef.current;
+      if (popup !== null && !popup.contains(document.activeElement)) {
+        popup.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inPlace]);
+  const pageIsBack = !open && pageIsFree;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns the keyboard focus to where it was before the pane opened, unless it has moved on
+  useLayoutEffect(() => {
+    const opener = openerRef.current;
+    if (!pageIsBack || !(opener instanceof HTMLElement)) return;
+    openerRef.current = null;
+    const focused = document.activeElement;
+    const lost = focused === document.body || containerRef.current?.contains(focused);
+    if (lost && opener.isConnected) opener.focus({ preventScroll: true });
+  }, [pageIsBack]);
+
+  // Held Esc repeats, bare IME keyCode 229, already-handled Esc and one meant for a popup opened
+  // after the pane do not close it. ProseMirror cancels every Esc, so in the pane's editor the
+  // composer stops propagation when it uses Esc and a cancelled one is still ours.
+  const foldOnEscape = useStableCallback((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !isBotPaneOpen()) return;
+    if (shouldCancelBotPaneEscape(event, popupRef.current)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeBotPane();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Esc closes the pane from wherever the focus is
+  useEffect(() => {
+    if (!open) return;
+    document.addEventListener("keydown", foldOnEscape);
+    return () => document.removeEventListener("keydown", foldOnEscape);
+  }, [open, foldOnEscape]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer builds the pane before its first opening, once the app has started; only the desktop app loads the bot's conversation unasked
+  useEffect(() => {
+    if (presence !== "never" || !isElectron) return;
+    const timer = window.setTimeout(
+      () => startTransition(() => setPresence((now) => (now === "never" ? "hidden" : now))),
+      PREBUILD_DELAY_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [presence]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the search visits the whole chat, so it waits until the frame that closed the pane is drawn
   useEffect(() => {
     if (presence !== "hidden" || container === null) return;
     const timer = window.setTimeout(() => {
-      if (!keepsChat(container, popupRef.current)) setPresence("never");
+      if (!keepsPane(container, popupRef.current)) setPresence("never");
     });
     return () => window.clearTimeout(timer);
   }, [presence, container]);
+
   return (
     <>
       <div
-        ref={setContainer}
+        data-bot-pane-scrim={besideSidebar || undefined}
         className={cn(
-          "absolute inset-0 z-(--z-sheet) overflow-clip",
-          !shown && CLOSED_PANEL_CLASS_NAME,
+          "absolute inset-0 z-(--z-sheet) bg-black/5 dark:bg-black/40",
+          !open && "pointer-events-none opacity-0",
         )}
+        onClick={closeBotPane}
       />
-      {/* Chromium restyles every message when an element around them stops being the last child, so
-          all that comes and goes beside the chat does so in a wrapper that stays. */}
-      <div className="contents">
-        {container === null ? null : (
-          <DialogPrimitive.Root
+      {/* Clicks on the pane's margins go through to the scrim. */}
+      <div
+        ref={(node) => {
+          containerRef.current = node;
+          setContainer(node);
+        }}
+        className={cn(
+          "pointer-events-none absolute inset-0 z-(--z-sheet) overflow-clip",
+          // Above the window: Chromium takes window drag areas from hidden boxes too, and over the page
+          // the pane's header would swallow presses meant for it.
+          !shown && `${CLOSED_PANEL_CLASS_NAME} top-auto bottom-full h-full`,
+        )}
+      >
+        {container === null || presence === "never" ? null : (
+          <BotPaneReveal
+            container={container}
             open={open}
-            // Not modal: the sidebar beside the pane stays usable, and clicks there never close it.
-            modal={false}
-            disablePointerDismissal
-            onOpenChangeComplete={(nextOpen) => {
-              if (nextOpen) return;
+            shown={shown}
+            spreads={besideSidebar}
+            pressedAtRef={pressedAtRef}
+            onEarlyPress={closeBotPane}
+            onSpread={() => setPageUnderBotPane("covered")}
+            onFolded={() => {
               clearSelectionWithin(container);
+              releaseTooltipWithin?.(container);
+              rewindPane(container);
               setPresence("hidden");
             }}
-            onOpenChange={(nextOpen, eventDetails) => {
-              if (nextOpen) return;
-              // Base UI's dismiss fires on held Esc repeats, bare IME keyCode 229, already-handled
-              // Esc, and before popups opened after the pane. ProseMirror cancels every Esc, so in
-              // the pane's editor the composer stops propagation when it uses Esc and a cancelled
-              // one is still ours.
-              if (
-                eventDetails.reason === "escape-key" &&
-                shouldCancelBotPaneEscape(eventDetails.event, popupRef.current)
-              ) {
-                eventDetails.cancel();
-                eventDetails.allowPropagation();
-                return;
-              }
-              closeBotPane();
-            }}
           >
-            <DialogPrimitive.Portal container={container} keepMounted={presence !== "never"}>
-              <DialogPrimitive.Backdrop
-                forceRender
-                data-bot-pane-scrim={besideSidebar || undefined}
-                className="absolute inset-0 bg-black/5 dark:bg-black/40"
-                onClick={closeBotPane}
-              />
-              <DialogPrimitive.Popup
-                ref={popupRef}
-                initialFocus={popupRef}
-                // Closed, the container skips the pane, which this way keeps its styles and layout.
-                hidden={false}
-                // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
-                data-slot="sheet-popup"
-                data-bot-pane-bridge={besideSidebar || undefined}
-                className={cn(
-                  "absolute inset-0 flex min-h-0 min-w-0 overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--bot-tab-top) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
-                  besideSidebar && "md:left-0 md:ring-(--bot-bridge-line)",
-                )}
-              >
+            <div
+              ref={popupRef}
+              role="dialog"
+              aria-labelledby={titleId}
+              tabIndex={-1}
+              // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
+              data-slot="sheet-popup"
+              data-open={open || undefined}
+              data-closed={open ? undefined : ""}
+              className={cn(
+                "pointer-events-auto absolute inset-0 flex min-h-0 min-w-0 overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--bot-tab-top) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
+                besideSidebar && "md:left-0 md:ring-(--bot-bridge-line)",
+              )}
+              onKeyDown={(event: ReactKeyboardEvent) => foldOnEscape(event.nativeEvent)}
+            >
+              <PortalContainerContext value={popups ?? undefined}>
+                {/* Chromium restyles every message when an element around them stops being the last
+                    child, so all that comes and goes beside the chat does so in a wrapper that
+                    stays. */}
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  <div className="contents">
-                    {shown ? <BotPaneHeader environmentId={target.environmentId} /> : null}
-                  </div>
+                  <BackgroundThreadContext value={!inUse}>
+                    <BotPaneHeader environmentId={target.environmentId} titleId={titleId} />
+                  </BackgroundThreadContext>
                   <div className="relative flex min-h-0 flex-1">
                     {/* Not in an Activity: hidden, TipTap destroys the composer's editor, and the
                       composer's effects read the destroyed editor when it shows again. */}
-                    <HiddenThreadContext value={!open}>
-                      <BotPaneBody target={target} />
+                    <HiddenThreadContext value={!inUse}>
+                      <BotPaneBody target={target} inUse={inUse} />
                     </HiddenThreadContext>
                     <div className="contents">
-                      {shown ? <BotWorkSidebarRail target={target} /> : null}
+                      <BotWorkSidebarRail target={target} />
                     </div>
                   </div>
-                  <div className="contents">{shown ? <BotTokenStrip target={target} /> : null}</div>
+                  <div className="contents">
+                    <BotTokenStrip target={target} open={inUse} />
+                  </div>
                 </div>
-                <div className="contents">{shown ? <BotWorkSidebar target={target} /> : null}</div>
-              </DialogPrimitive.Popup>
-            </DialogPrimitive.Portal>
-          </DialogPrimitive.Root>
+                <div className="contents">
+                  <BotWorkSidebar target={target} />
+                </div>
+              </PortalContainerContext>
+            </div>
+          </BotPaneReveal>
         )}
+        <div ref={setPopups} className="pointer-events-auto contents" />
       </div>
     </>
   );
 }
 
-function BotPaneBody({ target }: { readonly target: BotTarget }) {
+function BotPaneBody({ target, inUse }: { readonly target: BotTarget; readonly inUse: boolean }) {
   const routeTarget = useThreadRouteTarget();
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   // The page now shows the bot itself; the pane is closing and must not be a second chat.
@@ -267,14 +389,25 @@ function BotPaneBody({ target }: { readonly target: BotTarget }) {
   if (routeShowsBot) return null;
   return (
     <div className="isolate flex min-h-0 min-w-0 flex-1 flex-col">
-      <BotPaneThread key={scopedThreadKey(threadRef)} target={target} threadRef={threadRef} />
+      <BotPaneThread
+        key={scopedThreadKey(threadRef)}
+        target={target}
+        threadRef={threadRef}
+        inUse={inUse}
+      />
     </div>
   );
 }
 
 const EMPTY_EDITORS: ReadonlyArray<EditorId> = [];
 
-function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function BotPaneHeader({
+  environmentId,
+  titleId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly titleId: string;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
   const identities = useEnvironmentIdentities();
@@ -313,7 +446,9 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
       // header has the height of the sidebar's bot tab.
       className="@container gap-1 sm:gap-2 md:pl-(--workspace-gutter-start)! md:pr-(--workspace-gutter-end)! md:[--workspace-topbar-height:var(--bot-tab-height)]"
     >
-      <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
+      <h2 id={titleId} className="sr-only">
+        {title}
+      </h2>
       <Menu>
         <MenuTrigger render={<Button size="sm" variant="outline" className="min-w-0 shrink" />}>
           <EnvironmentMachineIcon
@@ -372,12 +507,15 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
           <span className="text-sm">{gt`Bot folder`}</span>
         </SharedTooltipTrigger>
       )}
-      <DialogPrimitive.Close
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="ml-auto md:hidden"
         aria-label={gt`Close bot`}
-        render={<Button size="icon-sm" variant="ghost" className="ml-auto md:hidden" />}
+        onClick={closeBotPane}
       >
         <XIcon />
-      </DialogPrimitive.Close>
+      </Button>
     </WorkspacePageHeader>
   );
 }
@@ -421,7 +559,8 @@ function BotPaneComposerActions() {
 
 const BOT_PANE_COMPOSER_ACTIONS = <BotPaneComposerActions />;
 
-// The page behind is inert while the pane is open, so the only composer to focus is the pane's.
+// The page behind is marked unavailable while the pane is open, so the only composer to focus is
+// the pane's.
 const focusComposer = (node: HTMLDivElement | null) => {
   if (node !== null) requestWorkspaceFocus({ area: "composer" });
 };
@@ -429,9 +568,12 @@ const focusComposer = (node: HTMLDivElement | null) => {
 function BotPaneThread({
   target,
   threadRef,
+  inUse,
 }: {
   readonly target: BotTarget;
   readonly threadRef: ScopedThreadRef;
+  /** The chat takes the focus once it is. */
+  readonly inUse: boolean;
 }) {
   const navigate = useNavigate();
   const open = useBotPaneStore((state) => state.open);
@@ -471,7 +613,7 @@ function BotPaneThread({
       data-side-chat-pane={threadRef.threadId}
       className={cn("flex min-h-0 flex-1 flex-col", cleanView && "@container/bot-chat")}
       // The kept chat does not mount again, so the ref attaches each time the pane opens.
-      ref={open ? focusComposer : undefined}
+      ref={open && inUse ? focusComposer : undefined}
     >
       <BackgroundThreadContext value>
         <ComposerHandleContext value={null}>
