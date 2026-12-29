@@ -473,6 +473,10 @@ it.each([
     closePane: () => userEvent.click(page.getByRole("link", { name: "T3 Code home" })),
   },
   {
+    way: "by two quick presses of the home link",
+    closePane: () => userEvent.dblClick(page.getByRole("link", { name: "T3 Code home" })),
+  },
+  {
     way: "for a page that is left before it has loaded",
     closePane: (router: AppRouter) => {
       void router.navigate({ to: "/usage" });
@@ -487,8 +491,8 @@ it.each([
     await page.viewport(1400, 900);
     using _environment = installFakeEnvironment([]);
     using stack = new DisposableStack();
-    stack.defer(() => useBotPaneStore.setState({ open: false }));
-    useBotPaneStore.setState({ open: true });
+    stack.defer(() => useBotPaneStore.setState({ open: false, page: "free", chatInFront: "page" }));
+    useBotPaneStore.setState({ open: true, page: "covered", chatInFront: "pane" });
     await using app = await openApp("/");
     stack.defer(startBotPaneTracking(app.router));
 
