@@ -7,7 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { tracePage } from "../../test/tracePage";
 import { closeBotPane, untilPageIsFree, useBotPaneStore } from "../botPane";
 import { BotPaneView } from "./BotPane";
@@ -297,6 +297,25 @@ describe("BotPaneView", () => {
     expect(restyledAtOnce).toBeGreaterThan(0);
     expect(restyledAtOnce).toBeLessThan(messages.length / 2);
     expect(largestRasterScale).toBeLessThan(2 * devicePixelRatio);
+
+    // Two steps of a press in one frame can outlast a refresh of the screen, which the motion then misses.
+    {
+      using _clock = fakeTimers();
+      for (const open of [true, false]) {
+        let frame = 0;
+        const framesOfSteps: number[] = [];
+        const stopWatching = useBotPaneStore.subscribe((now, before) => {
+          if (now.creation === before.creation) framesOfSteps.push(frame);
+        });
+        await act(() => useBotPaneStore.setState({ open }));
+        await act(() => {
+          for (frame = 1; frame < 10; frame++) vi.advanceTimersToNextFrame();
+          stopWatching();
+        });
+        expect(framesOfSteps, "the press, the page and the chats").toHaveLength(3);
+        expect(new Set(framesOfSteps).size, "steps of a press share a frame").toBe(3);
+      }
+    }
 
     useBotPaneStore.setState({ open: true });
     await expect.poll(place).toBe("covered");

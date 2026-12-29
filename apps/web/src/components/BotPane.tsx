@@ -205,8 +205,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
       releaseTooltipWithin?.(container);
     }
     // Each takes less than a refresh of the screen. The compositor waits for a page that takes longer,
-    // and the motion misses a frame. The first is a small one, because the press can be drawn late in
-    // its refresh.
+    // and the motion misses a frame.
     const steps = opening
       ? [
           () => {
@@ -217,7 +216,8 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           () => setChatInFront("pane"),
         ]
       : [() => setChatInFront("page"), () => setPageUnderBotPane("free"), () => setInUse(false)];
-    if (besideSidebar) return afterPaint(...steps);
+    // Not in the frame after the press, which can be drawn late in its refresh.
+    if (besideSidebar) return afterPaint(() => undefined, ...steps);
     for (const step of steps) step();
     return undefined;
   });
