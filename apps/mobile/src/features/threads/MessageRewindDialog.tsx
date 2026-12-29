@@ -5,6 +5,7 @@ import { Modal, Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { useScreenClose } from "../layout/useKeptScreen";
 
 export function useMessageRewindConfirmation(threadKey: string) {
   const [pending, setPending] = useState<{
@@ -14,6 +15,7 @@ export function useMessageRewindConfirmation(threadKey: string) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- settles the pending confirm() promise on unmount, so leaving the thread releases the rewind lock like dismissing the dialog
   useEffect(() => () => pending?.resolve(null), [pending]);
+  useScreenClose(() => setPending(null));
 
   const finish = (restoreFiles: boolean | null) => {
     pending?.resolve(restoreFiles);

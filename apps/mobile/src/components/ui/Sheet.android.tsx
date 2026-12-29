@@ -1,8 +1,9 @@
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { use, useState } from "react";
 import { View } from "react-native";
 import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
+import { KeptScreenContext } from "../../features/layout/useKeptScreen";
 import { AppBar } from "./AppBar";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
@@ -15,7 +16,8 @@ export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
   const gt = useGT();
   const [kept, setKept] = useState(true);
-  const isOpen = kept && props.open !== false;
+  const { open: screenOpen } = use(KeptScreenContext);
+  const isOpen = kept && props.open !== false && screenOpen;
   const { confirm, pages = [] } = props;
   const page = pages.at(-1);
   const close = props.dismissDisabled

@@ -15,6 +15,7 @@ import {
   type BotTodo,
   type BotTodoRowClose,
 } from "@t3tools/client-runtime/state/bot-work";
+import { sourceRegistry } from "@t3tools/client-runtime/state/delayed-atom-updates";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 
@@ -41,7 +42,8 @@ const closersByRegistry = new WeakMap<
   ReturnType<typeof createBotTodoCloser>
 >();
 
-function botTodoCloserFor(registry: AtomRegistry.AtomRegistry) {
+function botTodoCloserFor(view: AtomRegistry.AtomRegistry) {
+  const registry = sourceRegistry(view);
   const known = closersByRegistry.get(registry);
   if (known !== undefined) return known;
   const closer = createBotTodoCloser({

@@ -45,6 +45,7 @@ import { threadRowStatusLabel } from "../threads/thread-list-items";
 import { threadHasUnseenCompletion } from "@t3tools/client-runtime/state/thread-list";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 import { openBotSheet } from "./bot-navigation";
+import { catchUpBotSheet } from "./botSheetUpdates";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -481,14 +482,19 @@ function BotCapsuleFrame(props: {
           }
           accessibilityState={{ busy: props.busy }}
           hitSlop={4}
-          onPress={props.onPress}
+          onPress={() => {
+            // The sheet slides over the button at once. While the look of anything under it changes,
+            // Android draws all of the screen behind it anew in each frame.
+            if (Platform.OS === "android") pressProgress.set(0);
+            props.onPress();
+          }}
           onPressIn={() => {
             pressProgress.set(withTiming(1, PRESS_IN_TIMING));
+            catchUpBotSheet();
           }}
           onPressOut={() => {
             pressProgress.set(withTiming(0, PRESS_OUT_TIMING));
           }}
-          android_ripple={{ foreground: true }}
           className="h-full flex-row items-center gap-2 overflow-hidden px-3.5"
           style={{ borderRadius: radius - 1 }}
         >

@@ -61,7 +61,7 @@ interface NativeComposerEditorRef {
   readState?: () => Promise<
     NativeEditorEvent["nativeEvent"] & { readonly pasteEventCount: number }
   >;
-  focus: () => Promise<void>;
+  focus: (raisesKeyboard: boolean) => Promise<void>;
   blur: () => Promise<void>;
   setSelection: (start: number, end: number) => Promise<void>;
 }
@@ -312,7 +312,7 @@ export function ComposerEditor({
     return edit;
   };
   useImperativeHandle(ref, () => ({
-    focus: () => settleViewCommand(nativeRef.current?.focus()),
+    focus: (options) => settleViewCommand(nativeRef.current?.focus(options?.keyboard ?? true)),
     blur: () => settleViewCommand(nativeRef.current?.blur()),
     setSelection: (nextSelection) =>
       settleViewCommand(nativeRef.current?.setSelection(nextSelection.start, nextSelection.end)),

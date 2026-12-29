@@ -363,6 +363,10 @@ export function useBotWorkDrawer(options?: {
     open,
     toggle: () => (shown ? settleDrawer(progress, false, hide) : open()),
     close: () => settleDrawer(progress, false, hide),
+    closeAtOnce: () => {
+      progress.set(0);
+      hide();
+    },
   };
 }
 

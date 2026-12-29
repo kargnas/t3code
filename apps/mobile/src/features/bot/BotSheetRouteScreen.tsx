@@ -29,6 +29,10 @@ import {
   View,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import {
+  KeyboardController,
+  useReanimatedKeyboardAnimation,
+} from "react-native-keyboard-controller";
 import Animated from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { withUniwind } from "uniwind";
@@ -62,10 +66,15 @@ import {
   WorkspaceContentWidthContext,
   WorkspaceSettledContentWidthContext,
 } from "../layout/workspace-content-width";
-import { workspaceCovered } from "../layout/workspace-presentation-context";
+import { KeptScreenContext, useScreenClose } from "../layout/useKeptScreen";
+import {
+  botSheetAway,
+  botSheetMoves,
+  workspaceShownHeight,
+} from "../layout/workspace-presentation-context";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { openSettings } from "../settings/settings-navigation";
-import { BotTimestampRevealConfigContext } from "../threads/BotFeedBubbles";
+import { BotTimestampRevealConfigContext, FeedLandedContext } from "../threads/BotFeedBubbles";
 import { ComposerAutoFocusContext } from "../threads/ThreadComposer";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { ThreadFeedPositionMemoryContext } from "../threads/thread-feed-position-memory";
@@ -83,22 +92,25 @@ import {
   BotGlassPillSurface,
   BotMessagesOnlyToggle,
   BotVerticalRail,
+  CloseBotButton,
   useBotChromeIndicators,
 } from "./BotVerticalRail";
+import { BotSheetPicture } from "./BotSheetPicture";
 import { BotSyncSheet } from "./BotSyncSheet";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
 import { saveBotWorkPanelPreferences } from "./botWorkPanelPreferences";
-import type { BotSheetParams } from "./bot-navigation";
+import { registerClosedBotSheet, type BotSheetParams } from "./bot-navigation";
+import { holdBotSheetUpdates, releaseBotSheetUpdates } from "./botSheetUpdates";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   Easing,
-  Extrapolation,
-  interpolate,
   runOnJS,
+  useAnimatedProps,
   useAnimatedReaction,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withSpring,
   withTiming,
@@ -116,6 +128,7 @@ const BACKDROP_COLOR = {
   dark: "rgba(128, 128, 128, 0.38)",
 } as const;
 const SHEET_TOP_GAP = 48;
+const SHEET_CORNER_RADIUS = 28;
 // Top grabber strip + 44pt floating pills + breathing room so the feed starts below them and
 // glides behind the fade when scrolled.
 const FLOATING_HEADER_HEIGHT = 68;
@@ -124,6 +137,13 @@ const DOCKED_PILL_HEADER_HEIGHT = 60;
 const HOST_BAR = { hostBar: true } as const;
 // The iOS menu view takes no class name, and the pill has to give way to the toggle beside it.
 const MACHINE_MENU_STYLE = { flexShrink: 1, minWidth: 0 } as const;
+
+function putSheetAway() {
+  "worklet";
+  botSheetAway.set(true);
+  botSheetMoves.set(false);
+  workspaceShownHeight.set(Number.MAX_SAFE_INTEGER);
+}
 
 type BotMachinePreferences = Pick<Preferences, "botEnvironmentId" | "botFollowsRunningMachine">;
 
@@ -141,7 +161,8 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const viewportWidth = nativeMetrics?.width ?? windowDimensions.width;
   const viewportHeight = nativeMetrics?.height ?? windowDimensions.height;
   const { themeAppearance } = useAppearancePreferences();
-  const offset = useSharedValue(viewportHeight);
+  const { open } = use(KeptScreenContext);
+  const slidOutFraction = useSharedValue(1);
   const leaving = useRef(false);
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
@@ -154,6 +175,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows this device's bot to another machine in this open route's navigation params
   useEffect(() => {
     if (
+      open &&
       liveBotTarget !== null &&
       liveBotTarget.environmentId !== environmentId &&
       (followsBotTarget || liveBotTarget.failoverFrom === environmentId)
@@ -164,7 +186,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         followsBotTarget: true,
       });
     }
-  }, [environmentId, followsBotTarget, liveBotTarget, navigation]);
+  }, [environmentId, followsBotTarget, liveBotTarget, navigation, open]);
 
   const botLayout = deriveBotSheetLayout({
     width: viewportWidth,
@@ -194,9 +216,22 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     navigation.goBack();
   };
   const requestClose = useEffectEvent(close);
-  const leave = useEffectEvent((action: Parameters<typeof navigation.dispatch>[0]) =>
-    navigation.dispatch(action),
-  );
+  // On Android the composer keeps the focus until the sheet is gone, or it folds up while it slides.
+  const startLeaving = useEffectEvent(() => {
+    leaving.current = true;
+    holdBotSheetUpdates();
+    void KeyboardController.dismiss({ keepFocus: Platform.OS === "android" });
+  });
+  const leave = useEffectEvent((action: Parameters<typeof navigation.dispatch>[0] | null) => {
+    if (!open) return;
+    if (action === null) navigation.goBack();
+    else navigation.dispatch(action);
+  });
+  useScreenClose(() => {
+    void KeyboardController.dismiss();
+    setDockedOpen(true);
+    workDrawer.closeAtOnce();
+  });
   // Android Back removes this route whichever handler takes it, the thread screen's included,
   // so an open overlay drawer is closed here instead. Docked panels close with the sheet.
   const closeDrawerInstead = useEffectEvent((action: { readonly type: string }) => {
@@ -205,10 +240,32 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     workDrawer.close();
     return true;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-shot slide up on the UI thread when the sheet mounts
+  const slideIn = useEffectEvent(() => slidOutFraction.set(withSpring(0, OPEN_SPRING)));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the route: a sheet that is kept does not mount or unmount with it
   useEffect(() => {
-    offset.value = withSpring(0, OPEN_SPRING);
-  }, [offset]);
+    if (!open) {
+      slidOutFraction.set(1);
+      return;
+    }
+    leaving.current = false;
+    closingSheet.current = false;
+    slideIn();
+  }, [open, slidOutFraction]);
+  const [landedOn, setLandedOn] = useState<EnvironmentId | null>(null);
+  const landed = landedOn === environmentId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- readies the closed sheet for the press that opens it
+  useEffect(() => {
+    if (open) return;
+    if (landed) holdBotSheetUpdates();
+    else releaseBotSheetUpdates();
+    return registerClosedBotSheet({
+      environmentId,
+      slideIn: () => {
+        holdBotSheetUpdates();
+        slideIn();
+      },
+    });
+  }, [environmentId, open, landed]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the route while the sheet slides down, whichever way it was closed
   useEffect(
     () =>
@@ -216,43 +273,82 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         if (leaving.current) return;
         event.preventDefault();
         if (closeDrawerInstead(event.data.action)) return;
-        leaving.current = true;
-        Keyboard.dismiss();
-        const action = event.data.action;
-        offset.value = withTiming(viewportHeight, CLOSE_TIMING, () => runOnJS(leave)(action));
+        startLeaving();
+        const { action } = event.data;
+        slidOutFraction.value = withTiming(1, CLOSE_TIMING, () => runOnJS(leave)(action));
       }),
-    [navigation, offset, viewportHeight],
+    [navigation, slidOutFraction],
   );
 
   const [tapBackdrop] = useState(() => Gesture.Tap().onStart(() => runOnJS(requestClose)()));
+  const height = useDerivedValue(() => viewportHeight);
   const [dragDown] = useState(() =>
     Gesture.Pan()
       .activeOffsetY(8)
       .failOffsetX([-24, 24])
       .onUpdate((event) => {
-        offset.value = Math.max(0, event.translationY);
+        slidOutFraction.value = Math.max(0, event.translationY / height.value);
       })
       .onEnd((event) => {
+        const speed = event.velocityY / height.value;
         if (event.translationY > DRAG_CLOSE_DISTANCE || event.velocityY > DRAG_CLOSE_VELOCITY) {
-          runOnJS(requestClose)();
+          runOnJS(startLeaving)();
+          // Goes on at the speed the finger left it with, and is out no later than a button's close.
+          const left = 1 - slidOutFraction.value;
+          const steady = Math.min(1, (Math.max(speed, 0) * CLOSE_TIMING.duration) / 1000 / left);
+          const duration = steady < 1 ? CLOSE_TIMING.duration : (left / speed) * 1000;
+          slidOutFraction.value = withTiming(
+            1,
+            { duration, easing: (time) => steady * time + (1 - steady) * time ** 3 },
+            () => runOnJS(leave)(null),
+          );
         } else {
-          offset.value = withSpring(0, { ...OPEN_SPRING, velocity: event.velocityY });
+          slidOutFraction.value = withSpring(0, { ...OPEN_SPRING, velocity: speed });
         }
       }),
   );
-  const backdropStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(offset.value, [0, viewportHeight], [1, 0], Extrapolation.CLAMP),
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - slidOutFraction.value }));
+  const { scale } = windowDimensions;
+  const sheetStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: Math.round(slidOutFraction.value * viewportHeight * scale) / scale }],
   }));
-  const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
+  // Out of its place the sheet is one picture to Android, and so is the workspace under it. The sheet's
+  // is drawn while it is still out of sight, and a frame of the slide only puts the two together.
+  const sheetProps = useAnimatedProps(() => ({
+    renderToHardwareTextureAndroid: slidOutFraction.value !== 0,
+  }));
+  const keyboard = useReanimatedKeyboardAnimation();
   const { fullScreenSheet } = botLayout;
+  const hiddenFrom = fullScreenSheet ? 0 : insets.top + SHEET_TOP_GAP + SHEET_CORNER_RADIUS;
   useAnimatedReaction(
-    () => fullScreenSheet && offset.value === 0,
-    (covered) => {
-      workspaceCovered.value = covered;
+    () => slidOutFraction.value,
+    (now, before) => {
+      if (now === 1) {
+        // What comes back without the sheet takes a frame of its own, once nothing moves any more. The
+        // keyboard that leaves with the sheet is slower than it.
+        let keyboardHeight = keyboard.height.value;
+        const putAwayAtRest = () => {
+          if (slidOutFraction.value !== 1) return;
+          if (keyboard.height.value === keyboardHeight) {
+            putSheetAway();
+            return;
+          }
+          keyboardHeight = keyboard.height.value;
+          requestAnimationFrame(putAwayAtRest);
+        };
+        requestAnimationFrame(putAwayAtRest);
+      } else {
+        botSheetAway.value = false;
+        botSheetMoves.value = now !== 0;
+        // Does not follow the moving sheet: each value that changes in a frame takes some of it.
+        workspaceShownHeight.value = now === 0 ? hiddenFrom : hiddenFrom + viewportHeight;
+      }
+      if ((now === 0) === (before === 0)) return;
+      runOnJS(now === 0 ? releaseBotSheetUpdates : holdBotSheetUpdates)();
     },
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a route reset removes the sheet without sliding it away
-  useEffect(() => () => workspaceCovered.set(false), []);
+  useEffect(() => putSheetAway, []);
 
   const chooseMachine = (choice: BotMachinePreferences) => {
     void savePreferences(choice);
@@ -357,13 +453,15 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         safeRight={chatSafeRight}
       >
         <BotTimestampRevealConfigContext value={timestampRevealConfig}>
-          <ComposerAutoFocusContext value>
+          <ComposerAutoFocusContext value={open}>
             <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
               <BotQuestionsInTimeline botRef={botRef}>
                 <BotMessageReplies botRef={botRef}>
                   <BotMessageReactions botRef={botRef}>
                     <ThreadFeedPositionMemoryContext value>
-                      <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+                      <FeedLandedContext value={() => setLandedOn(environmentId)}>
+                        <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+                      </FeedLandedContext>
                     </ThreadFeedPositionMemoryContext>
                   </BotMessageReactions>
                 </BotMessageReplies>
@@ -488,17 +586,25 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
           />
         </GestureDetector>
       )}
+      {/* React Native sends a moving view its whole style again with each commit, so its look is another view's. */}
       <Animated.View
-        className={cn(
-          "flex-1 overflow-hidden bg-screen",
-          !botLayout.fullScreenSheet && "rounded-t-[28px]",
-        )}
+        animatedProps={sheetProps}
+        className="flex-1"
         style={[
           { marginTop: botLayout.fullScreenSheet ? 0 : insets.top + SHEET_TOP_GAP },
           sheetStyle,
         ]}
       >
-        <GestureDetector gesture={workDrawer.gestures.open}>{body}</GestureDetector>
+        <BotSheetPicture>
+          <View
+            className={cn(
+              "flex-1 overflow-hidden bg-screen",
+              !botLayout.fullScreenSheet && "rounded-t-[28px]",
+            )}
+          >
+            <GestureDetector gesture={workDrawer.gestures.open}>{body}</GestureDetector>
+          </View>
+        </BotSheetPicture>
       </Animated.View>
       {syncSheetOpen ? (
         <BotSyncSheet environmentId={environmentId} onClose={() => setSyncSheetOpen(false)} />
@@ -717,16 +823,7 @@ function BotFloatingHeader(props: {
           paddingRight: props.horizontalInsetRight + 16,
         }}
       >
-        <BotGlassPillSurface className="size-11 shrink-0 items-center justify-center">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Close bot`}
-            onPress={props.onClose}
-            className="size-11 items-center justify-center rounded-full active:opacity-70"
-          >
-            <SymbolView name="xmark" size={17} tintColorClassName="accent-foreground" />
-          </Pressable>
-        </BotGlassPillSurface>
+        <CloseBotButton onPress={props.onClose} />
         <View
           pointerEvents="box-none"
           className="min-w-0 flex-1 flex-row items-center justify-center gap-2 px-2"
@@ -965,6 +1062,8 @@ function BotThreadGate(props: {
     { readonly created: true } | { readonly error: unknown } | null
   >(null);
   const failure = outcome !== null && "error" in outcome ? outcome : null;
+  const { open } = use(KeptScreenContext);
+  if (!open && failure !== null) setOutcome(null);
   const settled = outcome !== null;
   const missing = shell === null && readiness.synced && runtime?.connectionState === "connected";
   const config = runtime?.serverConfig ?? null;
@@ -983,14 +1082,14 @@ function BotThreadGate(props: {
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the bot thread on the server once the sheet shows a synced machine without one
   useEffect(() => {
-    if (!missing || !canLaunch || settled) return;
+    if (!open || !missing || !canLaunch || settled) return;
     void create()?.then((result) => {
       if (result._tag === "Success") setOutcome({ created: true });
       else if (!isAtomCommandInterrupted(result)) {
         setOutcome({ error: squashAtomCommandFailure(result) });
       }
     });
-  }, [missing, canLaunch, settled]);
+  }, [open, missing, canLaunch, settled]);
 
   // A created thread opens even before its row reaches the shell; the thread screen waits for it.
   if (!missing || (outcome !== null && "created" in outcome)) return props.children;
