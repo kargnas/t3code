@@ -188,8 +188,8 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [popups, setPopups] = useState<HTMLDivElement | null>(null);
   // Closed, the pane stays built, so opening it only shows it, and its chat is a hidden thread.
-  const [presence, setPresence] = useState<"never" | "shown" | "hidden">("never");
-  const shown = presence === "shown";
+  const [presence, setPresence] = useState<"never" | "hidden" | "coming" | "shown">("never");
+  const shown = presence === "coming" || presence === "shown";
   // Its chat's shortcuts and menus, and the polls beside it.
   const [inUse, setInUse] = useState(false);
   useAnimationsHeldWhileClosed(shown, popupRef);
@@ -219,9 +219,12 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           laidOut(() => {
             if (useBotPaneStore.getState().page === "free") setPageUnderBotPane("behind");
           }),
-          laidOut(() => setPresence("shown")),
+          laidOut(() => setPresence((now) => (now === "shown" ? now : "coming"))),
           () => setInUse(true),
-          laidOut(() => setChatInFront("pane")),
+          laidOut(() => {
+            setPresence("shown");
+            setChatInFront("pane");
+          }),
         ]
       : [
           laidOut(() => setChatInFront("page")),
@@ -381,7 +384,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
                   </div>
                 </div>
                 <div className="contents">
-                  <BotWorkSidebar target={target} />
+                  <BotWorkSidebar target={target} undrawn={presence !== "shown"} />
                 </div>
               </PortalContainerContext>
             </div>

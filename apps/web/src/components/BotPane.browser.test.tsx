@@ -305,9 +305,9 @@ describe("BotPaneView", () => {
         let frame = 0;
         const framesOfSteps: number[] = [];
         const stopWatching = useBotPaneStore.subscribe((now, before) => {
-          // The end of the motion comes by the browser's clock.
-          const ofPress = now.creation === before.creation && now.page !== "covered";
-          if (ofPress) framesOfSteps.push(frame);
+          // The end of an opening comes by the browser's own clock.
+          const spread = now.page === "covered" && before.page !== "covered";
+          if (now.creation === before.creation && !spread) framesOfSteps.push(frame);
         });
         await act(() => useBotPaneStore.setState({ open }));
         await act(() => {

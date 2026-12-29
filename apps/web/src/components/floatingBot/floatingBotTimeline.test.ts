@@ -538,6 +538,9 @@ describe("floatingBotTimeline", () => {
       [...all.slice(82, 114), ...all.slice(138, 160)].map(({ id }) => id),
     );
     expect(groupFloatingBotBubbles(opened, all.slice(50, 160), "b90")).toBe(opened);
+    // What loads around a single bubble leaves it a group of its own.
+    const single = groupFloatingBotBubbles([], all.slice(159, 160));
+    expect(atOnce(groupFloatingBotBubbles(single, all.slice(50, 160)))).toHaveLength(22);
 
     // Older history arrives in two pages with a gap between them, and new messages at the end.
     const settled = bubble("settled");

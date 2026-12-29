@@ -331,8 +331,8 @@ export interface FloatingBotBubbleGroup {
 export type FloatingBotGroupTurns = ReadonlyMap<number, "hidden" | "built">;
 
 const BUBBLES_PER_GROUP = 8;
-/** 17 bubbles or more, because the last group can hold a single one. They fill a tall panel. */
-const NEWEST_GROUPS = 3;
+/** They fill a tall panel. Not a number of groups, because some hold a single bubble. */
+const NEWEST_BUBBLES = 17;
 
 /**
  * Groups the conversation's bubbles. A bubble stays in the group it was first put in while others
@@ -372,10 +372,12 @@ export function groupFloatingBotBubbles(
     placeBubbleId === undefined
       ? -1
       : groups.findIndex((group) => group.bubbles.some(({ id }) => id === placeBubbleId));
+  let newer = bubbles.length;
   const next = groups.map((group, index): FloatingBotBubbleGroup => {
     const before = known.get(group.key);
+    newer -= group.bubbles.length;
     const laidOut =
-      index >= groups.length - NEWEST_GROUPS ||
+      newer < NEWEST_BUBBLES ||
       (placeIndex >= 0 && index >= placeIndex - 1 && index <= placeIndex + 2);
     const atOnce = laidOut || before?.atOnce === true;
     return before !== undefined &&
