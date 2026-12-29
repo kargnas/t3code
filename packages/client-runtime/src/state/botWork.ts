@@ -1063,6 +1063,8 @@ export interface BotQuestionDraft {
   readonly choice?: string;
   /** The owner's own answer, which wins over any option while it has text. */
   readonly custom?: string;
+  /** The owner is done with the choice or the text. Neither a key typed nor an arrow key means so. */
+  readonly decided?: boolean;
   /** Left out of the next send. */
   readonly skipped?: boolean;
   /** A sent answer, or null for a decline or an ignore, until the bot records it. */
@@ -1146,7 +1148,10 @@ function pendingBotQuestionDrafts(drafts: BotQuestionDrafts, pending: ReadonlyAr
   return new Map([...drafts].filter(([key]) => keys.has(key)));
 }
 
-/** Changes one question's draft, and drops the drafts of questions that are no longer open. */
+/**
+ * Changes one question's draft, and drops the drafts of questions that are no longer open. One left
+ * without an answer is not decided any more, or the next key typed would fold it.
+ */
 export function withBotQuestionDraft(
   drafts: BotQuestionDrafts,
   pending: ReadonlyArray<BotQuestion>,
@@ -1154,9 +1159,12 @@ export function withBotQuestionDraft(
   change: BotQuestionDraft,
 ): BotQuestionDrafts {
   const key = botQuestionKey(question);
+  const { decided, ...draft } = changedBotQuestionDraft(drafts.get(key), change);
+  const answer = botQuestionAnswer(question, { ...draft, skipped: false });
+  const isDecided = decided === true && answer !== null;
   return pendingBotQuestionDrafts(drafts, pending).set(
     key,
-    changedBotQuestionDraft(drafts.get(key), change),
+    isDecided ? { ...draft, decided } : draft,
   );
 }
 
@@ -1204,25 +1212,66 @@ export function botQuestionAnswer(
 // The bot's hook reads this word in a sent line and closes the question with it as its reason.
 const BOT_QUESTION_DECLINED = "거절함";
 
-/** How the owner closed a question without answering it: declining it, or ignoring it. */
-export function botQuestionDismissal(question: BotQuestion): "declined" | "ignored" | null {
-  const reason = question.status === "cancelled" ? question.closeReason : null;
-  if (reason?.includes(BOT_QUESTION_DECLINED)) return "declined";
-  return reason?.includes(BOT_QUESTION_IGNORED) ? "ignored" : null;
+export type BotQuestionOutcome =
+  | { readonly kind: "picked" | "sent"; readonly answer: string }
+  | { readonly kind: "answered"; readonly answer: string | null }
+  | { readonly kind: "cancelled"; readonly reason: string | null }
+  | { readonly kind: "later" | "declined" | "ignored" };
+
+/** Null while the owner still has to decide on the question or is typing an answer to it. */
+export function botQuestionOutcome(
+  question: BotQuestion,
+  draft: BotQuestionDraft | undefined,
+): BotQuestionOutcome | null {
+  if (question.status === "answered") return { kind: "answered", answer: question.answer };
+  if (question.status === "cancelled") {
+    const reason = question.closeReason;
+    if (reason?.includes(BOT_QUESTION_DECLINED)) return { kind: "declined" };
+    if (reason?.includes(BOT_QUESTION_IGNORED)) return { kind: "ignored" };
+    return { kind: "cancelled", reason };
+  }
+  if (draft?.sent === null) return { kind: isIgnoredDraft(draft) ? "ignored" : "declined" };
+  if (draft?.sent !== undefined) return { kind: "sent", answer: draft.sent };
+  if (draft?.skipped) return { kind: "later" };
+  const answer = draft?.decided ? botQuestionAnswer(question, draft) : null;
+  return answer === null ? null : { kind: "picked", answer };
 }
 
-/** What a view shows of its questions, from the sent drafts alone. */
+/** A decline reaches the bot in a message, and an ignore in none. */
+const isIgnoredDraft = (draft: BotQuestionDraft | undefined) =>
+  draft?.sent === null && draft.sentMessageId === undefined;
+
+export function botQuestionOutcomeText(outcome: BotQuestionOutcome, resolve: M): string {
+  switch (outcome.kind) {
+    case "picked":
+      return resolve(msg`Answer: ${{ answer: outcome.answer }}`);
+    case "later":
+      return resolve(msg("Left out of the next send"));
+    case "sent":
+      return resolve(msg`Sent “${{ answer: outcome.answer }}”, waiting for the bot to record it`);
+    case "answered":
+      return outcome.answer === null
+        ? resolve(msg("Answered"))
+        : resolve(msg`Answer: ${{ answer: outcome.answer }}`);
+    case "declined":
+      return resolve(msg({ context: "the user declined a bot question" })`Declined`);
+    case "ignored":
+      return resolve(msg({ context: "the user ignored a bot question" })`Ignored`);
+    case "cancelled":
+      return outcome.reason === null
+        ? resolve(msg("Cancelled"))
+        : resolve(msg`Cancelled: ${{ reason: outcome.reason }}`);
+  }
+}
+
 export function botQuestionRows(shown: ReadonlyArray<BotQuestion>, sentDrafts: BotQuestionDrafts) {
   const draft = (question: BotQuestion) => sentDrafts.get(botQuestionKey(question));
-  const visible = shown.filter((question) =>
-    question.status === "pending"
-      ? draft(question)?.sent !== null
-      : botQuestionDismissal(question) === null,
-  );
-  const pending = visible.filter((question) => question.status === "pending");
+  const pending = shown.filter((question) => question.status === "pending");
   const open = pending.filter((question) => draft(question)?.sent === undefined);
-  const sent = pending.filter((question) => draft(question)?.sent !== undefined);
-  return { visible, open, sent };
+  const sent = pending.filter(
+    (question) => draft(question)?.sent !== undefined && !isIgnoredDraft(draft(question)),
+  );
+  return { open, sent };
 }
 
 /** The answers the next send of `questions` carries. */

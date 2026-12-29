@@ -3,6 +3,7 @@ import {
   BOT_QUESTIONS_FILE,
   BOT_TODO_FILE,
   BOT_TODO_UNDO_SECONDS,
+  formatBotQuestionAnswers,
   type BotQuestion,
 } from "@t3tools/client-runtime/state/bot-work";
 import type {
@@ -1010,17 +1011,21 @@ it("opens the links of a question without answering it", async () => {
   await expectNothingPicked();
 
   await userEvent.click(screen.getByText(/사용$/));
+  await expect.element(screen.getByText("Answer: 초안 사용")).toBeVisible();
+  const question = screen.getByRole("button", { name: /^#1/ });
+  await userEvent.click(question);
   await expect.element(draftRadio).toBeChecked();
   await userEvent.click(publishedLink);
   await expect.element(draftRadio).toBeChecked();
 
   await userEvent.click(screen.getByRole("button", { name: "Send 1 answer" }));
-  await expect.element(screen.getByText(/^Sent “/)).toBeVisible();
+  await expect.element(screen.getByText(/^Sent “초안 사용”/)).toBeVisible();
   expect(fixture.startTurnSpy).toHaveBeenCalledTimes(1);
   expect(fixture.startTurnSpy.mock.calls[0]![1].input.message.text).toContain(
     `- ${text} → ${draft}\n`,
   );
-  expect(hrefs()).toContain("https://example.com/draft");
+  await userEvent.click(question);
+  await expect.poll(hrefs).toContain("https://example.com/draft");
 });
 
 it("lets the user pick one of a closed to-do's messages from the keyboard, goes straight to an only one, and turns off without one", async () => {
@@ -1132,7 +1137,9 @@ it("takes a question off the list after asking, without a message, and brings it
   await userEvent.click(badged);
   const picked = screen.getByRole("radio", { name: /720px/ });
   const typed = screen.getByRole("textbox", { name: "Your own answer" });
+  const question = screen.getByRole("button", { name: /^#1/ });
   await userEvent.click(picked);
+  await userEvent.click(question);
   await userEvent.fill(typed, "680px");
 
   const dialog = page.getByRole("alertdialog", { name: "Ignore question #1?" });
@@ -1153,6 +1160,7 @@ it("takes a question off the list after asking, without a message, and brings it
   expect(fixture.ignoreQuestionSpy).not.toHaveBeenCalled();
 
   await userEvent.click(screen.getByRole("button", { name: "Answer later" }));
+  await userEvent.click(question);
   await pressIgnore("Confirm");
   await expect
     .element(screen.getByRole("alert"))
@@ -1173,6 +1181,95 @@ it("takes a question off the list after asking, without a message, and brings it
   expect(fixture.ignoreQuestionSpy.mock.calls.map(([, args]) => args)).toEqual([request, request]);
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
   expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
+});
+
+it("folds each question the user decided on, and hands no stray press to the one that slides under it", async () => {
+  const questions = ["Which day?", "Which hour?", "Which room?"].map((text, index) => ({
+    ...SAMPLE_QUESTIONS[0]!,
+    id: index + 1,
+    text,
+    reason: null,
+    options: ["first", "second", "third"].map((option) => `${option} of ${index + 1}`),
+    recommended: null,
+  }));
+  using fixture = createSeededRegistry(questions);
+  fixture.startTurnSpy.mockReturnValue(Effect.succeed({ sequence: 1 }));
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <style>{"* { transition: none !important }"}</style>
+      <div className="flex h-[720px] w-[340px] p-2">
+        <FloatingBotWorkSidebar
+          open
+          target={fixture.botRef}
+          layoutMode="wide"
+          onCloseSidebar={vi.fn()}
+          onOpenMain={vi.fn()}
+          onCloseBot={vi.fn()}
+          onJumpToMessage={vi.fn()}
+          onFocusComposer={vi.fn()}
+          onError={vi.fn()}
+        />
+      </div>
+    </RegistryContext>,
+  );
+  await userEvent.click(screen.getByRole("tab", { name: /Questions · 3/ }));
+  const question = (id: number) => screen.getByRole("button", { name: new RegExp(`^#${id}`) });
+  const option = (name: string) => screen.getByRole("radio", { name });
+  const ownAnswer = (id: number) =>
+    screen
+      .getByRole("listitem")
+      .filter({ hasText: `#${id}` })
+      .getByRole("textbox");
+  const expectFolded = async (id: number, answer: string) => {
+    await expect.element(question(id)).toHaveAttribute("aria-expanded", "false");
+    await expect.element(question(id)).toHaveAccessibleDescription(`Answer: ${answer}`);
+  };
+
+  const pressedAt = option("third of 1").element().getBoundingClientRect();
+  await userEvent.dblClick(option("third of 1"));
+  await expectFolded(1, "third of 1");
+  await expect.element(question(1)).toHaveFocus();
+  const underPointer = document.elementFromPoint(
+    pressedAt.x + pressedAt.width / 2,
+    pressedAt.y + pressedAt.height / 2,
+  );
+  expect(underPointer?.closest("label")?.textContent).toMatch(/ of 2$/);
+  expect(
+    screen.getByRole("radiogroup", { name: /^#2/ }).getByRole("radio", { checked: true }).query(),
+  ).toBeNull();
+
+  const typed = ownAnswer(2);
+  await userEvent.type(typed, "at noon");
+  typed
+    .element()
+    .dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+    );
+  await expect.element(typed).toHaveFocus();
+  expect(question(2).query()).toBeNull();
+  await userEvent.keyboard("{Enter}");
+  await expectFolded(2, "at noon");
+  await expect.element(question(2)).toHaveFocus();
+
+  await userEvent.click(screen.getByText(/Which day\?/));
+  await expect.element(option("third of 1")).toBeChecked();
+  await userEvent.click(option("first of 1"));
+  await expectFolded(1, "first of 1");
+
+  option("first of 3").element().focus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(option("second of 3")).toBeChecked();
+  expect(question(3).query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Send 3 answers" }));
+  await expect.element(screen.getByText("Sent “second of 3”", { exact: false })).toBeVisible();
+  await expect.element(question(3)).toHaveAttribute("aria-expanded", "false");
+  expect(fixture.startTurnSpy.mock.calls.map(([, { input }]) => input.message.text)).toEqual([
+    formatBotQuestionAnswers([
+      { question: questions[0]!, answer: "first of 1" },
+      { question: questions[1]!, answer: "at noon" },
+      { question: questions[2]!, answer: "second of 3" },
+    ]),
+  ]);
 });
 
 it("closes the whole review section with a way back, and sends it when the page goes away, in main BotWorkSidebar", async () => {
