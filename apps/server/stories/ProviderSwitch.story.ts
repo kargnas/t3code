@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -695,6 +696,38 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.emit(Provider.turnCompleted(bot)),
       Story.when(Thread.send(bot, "And next")),
       Story.turnStarts(bot, "And next"),
+      Story.emit(Provider.turnCompleted(bot)),
+    );
+  });
+
+  it.effect("gives the bot nothing twice when a rewind goes on in a copy of the session", () => {
+    const bot = ThreadId.make("bot-here");
+    const copy = {} as OrchestrationV2ProviderThread;
+    return story(
+      Story.runningTurn(bot, "Remember local BLUE"),
+      Story.emit(Provider.turnCompleted(bot)),
+      { _tag: "History", events: landed(bot, 0, "user", "Ship RED") },
+      Story.when(Thread.send(bot, "Report", { createdBy: "agent" })),
+      Story.turnStarts(bot, /"Ship RED"[\s\S]*Report$/),
+      Story.emit(Provider.turnCompleted(bot)),
+      Story.when(Thread.send(bot, "Taken back")),
+      Story.turnStarts(bot, "Taken back"),
+      Story.emit(Provider.turnCompleted(bot)),
+      Story.projection(bot, (p) => {
+        const session = p.providerThreads[0]!;
+        const nativeThreadRef = { ...session.nativeThreadRef!, nativeId: "native:codex:copy" };
+        Object.assign(copy, session, { nativeThreadRef });
+      }),
+      Story.when(Thread.rollback(bot, 2, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: bot }),
+      Story.succeed(Provider.rollbackThread, {
+        providerThread: copy,
+        messages: [],
+        runtimeRequests: [],
+      }),
+      Story.runs(bot, ["completed", "completed", "rolled_back"]),
+      Story.when(Thread.send(bot, "Instead")),
+      Story.turnStarts(bot, "Instead"),
       Story.emit(Provider.turnCompleted(bot)),
     );
   });

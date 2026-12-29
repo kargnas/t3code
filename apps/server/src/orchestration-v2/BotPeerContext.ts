@@ -130,6 +130,10 @@ export const isBotPeerHandoff = (handoff: OrchestrationV2ContextHandoff): boolea
   handoff.history === undefined &&
   isBotThreadId(handoff.threadId);
 
+/** A record without its delivery is one whose prompt never reached the provider. */
+const isDroppedPeerHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>
+  isBotPeerHandoff(handoff) && handoff.delivery === undefined;
+
 export function botPeerHandoff(input: {
   readonly id: ContextHandoffId;
   readonly run: Pick<OrchestrationV2Run, "id" | "threadId" | "ordinal">;
@@ -220,8 +224,12 @@ const seenWithoutRecord = Effect.fn("BotPeerContext.seenWithoutRecord")(function
         : [],
     ),
   );
+  const dropped = new Set(
+    projection.contextHandoffs.filter(isDroppedPeerHandoff).map(({ targetRunId }) => targetRunId),
+  );
   const read = new Set(
     earlier.flatMap(({ id, ordinal, providerThreadId, status }) =>
+      !dropped.has(id) &&
       ((providerThreadId === providerThread.id && ordinal < firstRecorded) ||
         ordinal <= coveredThrough) &&
       (status === "completed" || status === "interrupted")
@@ -269,7 +277,15 @@ export const readBotPeerContext = Effect.fn("BotPeerContext.read")(function* (
       ? [{ handoff, ordinal: target.ordinal }]
       : [];
   });
-  // A record without its delivery is one whose prompt never reached the provider.
+  const ownRecords = records.filter(
+    ({ handoff }) => handoff.toProviderThreadId === providerThread.id,
+  );
+  const lastDropped = Math.max(
+    0,
+    ...ownRecords.flatMap(({ handoff, ordinal }) =>
+      isDroppedPeerHandoff(handoff) ? [ordinal] : [],
+    ),
+  );
   const delivered = records.flatMap(({ handoff, ordinal }) =>
     handoff.delivery === undefined
       ? []
@@ -280,7 +296,9 @@ export const readBotPeerContext = Effect.fn("BotPeerContext.read")(function* (
             isThisSession:
               !isLost &&
               handoff.toProviderThreadId === providerThread.id &&
-              handoff.delivery.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
+              // A rewind can go on in a copy of the session, which holds what the kept runs got.
+              (ordinal > lastDropped ||
+                handoff.delivery.nativeThreadId === providerThread.nativeThreadRef?.nativeId),
           },
         ],
   );
@@ -295,12 +313,7 @@ export const readBotPeerContext = Effect.fn("BotPeerContext.read")(function* (
   );
   const firstRecorded = isLost
     ? 0
-    : Math.min(
-        run.ordinal,
-        ...records.flatMap(({ handoff, ordinal }) =>
-          handoff.toProviderThreadId === providerThread.id ? [ordinal] : [],
-        ),
-      );
+    : Math.min(run.ordinal, ...ownRecords.map(({ ordinal }) => ordinal));
   const seenOrdinal =
     seen.size > 0 ? 0 : yield* seenWithoutRecord(store, session, coveredThrough, firstRecorded);
 
