@@ -65,6 +65,22 @@ export function BotGlassPillSurface(props: {
   );
 }
 
+export function CloseBotButton(props: { readonly onPress: () => void }) {
+  const gt = useGT();
+  return (
+    <BotGlassPillSurface className="size-11 shrink-0 items-center justify-center">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Close bot`}
+        onPress={props.onPress}
+        className="size-11 items-center justify-center rounded-full active:opacity-70"
+      >
+        <SymbolView name="xmark" size={17} tintColorClassName="accent-foreground" />
+      </Pressable>
+    </BotGlassPillSurface>
+  );
+}
+
 /**
  * Switches the bot's conversation between its messages only and every step of its runs, as the
  * toggle in the desktop pane's composer does. The icon is the view that shows now.
@@ -254,16 +270,7 @@ export function BotVerticalRail(props: {
             : "border-r border-border-subtle"),
       )}
     >
-      <BotGlassPillSurface className="size-11 items-center justify-center">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Close bot`}
-          onPress={props.onClose}
-          className="size-11 items-center justify-center rounded-full active:opacity-70"
-        >
-          <SymbolView name="xmark" size={17} tintColorClassName="accent-foreground" />
-        </Pressable>
-      </BotGlassPillSurface>
+      <CloseBotButton onPress={props.onClose} />
 
       {/* Extra separation keeps the close button from absorbing taps aimed at the work toggle. */}
       <View className="h-4" />

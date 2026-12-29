@@ -83,6 +83,7 @@ import {
   BotGlassPillSurface,
   BotMessagesOnlyToggle,
   BotVerticalRail,
+  CloseBotButton,
   useBotChromeIndicators,
 } from "./BotVerticalRail";
 import { BotSyncSheet } from "./BotSyncSheet";
@@ -717,16 +718,7 @@ function BotFloatingHeader(props: {
           paddingRight: props.horizontalInsetRight + 16,
         }}
       >
-        <BotGlassPillSurface className="size-11 shrink-0 items-center justify-center">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Close bot`}
-            onPress={props.onClose}
-            className="size-11 items-center justify-center rounded-full active:opacity-70"
-          >
-            <SymbolView name="xmark" size={17} tintColorClassName="accent-foreground" />
-          </Pressable>
-        </BotGlassPillSurface>
+        <CloseBotButton onPress={props.onClose} />
         <View
           pointerEvents="box-none"
           className="min-w-0 flex-1 flex-row items-center justify-center gap-2 px-2"
