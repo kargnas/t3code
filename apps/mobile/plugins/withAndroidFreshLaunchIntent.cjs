@@ -18,6 +18,7 @@ const LAUNCH_INTENT_METHOD = `
   }
 
   private fun dropReplayedLaunchIntent(savedInstanceState: Bundle?) {
+    expo.modules.t3nativecontrols.activityRestored = savedInstanceState != null
     val currentIntent = intent ?: return
     val launchedFromHistory =
       (currentIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0

@@ -15,11 +15,18 @@ vi.mock("@react-navigation/native", () => ({
   }),
 }));
 
-const { attachRootNavigation, flushRootNavigationQueue, whenRootNavigationReady } =
-  await import("./rootNavigation");
+const {
+  attachRootNavigation,
+  flushRootNavigationQueue,
+  lastNavigationState,
+  whenRootNavigationReady,
+} = await import("./rootNavigation");
 
-function fakeContainer() {
-  return { isReady: () => true } as NavigationContainerRef<ReactNavigation.RootParamList>;
+function fakeContainer(state?: object) {
+  return {
+    isReady: () => true,
+    getRootState: () => state,
+  } as NavigationContainerRef<ReactNavigation.RootParamList>;
 }
 
 it("holds navigation until the container is ready, then runs it once", () => {
@@ -43,4 +50,12 @@ it("holds navigation until the container is ready, then runs it once", () => {
   expect(navigate).toHaveBeenCalledTimes(2);
   detach();
   logged.mockRestore();
+});
+
+it("remembers the pages of the last container, also past one replaced before it was ready", () => {
+  const openPages = { key: "root", index: 1, routes: [{ name: "Home" }, { name: "Thread" }] };
+  attachRootNavigation(fakeContainer(openPages))();
+  attachRootNavigation(null)();
+  attachRootNavigation(fakeContainer())();
+  expect(lastNavigationState()).toEqual(openPages);
 });

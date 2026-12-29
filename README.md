@@ -65,7 +65,7 @@ Start it with `t3 serve`, or run `t3 up --lan` to keep it running in the backgro
 - **Web and desktop** — Open the repository from the chat header, jump to queued messages and preview how many older threads a bulk archive will move. Click a skill in the composer to turn it into [plain text](./docs/user/composer.md#commands-and-skills).
 - **Bot chat** — React to a message with an emoji, and get a 👌 back from the bot in place of a written reply. Reply to any message with a quote that leads back to it, switch between messages and the full timeline, steer an active turn and tuck the desktop panel against a screen edge. In the floating panel and on mobile, [send follow-ups](./docs/user/thread-sidebar.md#talk-to-the-bot) while earlier messages upload and retry a failed message from its bubble. In the floating panel, type `$` to pick one of the bot’s skills from a list.
 - **Mobile** — Search and pin projects, start another thread in the same project from a row’s menu, rewind a prompt into the composer and check the context meter and reasoning level as you type. In the bot’s work drawer, **To-dos** splits into **Review** and **Open**, and each section folds when you tap its title.
-- **Android** — Keep the connection active in the background and check for APK updates from this fork.
+- **Android** — Keep the connection active in the background, stay on the same page when the system text size changes, and check for APK updates from this fork.
 
 The original project's README and official download links follow below.
 

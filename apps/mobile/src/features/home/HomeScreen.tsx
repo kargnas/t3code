@@ -658,6 +658,10 @@ export function HomeScreen(props: HomeScreenProps) {
     paddingBottom: listPaddingBottom,
     hasShelves: homeListItems !== threadListItems,
   });
+  // On Android, React Native ends this option's listener only when the list leaves the window. A list
+  // that stayed under another page never got there, and would keep a replaced activity in memory.
+  const [shown, setShown] = useState(props.visible);
+  if (props.visible && !shown) setShown(true);
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     homeListItems,
     props.visible &&
@@ -1200,7 +1204,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 itemsAreEqual={homeItemsAreEqual}
                 estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}
                 drawDistance={THREAD_LIST_DRAW_DISTANCE}
-                maintainVisibleContentPosition={maintainVisibleContentPosition}
+                maintainVisibleContentPosition={shown && maintainVisibleContentPosition}
                 recycleItems
                 extraData={extraData}
                 ListHeaderComponent={listHeader}

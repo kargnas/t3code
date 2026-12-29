@@ -78,7 +78,7 @@ import {
   shouldHandleAppLink,
   takeCachedAndroidNotificationPath,
 } from "./lib/appLinking";
-import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
+import { androidActivityRestored, consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
@@ -138,6 +138,7 @@ import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
 import {
   attachRootNavigation,
   flushRootNavigationQueue,
+  lastNavigationState,
   linkToRootPath,
   rootNavigationRef,
   whenRootNavigationReady,
@@ -425,6 +426,9 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  const [initialNavigationState] = useState(() =>
+    androidActivityRestored() ? lastNavigationState() : undefined,
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -455,6 +459,7 @@ function AppContent() {
                 <Navigation
                   ref={attachRootNavigation}
                   linking={appLinking}
+                  initialState={initialNavigationState}
                   onReady={handleNavigationReady}
                   theme={navigationTheme}
                   onStateChange={handleNavigationStateChange}

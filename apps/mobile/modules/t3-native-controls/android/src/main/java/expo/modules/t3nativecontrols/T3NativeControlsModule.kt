@@ -47,6 +47,8 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
+    Function("wasActivityRestored") { activityRestored }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches", T3DpopKeys::matches)
@@ -158,6 +160,10 @@ class T3NativeControlsModule : Module() {
     return consumable
   }
 }
+
+// Set by MainActivity.onCreate, which hands Expo no saved state; see withAndroidFreshLaunchIntent.cjs.
+@Volatile
+var activityRestored = false
 
 private const val EXTRA_LAUNCH_INTENT_CONSUMED = "com.t3tools.t3code.LAUNCH_INTENT_CONSUMED"
 
