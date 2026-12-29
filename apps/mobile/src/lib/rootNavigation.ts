@@ -2,6 +2,7 @@ import {
   createNavigationContainerRef,
   type NavigationAction,
   type NavigationContainerRef,
+  type NavigationState,
 } from "@react-navigation/native";
 
 /**
@@ -10,6 +11,13 @@ import {
  * onboarding) navigates through it instead of mounting hooks in the navigator.
  */
 export const rootNavigationRef = createNavigationContainerRef<ReactNavigation.RootParamList>();
+
+let lastState: NavigationState | undefined;
+
+/** The pages that were open when the last container left. */
+export function lastNavigationState(): NavigationState | undefined {
+  return lastState;
+}
 
 /**
  * Ref callback for the container. Android activity replacement mounts the new
@@ -21,7 +29,10 @@ export function attachRootNavigation(
 ): () => void {
   rootNavigationRef.current = navigation;
   return () => {
-    if (rootNavigationRef.current === navigation) rootNavigationRef.current = null;
+    if (rootNavigationRef.current !== navigation) return;
+    rootNavigationRef.current = null;
+    // A container that left before it was ready has no pages of its own.
+    lastState = navigation?.getRootState() ?? lastState;
   };
 }
 
