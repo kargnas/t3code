@@ -46,7 +46,7 @@ import { Keyboard, Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { RowButton } from "../../components/ui/RowButton";
@@ -549,6 +549,15 @@ export function PendingBotQuestionRow(props: {
               onPress={props.messageLink.onShowMessage}
             />
           )}
+          {answers.canIgnore && state !== "sent" ? (
+            <QuestionIconButton
+              icon="xmark"
+              label={gt`Ignore question #${{ id: key }}`}
+              hint={gt`Takes the question off the list without an answer. The bot gets no message.`}
+              disabled={disabled}
+              onPress={() => answers.ignore(question)}
+            />
+          ) : null}
         </View>
         {props.messageLink?.missing ? <MessageMissing /> : null}
         {question.reason === null ? null : (
@@ -620,30 +629,18 @@ export function PendingBotQuestionRow(props: {
                 disabled={disabled}
                 onPress={() => onChange({ skipped: true })}
               />
-              <View className="max-w-full flex-row flex-wrap justify-end gap-y-1">
-                {answers.canIgnore ? (
-                  <RowButton
-                    tone="text"
-                    label={gt({ context: "ignore a bot question" })`Ignore`}
-                    accessibilityLabel={gt`Ignore question #${{ id: key }}`}
-                    accessibilityHint={gt`Takes the question off the list without an answer. The bot gets no message.`}
-                    disabled={disabled}
-                    onPress={() => answers.ignore(question)}
-                  />
-                ) : null}
-                <RowButton
-                  tone="text"
-                  label={gt({ context: "decline a bot question" })`Decline`}
-                  accessibilityLabel={gt`Decline question #${{ id: key }}`}
-                  accessibilityHint={gt`Declines what the bot suggests and closes the question.`}
-                  disabled={disabled}
-                  onPress={() => void answers.decline(question)}
-                />
-              </View>
+              <RowButton
+                tone="text"
+                label={gt({ context: "decline a bot question" })`Decline`}
+                accessibilityLabel={gt`Decline question #${{ id: key }}`}
+                accessibilityHint={gt`Declines what the bot suggests and closes the question.`}
+                disabled={disabled}
+                onPress={() => void answers.decline(question)}
+              />
             </View>
-            {ignoreFailure === undefined ? null : <IgnoreError failure={ignoreFailure} />}
           </>
         )}
+        {ignoreFailure === undefined ? null : <IgnoreError failure={ignoreFailure} />}
       </View>
     </View>
   );
@@ -746,19 +743,37 @@ export function ClosedBotQuestionRow(props: {
 /** Scrolls the bot's conversation to the message the question came from. */
 function ShowMessageButton(props: { readonly locating: boolean; readonly onPress: () => void }) {
   const gt = useGT();
-  // A 48dp target whose negative margins keep the question's line as tall as its text.
   return props.locating ? (
     <View className="-my-3.5 -mr-2 size-12 items-center justify-center">
       <AppActivityIndicator />
     </View>
   ) : (
+    <QuestionIconButton
+      icon="text.bubble"
+      label={gt`Show in conversation`}
+      onPress={props.onPress}
+    />
+  );
+}
+
+/** A 48dp target whose negative margins keep the question's line as tall as its text. */
+function QuestionIconButton(props: {
+  readonly icon: AppSymbolName;
+  readonly label: string;
+  readonly hint?: string;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`Show in conversation`}
+      accessibilityLabel={props.label}
+      accessibilityHint={props.hint}
+      disabled={props.disabled}
       onPress={props.onPress}
-      className="-my-3.5 -mr-2 size-12 items-center justify-center rounded-full active:opacity-60"
+      className="-my-3.5 -mr-2 size-12 items-center justify-center rounded-full active:opacity-60 disabled:opacity-50"
     >
-      <SymbolView name="text.bubble" size={16} tintColorClassName="accent-icon-muted" />
+      <SymbolView name={props.icon} size={16} tintColorClassName="accent-icon-muted" />
     </Pressable>
   );
 }

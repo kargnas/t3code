@@ -1148,6 +1148,7 @@ it("takes a question off the list after asking, without a message, and brings it
   await expect.element(typed).toHaveValue("680px");
   expect(fixture.ignoreQuestionSpy).not.toHaveBeenCalled();
 
+  await userEvent.click(screen.getByRole("button", { name: "Answer later" }));
   await pressIgnore("Confirm");
   await expect
     .element(screen.getByRole("alert"))
@@ -1155,6 +1156,7 @@ it("takes a question off the list after asking, without a message, and brings it
       "Could not ignore the question. The machine that runs the bot did not answer. Check that it is on and up to date, and that both machines are linked to each other.",
     );
   await expect.element(badged).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Put back" }));
   await expect.element(typed).toHaveValue("680px");
   await userEvent.clear(typed);
   await expect.element(picked).toBeChecked();
