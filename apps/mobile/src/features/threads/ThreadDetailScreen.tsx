@@ -139,7 +139,6 @@ import {
 import {
   KeyboardController,
   KeyboardStickyView,
-  useKeyboardState,
   useReanimatedKeyboardAnimation,
 } from "react-native-keyboard-controller";
 import Animated from "react-native-reanimated";
@@ -150,6 +149,8 @@ import {
   WorkspaceSettledContentWidthContext,
   useWorkspaceSettledContentWidth,
 } from "../layout/workspace-content-width";
+import { useScreenKeyboard } from "../keyboard/useScreenKeyboard";
+import { useScreenClose } from "../layout/useKeptScreen";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -689,8 +690,8 @@ function ThreadDetailBody(
       ...(tabId === undefined ? {} : { tabId }),
     });
   };
-  const isKeyboardVisible = useKeyboardState((state) => state.isVisible);
-  const liveKeyboardHeight = useKeyboardState((state) => state.height);
+  const isKeyboardVisible = useScreenKeyboard<boolean>((keyboard) => keyboard.isVisible(), false);
+  const liveKeyboardHeight = useScreenKeyboard<number>((keyboard) => keyboard.state().height, 0);
   // Android can lose IME hide callbacks on backgrounding. Quarantine translation on resume unless focused input retained its keyboard.
   const [keyboardStateSuspect, setKeyboardStateSuspect] = useState(false);
   const ownedInputFocusedRef = useRef(false);
@@ -1590,6 +1591,12 @@ function ThreadDetailBody(
       finishThreadMessageJump(selectedThreadKey);
     };
   }, [selectedThreadKey]);
+  useScreenClose(() => {
+    threadScope.current.abort();
+    threadScope.current = new AbortController();
+    finishThreadMessageJump(selectedThreadKey);
+    setAnchorMessageId(null);
+  });
   const handleToggleUserInputCollapsed = () => {
     if (activeUserInputRequestId === null) {
       return;

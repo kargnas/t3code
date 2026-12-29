@@ -20,6 +20,7 @@ import Animated from "react-native-reanimated";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
+import { botSheetUpdatesHeld } from "../bot/botSheetUpdates";
 import { classifyBotTimestampDay, feedRowBubbleTimestamp } from "./botCleanFeed";
 import { MessageReactionStickers, messageReactionStickerRoom } from "./MessageReactions";
 import {
@@ -61,6 +62,9 @@ const BOT_BUBBLE_PADDING_X = 4 * 3.5;
 export function botBubbleContentWidth(maxWidth: number): number {
   return Math.max(120, maxWidth - BOT_BUBBLE_PADDING_X * 2);
 }
+
+/** Called once the feed has its rows in place. */
+export const FeedLandedContext = createContext<() => void>(() => undefined);
 
 type BotBubbleTone = "reply" | "update" | "failure" | "limit";
 
@@ -593,7 +597,9 @@ export function WorkingDots() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- steps the highlight on a timer while shown and active, and stops it on cleanup
   useEffect(() => {
     if (!stepping) return;
-    const timer = setInterval(() => setStep((current) => (current + 1) % 3), WORKING_STEP_MS);
+    const timer = setInterval(() => {
+      if (!botSheetUpdatesHeld()) setStep((current) => (current + 1) % 3);
+    }, WORKING_STEP_MS);
     return () => clearInterval(timer);
   }, [stepping]);
   const lit = stepping ? step : 0;

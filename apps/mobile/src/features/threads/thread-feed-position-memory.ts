@@ -14,6 +14,7 @@ import { subscribeAppState } from "../../lib/appState";
 import { updatePreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
+import { KeptScreenContext } from "../layout/useKeptScreen";
 import { resolveThreadFeedPosition, type ThreadFeedPosition } from "./thread-feed-scroll-position";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
@@ -69,12 +70,15 @@ export function useThreadFeedPositionMemory(input: {
   readonly onSettled: (restored: boolean) => void;
 }) {
   const enabled = use(ThreadFeedPositionMemoryContext);
+  const { open } = use(KeptScreenContext);
   const { listRef, threadKey, ready, overridden } = input;
   const [opening, setOpening] = useState(() => ({
     threadKey,
     position: enabled ? leftPosition(threadKey) : null,
     restored: false,
   }));
+  const [closedAtEnd, setClosedAtEnd] = useState(!open && opening.position === null);
+  if (open && closedAtEnd) setClosedAtEnd(false);
   const target = opening.threadKey === threadKey ? opening.position : null;
   // What overrode the opening owns it for good; the feed must not return here after it.
   if (target !== null && overridden) setOpening({ threadKey, position: null, restored: false });
@@ -83,6 +87,9 @@ export function useThreadFeedPositionMemory(input: {
     readonly position: ThreadFeedPosition | null;
   } | null>(null);
   const onSettled = useEffectEvent(input.onSettled);
+  const noteWhereItCloses = useEffectEvent(() =>
+    setClosedAtEnd(left.current ? left.current.position === null : !opening.restored),
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list to the remembered row once the list has placed this thread's rows
   useEffect(() => {
@@ -117,7 +124,7 @@ export function useThreadFeedPositionMemory(input: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves the position when the app leaves the foreground and when the feed closes
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !open) return;
     const save = () => {
       if (left.current) saveLeftPosition(left.current.threadKey, left.current.position);
     };
@@ -125,8 +132,9 @@ export function useThreadFeedPositionMemory(input: {
     return () => {
       stop();
       save();
+      noteWhereItCloses();
     };
-  }, [enabled]);
+  }, [enabled, open]);
 
   return {
     /** The feed still has to scroll to the remembered row. */
@@ -135,12 +143,14 @@ export function useThreadFeedPositionMemory(input: {
     restored: opening.threadKey === threadKey && opening.restored,
     /** Call on scroll once the feed is shown. */
     remember: () => {
-      if (!enabled) return;
+      if (!enabled || !open) return;
       const list = listRef.current;
       const state = list?.getState();
       if (!list || state?.dataKey !== threadKey) return;
       const position = resolveThreadFeedPosition(state, list.anchorVisibleContent({ hold: false }));
       if (position !== undefined) left.current = { threadKey, position };
     },
+    /** The feed is closed, and its next opening does not return to a row. */
+    closedAtEnd: closedAtEnd && !open,
   };
 }

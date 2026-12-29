@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, use, useSyncExternalStore } from "react";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 
 // Follows the will-events so a layout gives the keyboard's room back as soon as it starts hiding.
@@ -22,8 +22,15 @@ function subscribeKeyboardShowing(onChange: () => void) {
     subscribers.delete(onChange);
   };
 }
-const getKeyboardShowing = () => keyboardShowing;
+
+/**
+ * On where the soft keyboard can only be another surface's: in what lies behind the open bot sheet,
+ * and in that sheet while it is closed. `useSoftKeyboardShowing` and `useScreenKeyboard` find none
+ * there, so nothing is laid out again as it comes and goes.
+ */
+export const KeyboardElsewhereContext = createContext(false);
 
 export function useSoftKeyboardShowing() {
-  return useSyncExternalStore(subscribeKeyboardShowing, getKeyboardShowing);
+  const elsewhere = use(KeyboardElsewhereContext);
+  return useSyncExternalStore(subscribeKeyboardShowing, () => !elsewhere && keyboardShowing);
 }

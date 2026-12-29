@@ -230,8 +230,8 @@ class T3ComposerEditorModule : Module() {
         "onComposerContentSizeChange",
       )
 
-      AsyncFunction("focus") { view: T3ComposerEditorView ->
-        view.focusEditor()
+      AsyncFunction("focus") { view: T3ComposerEditorView, raisesKeyboard: Boolean ->
+        view.focusEditor(raisesKeyboard)
       }
       AsyncFunction("blur") { view: T3ComposerEditorView ->
         view.blurEditor()

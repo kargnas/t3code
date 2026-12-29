@@ -150,6 +150,7 @@
     "./state/entities": "./src/state/entities.ts",
     "./state/filesystem": "./src/state/filesystem.ts",
     "./state/git": "./src/state/git.ts",
+    "./state/delayed-atom-updates": "./src/state/delayedAtomUpdates.ts",
     "./state/command-output": "./src/state/commandOutput.ts",
     "./state/guest-share": "./src/state/guestShare.ts",
     "./state/item-support": "./src/state/itemSupport.ts",

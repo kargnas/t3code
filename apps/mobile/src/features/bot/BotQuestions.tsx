@@ -41,7 +41,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, use, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -66,6 +66,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
+import { KeptScreenContext } from "../layout/useKeptScreen";
 import {
   BotQuestionInlineText,
   useBotQuestionLinks,
@@ -123,8 +124,10 @@ export function useBotFolderFile(
   const localRevision = useAtomValue(
     environmentId === null ? NO_BOT_FILE_REVISION : botTodoFileRevisionAtom(environmentId),
   );
+  const listRevision = localRevision === 0 ? revision : `${revision ?? ""}:local:${localRevision}`;
+  const { opening } = use(KeptScreenContext);
   const effectiveRevision =
-    localRevision === 0 ? revision : `${revision ?? ""}:local:${localRevision}`;
+    opening === undefined ? listRevision : `${listRevision ?? ""}:opening:${opening}`;
   return useEnvironmentQuery(
     environmentId === null || botFolder === null
       ? null

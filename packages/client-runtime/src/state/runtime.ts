@@ -2,6 +2,7 @@ import { mSource, msg, type M } from "gt-i18n";
 import { errorDisplayMessage, translatableMessage } from "../errors/translatable.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
+import { sourceRegistry } from "./delayedAtomUpdates.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import {
@@ -238,7 +239,8 @@ const interruptSharedRun = (run: SharedRun) =>
 
 export function createAtomCommandScheduler(): AtomCommandScheduler {
   const registryStates = new WeakMap<AtomRegistry.AtomRegistry, AtomCommandSchedulerState>();
-  const stateFor = (registry: AtomRegistry.AtomRegistry) => {
+  const stateFor = (view: AtomRegistry.AtomRegistry) => {
+    const registry = sourceRegistry(view);
     let state = registryStates.get(registry);
     if (state === undefined) {
       state = { serial: new Map(), singleFlight: new Map(), latest: new Map() };

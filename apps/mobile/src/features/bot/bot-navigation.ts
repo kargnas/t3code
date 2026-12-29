@@ -21,17 +21,36 @@ function botSheetAction(params: BotSheetParams) {
   return CommonActions.navigate({ name: BOT_SHEET_ROUTE, params, pop: true });
 }
 
+export function botSheetParams(target: BotTarget): BotSheetParams {
+  return {
+    environmentId: target.environmentId,
+    threadId: target.threadId,
+    followsBotTarget: true,
+  };
+}
+
+interface ClosedBotSheet {
+  readonly environmentId: string;
+  readonly slideIn: () => void;
+}
+let closedBotSheet: ClosedBotSheet | null = null;
+
+/** Lets the press that opens a sheet still mounted move it at once, before React renders it open. */
+export function registerClosedBotSheet(sheet: ClosedBotSheet) {
+  closedBotSheet = sheet;
+  return () => {
+    if (closedBotSheet === sheet) closedBotSheet = null;
+  };
+}
+
 export function openBotSheet(target: BotTarget) {
-  whenRootNavigationReady(() =>
+  whenRootNavigationReady(() => {
+    if (closedBotSheet?.environmentId === target.environmentId) closedBotSheet.slideIn();
     rootNavigationRef.dispatch({
-      ...botSheetAction({
-        environmentId: target.environmentId,
-        threadId: target.threadId,
-        followsBotTarget: true,
-      }),
+      ...botSheetAction(botSheetParams(target)),
       target: rootNavigationRef.getRootState()?.key,
-    }),
-  );
+    });
+  });
 }
 
 function botThreadParams(route: RouteLike | undefined) {

@@ -12,5 +12,9 @@ export const WorkspaceColumnsRendererContext = createContext<
  * this route, so the workspace columns beside it keep their layout under the overlay.
  */
 export const WorkspaceVisibleRouteContext = createContext<string | null>(null);
-/** Whether a sheet at rest hides the whole workspace, which Android then need not draw. */
-export const workspaceCovered = makeMutable(false);
+/** How much of the workspace, from its top, Android draws: at least what shows above the bot's sheet. */
+export const workspaceShownHeight = makeMutable(Number.MAX_SAFE_INTEGER);
+/** Whether the bot's sheet is out of sight below the screen, so that Android need not draw it. */
+export const botSheetAway = makeMutable(true);
+/** Whether the bot's sheet is on its way in or out. */
+export const botSheetMoves = makeMutable(false);
