@@ -12,30 +12,37 @@ import { describe, expect, it } from "vite-plus/test";
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
 
+const assets = [{ name: "SHA256SUMS" }];
+// The newest nightly is public, but its archives are not attached yet.
 const nightlies = Array.from({ length: 100 }, (_, index) => ({
   tag_name: `v1.2.4-nightly.20261020.${200 - index}`,
+  assets: index === 0 ? [] : assets,
 }));
 
 // regression: #22490
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer channel lookup", () => {
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("installer channel lookup", () => {
   it.each([
     // regression: #32897
-    ["stable", "1.2.3", 1],
-    ["preview", "1.2.4-preview.20261019.50", 0],
-  ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
+    ["Linux", "stable", "1.2.3", 1],
+    ["Linux", "preview", "1.2.4-preview.20261019.50", 0],
+    ["Linux", "", "1.2.4-nightly.20261020.199", 0],
+    ["Darwin", "", "1.2.3", 0],
+  ])("on %s finds %s %s behind nightlies and %i 504s", async (os, channel, version, failures) => {
+    const repository = os === "Linux" ? "kargnas/t3code" : "pingdotgg/t3code";
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-index-"));
     const target = NodePath.join(root, "home/runtime/versions", version);
     const server = NodeHttp.createServer((request, response) => {
       if (failures-- > 0) return response.writeHead(504).end();
       const url = new URL(request.url ?? "/", "http://fixture");
       const body =
-        url.pathname === "/pingdotgg/t3code/releases/latest" &&
+        url.pathname === `/${repository}/releases/latest` &&
         request.headers.accept === "application/json"
           ? { tag_name: "v1.2.3" }
-          : url.pathname === "/repos/pingdotgg/t3code/releases"
-            ? { "1": nightlies, "2": [{ tag_name: `v${version}` }, { tag_name: "v1.2.3" }] }[
-                url.searchParams.get("page") ?? ""
-              ]
+          : url.pathname === `/repos/${repository}/releases`
+            ? {
+                "1": nightlies,
+                "2": [{ tag_name: `v${version}`, assets }, { tag_name: "v1.2.3" }],
+              }[url.searchParams.get("page") ?? ""]
             : undefined;
       if (body === undefined) response.statusCode = 404;
       // The API pretty-prints and the installer reads it line by line.
@@ -46,6 +53,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
       await NodeFSP.mkdir(target, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
       await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\n", { mode: 0o755 });
+      const commands = NodePath.join(root, "commands");
+      await NodeFSP.mkdir(commands);
+      await NodeFSP.writeFile(
+        NodePath.join(commands, "uname"),
+        `#!/bin/sh\ncase "$1" in -m) echo arm64 ;; *) echo ${os} ;; esac\n`,
+        { mode: 0o755 },
+      );
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
@@ -61,6 +75,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
           const child = NodeChildProcess.spawn("sh", [installer], {
             env: {
               ...process.env,
+              PATH: `${commands}:${process.env.PATH}`,
               T3CODE_VERSION: "",
               T3CODE_CHANNEL: channel,
               T3CODE_HOME: NodePath.join(root, "home"),

@@ -4,10 +4,11 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useBotPaneStore } from "../botPane";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { Button } from "../components/ui/button";
@@ -86,7 +87,15 @@ function IndexDraftLanding() {
     connectedEnvironmentIds: connected,
     primary,
   });
-  const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
+  // Opening a draft closes the bot's pane, so this page stays as it is under the pane. Going to
+  // another page closes the pane too; this page is mounted until that one has loaded, and waits.
+  const botPaneOpen = useBotPaneStore((store) => store.open);
+  const navigating = useRouterState({ select: (state) => state.isLoading });
+  const [behindBotPane, setBehindBotPane] = useState(botPaneOpen);
+  const nextBehindBotPane = botPaneOpen || (behindBotPane && navigating);
+  if (nextBehindBotPane !== behindBotPane) setBehindBotPane(nextBehindBotPane);
+  const mostRecentProject =
+    nextBehindBotPane || (waitingForPrimary && !timedOut) ? null : homeProject;
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index

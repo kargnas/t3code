@@ -4,7 +4,7 @@
 
 This personal fork of [T3 Code](https://github.com/pingdotgg/t3code) adds a persistent bot that works across projects. Ask it to start coding threads, review its progress from your phone, or let a second machine take over when the first goes offline.
 
-**Fork downloads** · [macOS (Apple silicon) and Windows (x64)](https://github.com/kargnas/t3code/releases) · [Android APK](https://github.com/kargnas/t3code/releases/tag/android-latest)
+**Fork downloads** · [macOS (Apple silicon) and Windows (x64)](https://github.com/kargnas/t3code/releases) · [Linux server (x64 and arm64)](#run-the-bot-on-a-linux-server) · [Android APK](https://github.com/kargnas/t3code/releases/tag/android-latest)
 
 ## Keep the bot beside your work
 
@@ -18,11 +18,11 @@ The **Coding** tab shows what the bot started, grouped by repository and status.
 
 ## Answer questions and review to-dos
 
-In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. Links in a question and its options open without picking an answer. Choose **Decline** to close just that question and tell the bot immediately. Choose **Ignore** and confirm to take it off the list without approving or declining anything: the bot gets no message. In **To-dos**, each open to-do tells when it was added and when it was last worked on, and finished work that waits for your review is boxed by group. Close one item or a whole group with its round check, or the whole section with **Close all**, and press **Undo** within ten seconds to bring it back. Swipe an item to the left to close it at once, on the phone or with two fingers on a Mac trackpad. Unfold an item, a closed one too, and press **Go to related message** to go to the message that added it, handed it over, told its result or closed it. When there are several, you pick one from a list.
+In **Questions**, pick the bot’s recommendation, write your own answer or choose **Answer later**. Links in a question and its options open without picking an answer. Choose **Decline** to close just that question and tell the bot immediately. Choose **Ignore** and confirm to take it off the list without approving or declining anything: the bot gets no message. In **To-dos**, each open to-do tells when it was added and when it was last worked on, and finished work that waits for your review is boxed by group. Close one item or a whole group with its round check, or the whole section with **Close all**, and press **Undo** within ten seconds to bring it back. Swipe an item to the left to close it at once, on the phone or with two fingers on a Mac trackpad. On web and desktop, press **Regroup by service** under the list to have the bot sort the unclosed items into one group per service. Unfold an item, a closed one too, and press **Go to related message** to go to the message that added it, handed it over, told its result or closed it. When there are several, you pick one from a list.
 
 <p align="center">
   <img src="./docs/fork-readme/questions.webp" width="364" alt="Questions tab with Pine Loop recommended and a field for a different answer" />
-  <img src="./docs/fork-readme/todos.webp" width="364" alt="To-dos tab with a boxed group of three items waiting for review, a round check beside the group and each item, and a Close all button for the group and for the section" />
+  <img src="./docs/fork-readme/todos.webp" width="364" alt="To-dos tab with a boxed group of three items waiting for review, a round check beside the group and each item, a Close all button for the group and for the section, and a Regroup by service button under the list" />
 </p>
 
 ## Follow the bot from your phone
@@ -48,6 +48,16 @@ The **Tokens** tab splits usage across the conversation, routines and delegated 
 </p>
 
 _The screenshots use fictional projects, conversations, machine names and usage data._
+
+## Run the bot on a Linux server
+
+On an x64 or arm64 Linux server, install the `t3` server and command line from this fork’s newest nightly:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kargnas/t3code/main/scripts/install.sh | sh
+```
+
+Start it with `t3 serve`, or run `t3 up --lan` to keep it running in the background and [connect your other devices](./docs/user/remote-access.md#pair-over-a-lan-or-private-network) over your network or Tailscale. This fork’s builds do not include T3 Connect. `t3 update` moves the server to this fork’s newest nightly. While it runs in the background, you can also update it from the app.
 
 ## More in this fork
 

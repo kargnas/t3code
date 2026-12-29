@@ -3,12 +3,17 @@ import {
   sessionGrantsScope,
   type AuthSessionState,
 } from "@t3tools/contracts/auth";
-import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
+import type {
+  ExecutionEnvironmentCapabilities,
+  ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts/environment";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  CLI_RELEASES_PAGE_URL,
+  CLI_RELEASE_REPOSITORY,
+  type CliReleaseChannel,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
+  cliReleasesPageUrl,
   newestCliReleaseVersion,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
@@ -50,6 +55,7 @@ export function canUpdateEnvironmentProvider(provider: ServerProvider) {
 const Release = Schema.Struct({
   tag_name: Schema.String,
   draft: Schema.optionalKey(Schema.Boolean),
+  assets: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))),
 });
 const decodeRelease = Schema.decodeUnknownSync(Release);
 const decodeReleases = Schema.decodeUnknownSync(Schema.Array(Release));
@@ -66,11 +72,11 @@ async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
   return response;
 }
 
-export async function findEnvironmentUpdate(currentVersion: string, signal: AbortSignal) {
-  const channel = cliReleaseChannelOf(currentVersion);
+async function newestOnReleasePages(channel: CliReleaseChannel, signal: AbortSignal) {
+  const pageUrl = cliReleasesPageUrl(CLI_RELEASE_REPOSITORY);
   // Public release pages avoid the anonymous API quota shared by devices on the same network.
   const response = await fetchReleases(
-    channel === "stable" ? `${CLI_RELEASES_PAGE_URL}/latest` : `${CLI_RELEASES_PAGE_URL}.atom`,
+    channel === "stable" ? `${pageUrl}/latest` : `${pageUrl}.atom`,
     channel === "stable" ? "application/json" : "application/atom+xml",
     signal,
   );
@@ -83,12 +89,28 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
           ),
           ([, tag_name = ""]) => ({ tag_name }),
         );
-  let version = newestCliReleaseVersion(releases, channel);
+  return newestCliReleaseVersion(releases, channel);
+}
+
+export type UpdatableServer = Pick<
+  ExecutionEnvironmentDescriptor,
+  "serverVersion" | "capabilities"
+>;
+
+export async function findEnvironmentUpdate(
+  { serverVersion: currentVersion, capabilities }: UpdatableServer,
+  signal: AbortSignal,
+) {
+  const channel = cliReleaseChannelOf(currentVersion);
+  const { cliReleaseRepository: repository } = capabilities;
+  // A repository the server names can list a release before its CLI is attached, and only the API
+  // tells which assets a release has.
+  let version = repository === undefined ? await newestOnReleasePages(channel, signal) : undefined;
 
   // The feed only includes ten releases, so later nightlies can displace a published preview.
   for (let page = 1; version === undefined; page++) {
     const response = await fetchReleases(
-      cliReleaseIndexPageUrl(page),
+      cliReleaseIndexPageUrl(repository ?? CLI_RELEASE_REPOSITORY, page),
       "application/vnd.github+json",
       signal,
     );

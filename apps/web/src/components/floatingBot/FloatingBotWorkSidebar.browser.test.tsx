@@ -11,10 +11,15 @@ import type {
   EnvironmentThreadStructure,
 } from "@t3tools/client-runtime/state/models";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EMPTY_THREAD_HISTORY_META } from "@t3tools/client-runtime/state/threads";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  EMPTY_THREAD_HISTORY_META,
+  type EnvironmentThreadState,
+} from "@t3tools/client-runtime/state/threads";
 
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -63,6 +68,7 @@ import { AuthStandardClientScopes, type AuthSessionState } from "@t3tools/contra
 import { BotCloseTodosError, BotIgnoreQuestionError } from "@t3tools/contracts/botSync";
 import {
   botThreadId,
+  CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -75,9 +81,13 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { BotTodoMessage, BotTodoMessages } from "@t3tools/contracts/botTodoMessages";
 import type { BotTokenUsage } from "@t3tools/contracts/botTokenUsage";
-import type {
-  OrchestrationV2ThreadShell,
-  OrchestrationV2TurnItem,
+import {
+  OrchestrationV2DispatchCommandError,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2RunStatus,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -518,6 +528,20 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
   const childShellAtom = Atom.make<EnvironmentThreadShell | null>(childShell);
   const nullShellAtom = Atom.make<EnvironmentThreadShell | null>(null);
   const projectionAtom = Atom.make<EnvironmentThreadStructure | null>(botStructure);
+  const threadStateOf = (
+    sequence: number,
+    changes: Partial<OrchestrationV2ThreadProjection> = {},
+  ): EnvironmentThreadState => ({
+    ...EMPTY_ENVIRONMENT_THREAD_STATE,
+    status: "live",
+    sequence,
+    data: Option.some({
+      ...botStructure.projection,
+      ...changes,
+    } as OrchestrationV2ThreadProjection),
+  });
+  const threadStateAtom = Atom.make(threadStateOf(1));
+  const structureValueAtoms = new Map<unknown, Atom.Atom<unknown>>();
   const historyAtom = Atom.make(EMPTY_THREAD_HISTORY_META);
   const visibleItemsAtom = Atom.make(botStructure.projection.visibleTurnItems);
   const timelineItemsAtom = Atom.make(timelineItems);
@@ -567,6 +591,17 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
     emptySubagentsAtom as never,
   );
   vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom as never);
+  vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(threadStateAtom);
+  vi.spyOn(environmentThreadDetails, "structureValueAtom").mockImplementation(((
+    _ref: unknown,
+    select: (structure: OrchestrationV2ThreadProjection | null) => unknown,
+  ) => {
+    const known = structureValueAtoms.get(select);
+    if (known !== undefined) return known;
+    const atom = Atom.make((get) => select(Option.getOrNull(get(threadStateAtom).data)));
+    structureValueAtoms.set(select, atom);
+    return atom;
+  }) as never);
   vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom as never);
   vi.spyOn(environmentThreadDetails, "visibleTurnItemsAtom").mockReturnValue(
     visibleItemsAtom as never,
@@ -586,9 +621,8 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
   vi.spyOn(botSync, "statusValueAtom").mockReturnValue(nullSyncStatusAtom as never);
   vi.spyOn(botSync, "peerWorkValueAtom").mockReturnValue(emptyPeerWorkAtom as never);
 
-  const todosAtom = Atom.make(
-    AsyncResult.success({ exists: true, contents: SAMPLE_TODOS_JSON, truncated: false }),
-  );
+  const todoFile = { exists: true, contents: SAMPLE_TODOS_JSON, truncated: false };
+  const todosAtom = Atom.make(() => AsyncResult.success({ ...todoFile }));
   const questionsAtom = Atom.make(
     AsyncResult.success({
       exists: true,
@@ -704,6 +738,10 @@ function createSeededRegistry(questions = SAMPLE_QUESTIONS) {
   return {
     registry,
     botRef,
+    botShellAtom,
+    threadStateAtom,
+    threadStateOf,
+    todoFile,
     closeBotTodosSpy,
     ignoreQuestionSpy,
     startTurnSpy,
@@ -1265,6 +1303,101 @@ it.each([
     expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
   },
 );
+
+it("asks the bot to regroup the to-dos, and shows both sidebars the request until its run ended", async () => {
+  using fixture = createSeededRegistry();
+  const { registry, botShellAtom, threadStateAtom, threadStateOf, startTurnSpy } = fixture;
+  startTurnSpy
+    .mockReturnValueOnce(
+      Effect.fail(
+        new OrchestrationV2DispatchCommandError({
+          commandId: CommandId.make("regroup"),
+          commandType: "message.dispatch",
+          message: "The bot's machine is asleep.",
+        }),
+      ) as never,
+    )
+    .mockReturnValue(Effect.succeed({ sequence: 5 }));
+  await page.viewport(1280, 720);
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <div className="flex h-[560px]">
+        <div data-testid="pane" className="flex w-[420px]">
+          <BotWorkSidebar target={fixture.botRef} />
+        </div>
+        <div data-testid="floating" className="flex w-[340px]">
+          <FloatingBotWorkSidebar
+            open
+            target={fixture.botRef}
+            layoutMode="wide"
+            onCloseSidebar={vi.fn()}
+            onOpenMain={vi.fn()}
+            onCloseBot={vi.fn()}
+            onJumpToMessage={vi.fn()}
+            onFocusComposer={vi.fn()}
+            onError={vi.fn()}
+          />
+        </div>
+      </div>
+    </RegistryContext>,
+    { router: "/" },
+  );
+  const pane = screen.getByTestId("pane");
+  const floating = screen.getByTestId("floating");
+  await userEvent.click(pane.getByRole("button", { name: /To-dos/ }));
+  await userEvent.click(floating.getByRole("tab", { name: /To-dos/ }));
+  const idle = { name: "Regroup by service" };
+  const busy = { name: "Regrouping…" };
+  await expect.element(floating.getByRole("button", idle)).toBeEnabled();
+
+  await userEvent.click(pane.getByRole("button", idle));
+  await expect.element(pane.getByRole("alert")).toHaveTextContent("The bot's machine is asleep.");
+  startTurnSpy.mockClear();
+
+  await userEvent.click(pane.getByRole("button", idle));
+  await expect.element(pane.getByRole("button", busy)).toHaveAttribute("aria-disabled", "true");
+  await expect.element(pane.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(floating.getByRole("button", busy)).toHaveAttribute("aria-disabled", "true");
+
+  // The bot took the request into a running turn, and regroups the list before that turn ends.
+  const showRequest = (sequence: number, status: OrchestrationV2RunStatus) => {
+    const { runs } = Option.getOrThrow(threadStateOf(1).data);
+    const message: OrchestrationV2ConversationMessage = {
+      createdBy: "user",
+      creationSource: "web",
+      id: startTurnSpy.mock.calls[0]![1].input.message.messageId,
+      threadId: BOT_THREAD_ID,
+      runId: RUN_ID,
+      nodeId: null,
+      role: "user",
+      text: startTurnSpy.mock.calls[0]![1].input.message.text,
+      attachments: [],
+      streaming: false,
+      createdAt: AT,
+      updatedAt: AT,
+    };
+    registry.set(
+      threadStateAtom,
+      threadStateOf(sequence, { runs: [{ ...runs[0]!, status }], messages: [message] }),
+    );
+  };
+  showRequest(5, "running");
+  fixture.todoFile.contents = JSON.stringify([
+    { id: "group-t3", parentId: null, title: "T3 Code", text: "", status: "open", dueAt: null },
+  ]);
+  registry.set(botShellAtom, { ...registry.get(botShellAtom)!, itemCount: 3 });
+  for (const sidebar of [pane, floating]) {
+    await expect.element(sidebar.getByText("T3 Code", { exact: true })).toBeVisible();
+    await expect.element(sidebar.getByRole("button", busy)).toBeVisible();
+  }
+  expect(startTurnSpy.mock.calls.map(([, { input }]) => input.message.text)).toEqual([
+    "[t3-todo-regroup v1]\n할 일을 서비스별로 다시 묶어 줘",
+  ]);
+
+  showRequest(6, "completed");
+  for (const sidebar of [pane, floating])
+    await expect.element(sidebar.getByRole("button", idle)).not.toHaveAttribute("aria-disabled");
+});
 
 it("renders chat + work sidebar side by side when wide and as a toggled overlay when narrow", async () => {
   using fixture = createSeededRegistry();
