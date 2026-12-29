@@ -14,6 +14,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  startTransition,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -55,7 +56,11 @@ import {
   type FloatingBotSurface,
 } from "../floatingBotStore";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
-import { CLOSED_PANEL_CLASS_NAME, usePrebuiltPanel } from "../hooks/usePrebuiltPanel";
+import {
+  CLOSED_PANEL_CLASS_NAME,
+  useAnimationsHeldWhileClosed,
+  usePrebuiltPanel,
+} from "../hooks/usePrebuiltPanel";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import {
@@ -141,6 +146,8 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2
 import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
+// After the bot pane, which the app builds first.
+const PREBUILD_DELAY_MS = 6000;
 const DRAG_THRESHOLD_PX = 3;
 const DRAG_BAR_HEIGHT_PX = 28;
 const COMPOSER_ONLY_GAP_PX = 6;
@@ -428,10 +435,17 @@ function FloatingBotPortalWindow({
   readonly target: BotTarget;
 }) {
   const router = useRouter();
-  const open = useFloatingBotStore((state) => state.open);
-  const mounted = useFloatingBotStore((state) => state.mounted);
+  const shown = useFloatingBotStore((state) => state.open || state.mounted);
   const [floatingRouter] = useState(() => createBotRouter(router));
-  const shouldRenderShell = open || mounted;
+  // Closed, the panel stays built, so opening it only shows it.
+  const [built, setBuilt] = useState(false);
+  if (shown && !built) setBuilt(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer builds the panel before its first opening, once the app has started
+  useEffect(() => {
+    if (built) return;
+    const timer = window.setTimeout(() => startTransition(() => setBuilt(true)), PREBUILD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [built]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- enables area focus management inside the floating bot's separate document
   useEffect(() => {
@@ -450,14 +464,18 @@ function FloatingBotPortalWindow({
           <SideThreadPanelContext value={false}>
             <ConfirmDialogHost />
             <SharedTooltipProvider>
-              {shouldRenderShell ? (
+              {built ? (
                 <FloatingBotAirFloatShell
                   target={target}
                   dock={surface.dock}
                   ownerWindow={surface.window}
                   popupContainer={surface.popups}
                   desktopPanel
-                  onCloseSettled={markFloatingBotClosed}
+                  shown={shown}
+                  onCloseSettled={(asOpened) => {
+                    markFloatingBotClosed();
+                    if (!asOpened) setBuilt(false);
+                  }}
                 />
               ) : null}
             </SharedTooltipProvider>
@@ -498,6 +516,7 @@ function FloatingBotInPageOverlay({ target }: { readonly target: BotTarget }) {
               ownerWindow={window}
               popupContainer={document.body}
               desktopPanel={false}
+              shown
               onCloseSettled={markFloatingBotClosed}
             />
           </div>
@@ -523,6 +542,7 @@ function FloatingBotAirFloatShell({
   ownerWindow,
   popupContainer,
   desktopPanel,
+  shown,
   onCloseSettled,
 }: {
   readonly target: BotTarget;
@@ -530,7 +550,10 @@ function FloatingBotAirFloatShell({
   readonly ownerWindow: Window;
   readonly popupContainer: HTMLElement;
   readonly desktopPanel: boolean;
-  readonly onCloseSettled?: () => void;
+  /** Whether it is open or on its way out. A panel that is neither stays built for its next opening. */
+  readonly shown: boolean;
+  /** `asOpened` is false for a panel that the next opening must not show as it was left. */
+  readonly onCloseSettled: (asOpened: boolean) => void;
 }) {
   const gt = useGT();
   const router = useRouter();
@@ -545,10 +568,11 @@ function FloatingBotAirFloatShell({
   const isComposerOnly = desktopPanel && composerOnly;
   const nativeGlassKind = useFloatingBotStore((state) => state.nativeGlassKind);
   const stash = useFloatingBotStore((state) => state.stash);
-  // What the stash spring last settled on. Both the panel and the button stay mounted between.
+  // What the stash spring last settled on. Both the panel and the button show between.
   const [stashView, setStashView] = useState<FloatingBotStash | null>(null);
   const buttonStash = stash ?? stashView;
-  const panelMounted = stash === null || stashView === null;
+  // Behind its button the panel stays built, as a closed one does.
+  const panelShown = shown && (stash === null || stashView === null);
   // The target itself: a ref made here would be another one in each render, for every message row.
   const threadRef: ScopedThreadRef = target;
   const threadKey = scopedThreadKey(threadRef);
@@ -874,7 +898,6 @@ function FloatingBotAirFloatShell({
     const visuals = computeFloatingBotOpenVisuals(openValue, readReducedMotion());
     stack.style.transform = `translate3d(0, ${visuals.translateY.toFixed(2)}px, 0) scale(${visuals.scale.toFixed(4)})`;
     stack.style.opacity = visuals.opacity.toFixed(4);
-    stack.style.pointerEvents = desktopPanel && visuals.opacity > 0.05 ? "auto" : "none";
     const stashVisuals = computeFloatingBotStashVisuals(stashSpringRef.current.x);
     const panel = panelRef.current;
     if (panel !== null) {
@@ -1101,6 +1124,17 @@ function FloatingBotAirFloatShell({
     return gesture;
   });
 
+  /** Puts a panel out of sight back as it opens; false when only a new one would be. */
+  const rewind = useStableCallback(() => {
+    const lists = stackRef.current?.querySelectorAll(".floating-bot-work-scroll");
+    if (workLayout.sidebarVisible) for (const list of lists ?? []) list.scrollTop = 0;
+    return (
+      !popupOpen() &&
+      committedPreviewUrls.current.length === 0 &&
+      [expandedImage, openedFile, hudError, jump, buttonStash].every((state) => state === null)
+    );
+  });
+
   const kickSpringLoop = useStableCallback(() => {
     if (rafIdRef.current !== null) return;
     if (geometryRafIdRef.current !== null) {
@@ -1153,8 +1187,11 @@ function FloatingBotAirFloatShell({
 
       if (settled && !needsHistoryFade) {
         rafIdRef.current = null;
-        setStashView(stashSpring.target === 1 ? useFloatingBotStore.getState().stash : null);
-        if (spring.target === 0 && spring.x === 0 && !useFloatingBotStore.getState().open) {
+        const { open, mounted, stash } = useFloatingBotStore.getState();
+        const stashed = stashSpring.target === 1;
+        setStashView(stashed ? stash : null);
+        if (stashed) rewind();
+        if (spring.target === 0 && spring.x === 0 && !open && mounted) {
           pointerSessionRef.current = null;
           pointerPressedRef.current = false;
           clearActiveGesture();
@@ -1163,7 +1200,7 @@ function FloatingBotAirFloatShell({
             mouseModeRef.current = "capture";
             void window.desktopBridge?.hideFloatingBot?.();
           }
-          onCloseSettled?.();
+          onCloseSettled(rewind());
         }
         return;
       }
@@ -1171,6 +1208,15 @@ function FloatingBotAirFloatShell({
     };
 
     rafIdRef.current = animationWindow.requestAnimationFrame(step);
+    // While an animation such as the working dots runs in the conversation's window, its compositor ends
+    // each refresh before the step of that refresh is in, and draws only every second step. For a page
+    // that has asked for a frame it waits.
+    const keepFramesComing = () => {
+      if (rafIdRef.current !== null) ownerWindow.requestAnimationFrame(keepFramesComing);
+    };
+    if (animationWindow !== ownerWindow && ownerWindow.document.getAnimations().length > 0) {
+      keepFramesComing();
+    }
   });
 
   const scheduleGeometrySync = useStableCallback(() => {
@@ -1239,17 +1285,25 @@ function FloatingBotAirFloatShell({
       endGesture();
       setPointerInside(false);
       reconcileHistoryOpacity({ syncFrame: false });
+      // Keys typed while the panel leaves go nowhere, as under `inert`, which would restyle all of it.
+      if (dockWindow) {
+        for (const view of [ownerWindow, dockWindow]) {
+          const focused = view.document.activeElement;
+          if (isElementOfAnyWindow(focused)) (focused as HTMLElement).blur();
+        }
+      }
     } else {
       // An opening panel fits its conversation at once and opens into focus before showFloatingBot resolves.
       fitRef.current = null;
       windowFocusedRef.current = true;
+      composerHasKeysRef.current = true;
       reconcileHistoryOpacity({ syncFrame: false });
     }
     openSpringRef.current.target = open ? 1 : 0;
     kickSpringLoop();
     if (open) {
       const focusTimer = ownerWindow.setTimeout(() => {
-        if (windowFocusedRef.current) editorRef.current?.focus();
+        if (windowFocusedRef.current) editorRef.current?.focusAtEnd();
       }, 32);
       return () => ownerWindow.clearTimeout(focusTimer);
     }
@@ -1257,12 +1311,15 @@ function FloatingBotAirFloatShell({
   }, [
     open,
     ownerWindow,
+    dockWindow,
     clearUnfoldWait,
     kickSpringLoop,
     endGesture,
     setPointerInside,
     reconcileHistoryOpacity,
   ]);
+  useAnimationsHeldWhileClosed(panelShown, panelRef);
+  useAnimationsHeldWhileClosed(panelShown, dockPanelRef);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides newly mounted feed at frame 0 when unfolding from composer-only and starts its spring once the window grows
   useLayoutEffect(() => {
@@ -1337,7 +1394,7 @@ function FloatingBotAirFloatShell({
       return undefined;
     }
     const focusTimer = ownerWindow.setTimeout(() => {
-      if (windowFocusedRef.current) editorRef.current?.focus();
+      if (windowFocusedRef.current) editorRef.current?.focusAtEnd();
     }, 32);
     return () => ownerWindow.clearTimeout(focusTimer);
   }, [stash, ownerWindow, kickSpringLoop]);
@@ -1489,6 +1546,7 @@ function FloatingBotAirFloatShell({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles bot.toggle, Cmd/Ctrl+W close, Esc, Cmd+ArrowUp height toggle, focus sync, and popup click-through
   useEffect(() => {
+    if (!shown) return;
     const doc = ownerWindow.document;
     const isBotToggleEvent = (event: KeyboardEvent): boolean => {
       const isModifiedDeadKey =
@@ -1747,6 +1805,7 @@ function FloatingBotAirFloatShell({
       }
     };
   }, [
+    shown,
     ownerWindow,
     dockWindow,
     dock,
@@ -2039,7 +2098,7 @@ function FloatingBotAirFloatShell({
           : "pointer-events-none h-full w-full",
       )}
       style={botBubbleThemeStyle}
-      inert={!open || undefined}
+      inert={(!desktopPanel && !open) || undefined}
     >
       <div
         ref={stackRef}
@@ -2116,136 +2175,138 @@ function FloatingBotAirFloatShell({
             />
           </div>
         ) : null}
-        {panelMounted ? (
+        <div
+          ref={panelRef}
+          inert={stash !== null || undefined}
+          data-work-layout={workLayout.sidebarVisible ? workLayout.mode : "closed"}
+          className={cn(
+            "relative flex min-h-0 flex-1 flex-row",
+            !panelShown && "[content-visibility:hidden]",
+          )}
+          style={{
+            columnGap: FLOATING_BOT_SIDEBAR_GAP,
+            // Laid out for the width the window is on its way to; the window clips the rest.
+            ...(resizingToWidth !== null ? { width: resizingToWidth } : {}),
+            ...(buttonStash !== null
+              ? {
+                  transformOrigin: `${stashButtonCenter(buttonStash).x} ${stashButtonCenter(buttonStash).y}`,
+                }
+              : {}),
+          }}
+        >
           <div
-            ref={panelRef}
-            inert={stash !== null || undefined}
-            data-work-layout={workLayout.sidebarVisible ? workLayout.mode : "closed"}
-            className="relative flex min-h-0 flex-1 flex-row"
+            data-slot="floating-bot-chat-column"
+            data-floating-glass-suppressed={workLayout.narrowOverlay ? "" : undefined}
+            aria-hidden={workLayout.narrowOverlay || undefined}
+            className={cn(
+              "flex min-h-0 min-w-0 flex-1 flex-col gap-1.5",
+              workLayout.narrowOverlay && cn("absolute inset-0", CLOSED_PANEL_CLASS_NAME),
+            )}
+          >
+            {poppedOut ? (
+              <>
+                <div
+                  data-floating-bot-history=""
+                  data-floating-glass-rect="bubble"
+                  data-floating-glass-radius="16"
+                  className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
+                >
+                  <PoppedOutThreadState threadRef={threadRef} />
+                </div>
+                {dock ? dockSpace : dockBar}
+              </>
+            ) : shell === null ? (
+              <>
+                <FloatingBotBootstrapState target={target} threadRef={threadRef} open={open} />
+                {dock ? dockSpace : dockBar}
+              </>
+            ) : (
+              <FloatingBotFeed
+                key={`feed:${threadKey}`}
+                threadRef={threadRef}
+                open={open && panelShown}
+                desktopPanel={desktopPanel}
+                keepPlace
+                feedVisible={!isComposerOnly}
+                feedRevealRef={feedRevealRef}
+                optimisticMessages={optimisticMessages}
+                working={status === "working" || status === "preparing"}
+                onPruneOptimisticMessages={pruneOptimisticMessages}
+                onExpandImage={setExpandedImage}
+                onOpenFile={setOpenedFile}
+                fadeRef={feedFadeRef}
+                onGeometryChange={scheduleGeometrySync}
+                onGeometryFrame={syncGeometryNow}
+                startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
+                jump={jump}
+                onJumped={handleJumped}
+                onReply={handleReply}
+                dock={
+                  <>
+                    {hudError !== null ? (
+                      <div
+                        role="alert"
+                        data-slot="floating-bot-error"
+                        data-floating-glass-rect="pending"
+                        data-floating-glass-radius="12"
+                        className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs"
+                      >
+                        <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
+                        <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
+                        <button
+                          type="button"
+                          aria-label={gt`Dismiss error`}
+                          onClick={clearHudError}
+                          className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </div>
+                    ) : null}
+                    {isComposerOnly ? null : (
+                      <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                    )}
+                    {dock ? dockSpace : composer}
+                  </>
+                }
+              />
+            )}
+          </div>
+          <div
+            ref={sidebarRef}
+            data-slot="floating-bot-work-column"
+            {...{ [WIDE_BREAKPOINTS_ATTRIBUTE]: "" }}
+            aria-hidden={!workLayout.sidebarVisible || undefined}
+            className={cn(
+              "flex min-h-0 flex-col",
+              workLayout.narrowOverlay
+                ? "min-w-0 flex-1"
+                : sidebarBesideChat
+                  ? cn("shrink-0", sidebarOutsideWindow && CLOSED_PANEL_CLASS_NAME)
+                  : cn("absolute inset-y-0 left-0", CLOSED_PANEL_CLASS_NAME),
+            )}
             style={{
-              columnGap: FLOATING_BOT_SIDEBAR_GAP,
-              // Laid out for the width the window is on its way to; the window clips the rest.
-              ...(resizingToWidth !== null ? { width: resizingToWidth } : {}),
-              ...(buttonStash !== null
-                ? {
-                    transformOrigin: `${stashButtonCenter(buttonStash).x} ${stashButtonCenter(buttonStash).y}`,
-                  }
-                : {}),
+              ...(workLayout.narrowOverlay ? {} : { width: sidebarWidth }),
+              ...(sidebarTopOffset > 0 ? { paddingTop: sidebarTopOffset } : {}),
             }}
           >
-            <div
-              data-slot="floating-bot-chat-column"
-              data-floating-glass-suppressed={workLayout.narrowOverlay ? "" : undefined}
-              aria-hidden={workLayout.narrowOverlay || undefined}
-              className={cn(
-                "flex min-h-0 min-w-0 flex-1 flex-col gap-1.5",
-                workLayout.narrowOverlay && cn("absolute inset-0", CLOSED_PANEL_CLASS_NAME),
-              )}
-            >
-              {poppedOut ? (
-                <>
-                  <div
-                    data-floating-bot-history=""
-                    data-floating-glass-rect="bubble"
-                    data-floating-glass-radius="16"
-                    className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
-                  >
-                    <PoppedOutThreadState threadRef={threadRef} />
-                  </div>
-                  {dock ? dockSpace : dockBar}
-                </>
-              ) : shell === null ? (
-                <>
-                  <FloatingBotBootstrapState target={target} threadRef={threadRef} />
-                  {dock ? dockSpace : dockBar}
-                </>
-              ) : (
-                <FloatingBotFeed
-                  key={`feed:${threadKey}`}
-                  threadRef={threadRef}
-                  open={open}
-                  desktopPanel={desktopPanel}
-                  keepPlace
-                  feedVisible={!isComposerOnly}
-                  feedRevealRef={feedRevealRef}
-                  optimisticMessages={optimisticMessages}
-                  working={status === "working" || status === "preparing"}
-                  onPruneOptimisticMessages={pruneOptimisticMessages}
-                  onExpandImage={setExpandedImage}
-                  onOpenFile={setOpenedFile}
-                  fadeRef={feedFadeRef}
-                  onGeometryChange={scheduleGeometrySync}
-                  onGeometryFrame={syncGeometryNow}
-                  startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
-                  jump={jump}
-                  onJumped={handleJumped}
-                  onReply={handleReply}
-                  dock={
-                    <>
-                      {hudError !== null ? (
-                        <div
-                          role="alert"
-                          data-slot="floating-bot-error"
-                          data-floating-glass-rect="pending"
-                          data-floating-glass-radius="12"
-                          className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs"
-                        >
-                          <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
-                          <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
-                          <button
-                            type="button"
-                            aria-label={gt`Dismiss error`}
-                            onClick={clearHudError}
-                            className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
-                          >
-                            <XIcon className="size-3" />
-                          </button>
-                        </div>
-                      ) : null}
-                      {isComposerOnly ? null : (
-                        <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
-                      )}
-                      {dock ? dockSpace : composer}
-                    </>
-                  }
-                />
-              )}
-            </div>
-            <div
-              ref={sidebarRef}
-              data-slot="floating-bot-work-column"
-              {...{ [WIDE_BREAKPOINTS_ATTRIBUTE]: "" }}
-              aria-hidden={!workLayout.sidebarVisible || undefined}
-              className={cn(
-                "flex min-h-0 flex-col",
-                workLayout.narrowOverlay
-                  ? "min-w-0 flex-1"
-                  : sidebarBesideChat
-                    ? cn("shrink-0", sidebarOutsideWindow && CLOSED_PANEL_CLASS_NAME)
-                    : cn("absolute inset-y-0 left-0", CLOSED_PANEL_CLASS_NAME),
-              )}
-              style={{
-                ...(workLayout.narrowOverlay ? {} : { width: sidebarWidth }),
-                ...(sidebarTopOffset > 0 ? { paddingTop: sidebarTopOffset } : {}),
-              }}
-            >
-              {sidebarBuilt ? (
-                <FloatingBotWorkSidebar
-                  target={target}
-                  open={workLayout.sidebarVisible}
-                  layoutMode={workLayout.mode}
-                  onCloseSidebar={() => setFloatingBotWorkOpen(false)}
-                  onOpenMain={openInMainApp}
-                  onCloseBot={closeFloatingBot}
-                  onJumpToMessage={handleJumpToMessage}
-                  onFocusComposer={focusComposerAtEnd}
-                  onError={showHudError}
-                />
-              ) : null}
-            </div>
+            {sidebarBuilt ? (
+              <FloatingBotWorkSidebar
+                target={target}
+                open={panelShown && workLayout.sidebarVisible}
+                layoutMode={workLayout.mode}
+                onCloseSidebar={() => setFloatingBotWorkOpen(false)}
+                onOpenMain={openInMainApp}
+                onCloseBot={closeFloatingBot}
+                onJumpToMessage={handleJumpToMessage}
+                onFocusComposer={focusComposerAtEnd}
+                onError={showHudError}
+              />
+            ) : null}
           </div>
-        ) : null}
+        </div>
       </div>
+      {desktopPanel ? <FloatingBotClosingGuard closing={!open} /> : null}
       {dock
         ? createPortal(
             <OwnerWindowContext value={dock.window}>
@@ -2258,33 +2319,31 @@ function FloatingBotAirFloatShell({
                     data-native-glass={nativeGlassKind}
                     className="pointer-events-none absolute inset-0 select-none text-foreground will-change-[transform,opacity]"
                     style={botBubbleThemeStyle}
-                    inert={!open || undefined}
                   >
-                    {panelMounted ? (
+                    <div
+                      ref={dockPanelRef}
+                      className={cn("absolute", !panelShown && "[content-visibility:hidden]")}
+                      style={{ inset: PANEL_PADDING }}
+                      inert={stash !== null || workLayout.narrowOverlay || undefined}
+                    >
                       <div
-                        ref={dockPanelRef}
-                        className="absolute"
-                        style={{ inset: PANEL_PADDING }}
-                        inert={stash !== null || workLayout.narrowOverlay || undefined}
+                        ref={measureDock}
+                        className={cn(
+                          "@container/bot-chat absolute bottom-0 left-0 flex flex-col",
+                          workLayout.narrowOverlay && "invisible",
+                        )}
+                        style={{
+                          maxHeight: `calc(100% - ${DRAG_BAR_HEIGHT_PX}px)`,
+                          ...(resizingToWidth !== null
+                            ? { width: resizingToWidth - besideDockWidth }
+                            : { right: besideDockWidth }),
+                        }}
                       >
-                        <div
-                          ref={measureDock}
-                          className={cn(
-                            "@container/bot-chat absolute bottom-0 left-0 flex flex-col",
-                            workLayout.narrowOverlay && "invisible",
-                          )}
-                          style={{
-                            maxHeight: `calc(100% - ${DRAG_BAR_HEIGHT_PX}px)`,
-                            ...(resizingToWidth !== null
-                              ? { width: resizingToWidth - besideDockWidth }
-                              : { right: besideDockWidth }),
-                          }}
-                        >
-                          {poppedOut || !shellReady ? dockBar : composer}
-                        </div>
+                        {poppedOut || !shellReady ? dockBar : composer}
                       </div>
-                    ) : null}
+                    </div>
                   </div>
+                  <FloatingBotClosingGuard closing={!open} />
                   {previews}
                 </SharedTooltipProvider>
               </PortalContainerContext>
@@ -2295,6 +2354,11 @@ function FloatingBotAirFloatShell({
     </div>
   );
   return <BotReplyNavigationContext value={replyNavigation}>{panel}</BotReplyNavigationContext>;
+}
+
+/** Takes the presses on a panel that is leaving. `inert` would restyle all of the panel. */
+function FloatingBotClosingGuard({ closing }: { readonly closing: boolean }) {
+  return <div className={cn("absolute inset-0 z-50", !closing && "pointer-events-none")} />;
 }
 
 /** A thrown panel's button at the screen edge; a click or a drag brings the whole panel back. */
@@ -2371,9 +2435,11 @@ function FloatingBotStashButton({
 function FloatingBotBootstrapState({
   target,
   threadRef,
+  open,
 }: {
   readonly target: BotTarget;
   readonly threadRef: ScopedThreadRef;
+  readonly open: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -2382,10 +2448,10 @@ function FloatingBotBootstrapState({
     state.creation?.threadKey === threadKey ? state.creation.failure : null,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures the bot thread exists on its machine the first time the floating bot mounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures the bot thread exists on its machine the first time the floating bot opens
   useEffect(() => {
-    createBotThread(target);
-  }, [target]);
+    if (open) createBotThread(target);
+  }, [target, open]);
 
   return (
     <div

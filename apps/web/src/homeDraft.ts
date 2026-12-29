@@ -49,9 +49,11 @@ export function pickHomeProject(input: {
   return availableProject ?? recentProjects[0] ?? null;
 }
 
-/** Whether the open page is the empty draft that the home page would open. */
+/** Whether the open page, or the one that is loading, is the empty draft that the home page would open. */
 export function isHomeDraftOpen(router: AnyRouter): boolean {
-  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  const target = resolveThreadRouteTarget(
+    router.matchRoutes(router.state.location).at(-1)?.params ?? {},
+  );
   if (target?.kind !== "draft") return false;
   const primaryId = readPrimaryEnvironmentId();
   const homeProject = pickHomeProject({

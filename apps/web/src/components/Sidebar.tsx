@@ -150,7 +150,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
-import { closeBotPane, isBotPaneOpen, useBotPaneStore } from "../botPane";
+import { closeBotPane, isBotPaneOpen, untilPageIsFree, useBotPaneStore } from "../botPane";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
@@ -1320,7 +1320,7 @@ export default function Sidebar({
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
   // The bot pane covers the route's page without changing the route, so no row is on screen under it.
-  const botPaneOpen = useBotPaneStore((store) => store.open);
+  const botPaneOpen = useBotPaneStore((store) => store.page !== "free");
   const shownRowThreadKey = botPaneOpen ? null : routeRowThreadKey;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
@@ -1914,18 +1914,19 @@ export default function Sidebar({
       setOpenMobile(false);
     }
     if (botPaneWasOpen && stayingOnThread) {
-      // Wait for the pane to unmount and clear `inert` on the thread behind before focusing it.
-      window.requestAnimationFrame(() => {
-        if (isBotPaneOpen() || readRouteThreadKey(router) !== threadKey) return;
-        if (!isMobile && !window.matchMedia("(pointer: coarse)").matches) {
-          const { terminalOpen } = selectThreadTerminalUiState(
-            useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
-            threadRef,
-          );
-          if (!terminalOpen) composerRef?.current?.focusAtEnd();
-        }
-        restoreFocusOnThreadReenter(threadRef, document);
-      });
+      void untilPageIsFree().then(() =>
+        window.requestAnimationFrame(() => {
+          if (isBotPaneOpen() || readRouteThreadKey(router) !== threadKey) return;
+          if (!isMobile && !window.matchMedia("(pointer: coarse)").matches) {
+            const { terminalOpen } = selectThreadTerminalUiState(
+              useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+              threadRef,
+            );
+            if (!terminalOpen) composerRef?.current?.focusAtEnd();
+          }
+          restoreFocusOnThreadReenter(threadRef, document);
+        }),
+      );
     }
     return router.navigate({
       to: "/$environmentId/$threadId",
@@ -1945,12 +1946,14 @@ export default function Sidebar({
       setOpenMobile(false);
     }
     if (botPaneWasOpen && stayingOnDraft) {
-      window.requestAnimationFrame(() => {
-        if (isBotPaneOpen() || router.state.location.pathname !== draftPath) return;
-        if (!isMobile && !window.matchMedia("(pointer: coarse)").matches) {
-          composerRef?.current?.focusAtEnd();
-        }
-      });
+      void untilPageIsFree().then(() =>
+        window.requestAnimationFrame(() => {
+          if (isBotPaneOpen() || router.state.location.pathname !== draftPath) return;
+          if (!isMobile && !window.matchMedia("(pointer: coarse)").matches) {
+            composerRef?.current?.focusAtEnd();
+          }
+        }),
+      );
     }
     return router.navigate({
       to: "/draft/$draftId",
@@ -1968,6 +1971,7 @@ export default function Sidebar({
     const landedBefore = router.buildLocation(location).pathname === router.state.location.pathname;
     if (landedBefore) {
       closeBotPane();
+      await untilPageIsFree();
       queuePendingFileDrop({ target, files });
       return;
     }

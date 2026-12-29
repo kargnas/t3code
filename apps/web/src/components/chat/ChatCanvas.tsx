@@ -19,6 +19,7 @@ import {
   type ChatCanvasStore,
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
@@ -101,7 +102,8 @@ export function ChatCanvas({
   const detailsCardMeasurement = useStore(store, (state) => state.detailsCardMeasurement);
   // The bot pane covers the page behind it, whose own card nobody sees move.
   const hidden = useContext(HiddenThreadContext);
-  const showsDetailsCard = threadRef !== null && !hidden;
+  // Asked at each measurement: measuring again as the chat hides or shows would lay it all out then.
+  const showsDetailsCard = useStableCallback(() => threadRef !== null && !hidden);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes canvas, find bar and timeline resizes and writes the measurements to the canvas store
   useLayoutEffect(() => {
     const element = elementRef.current;
@@ -120,7 +122,7 @@ export function ChatCanvas({
     const measure = () => {
       const width = element.clientWidth;
       // Where a transition ends matters to the details card alone.
-      const transitions = showsDetailsCard ? panelWidthTransitions(element) : [];
+      const transitions = showsDetailsCard() ? panelWidthTransitions(element) : [];
       if (
         transitions.length !== (transitionWidths?.transitions.length ?? 0) ||
         transitions.some((animation, index) => animation !== transitionWidths?.transitions[index])
