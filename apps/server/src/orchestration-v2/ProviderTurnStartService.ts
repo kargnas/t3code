@@ -72,7 +72,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { isBufferedProviderNotification, withMessageReferences } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -83,6 +83,7 @@ import {
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as BotMessageReactions from "./BotMessageReactions.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
+import * as BotPeerContext from "./BotPeerContext.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
@@ -1184,6 +1185,7 @@ export const layer: Layer.Layer<
         (handoff) =>
           !isSideChatHandoff(handoff) &&
           !ContextHandoffService.isBotCarryOverHandoff(handoff) &&
+          !BotPeerContext.isBotPeerHandoff(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
           isPendingForRun(handoff),
       );
@@ -2108,47 +2110,21 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      let peerContext = "";
-      if (
+      const peerContext =
         isBotThreadId(threadId) &&
-        eligibleReply(providerMessage) &&
-        (!run.freshContext || botCarryOver)
-      ) {
-        const imported = (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-          turnItemRunIds: [null],
-          turnItemTypes: ["user_message", "assistant_message"],
-        })).turnItems;
-        if (imported.length) {
-          const rollovers = new Set(
-            projection.contextHandoffs
-              .filter(ContextHandoffService.isBotCarryOverHandoff)
-              .map((handoff) => handoff.targetRunId),
-          );
-          const prior = projection.runs.filter(
-            (source) =>
-              source.ordinal < run.ordinal &&
-              source.status !== "rolled_back" &&
-              ((source.freshContext &&
-                !rollovers.has(source.id) &&
-                !isScheduledFreshRun(source, projection.turnItems)) ||
-                (source.providerThreadId === run.providerThreadId &&
-                  deliveredRunIds().has(source.id) &&
-                  !slashCommandMessageIds.has(source.userMessageId))),
-          );
-          const prompts = (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-            turnItemRunIds: prior.map((source) => source.id),
-            turnItemTypes: ["user_message"],
-          })).turnItems;
-          const last = prompts.findLast(
-            (item) =>
-              item.type === "user_message" &&
-              item.createdBy === "user" &&
-              !item.scheduledTaskId &&
-              (item.freshContext || !isSlashCommandMessage({ role: "user", text: item.text })),
-          );
-          peerContext = ContextHandoffService.botPeerContext(imported, last?.ordinal ?? 0);
-        }
-      }
+        !slashCommand &&
+        // The provider already holds what this one goes on from, and gets no prompt.
+        !isBufferedProviderNotification(providerMessage) &&
+        (!run.freshContext || botCarryOver) &&
+        !continuedScheduledSession(run)
+          ? yield* BotPeerContext.readBotPeerContext(projectionStore, {
+              threadId,
+              run,
+              providerThread,
+              projection,
+              carryOver: botCarryOver,
+            })
+          : null;
       const reactionContext =
         Option.isSome(botReactions) &&
         isBotThreadId(threadId) &&
@@ -2160,7 +2136,7 @@ export const layer: Layer.Layer<
           ? yield* botReactions.value.userNotice({ threadId, messageId: providerMessage.id })
           : "";
       const turnContext = [
-        peerContext,
+        peerContext?.text ?? "",
         reactionContext,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -3200,6 +3176,7 @@ export const layer: Layer.Layer<
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
         turnContext !== "" ||
         noteContinuation;
+      const carriesContext = carriesPendingContext || peerContext !== null;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -3483,6 +3460,22 @@ export const layer: Layer.Layer<
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           const botContext = compact || slashCommand ? undefined : botCarryOver;
+          const targetNativeId = targetThread.nativeThreadRef?.nativeId;
+          const peerHandoff =
+            peerContext === null || compact || targetNativeId == null
+              ? undefined
+              : BotPeerContext.botPeerHandoff({
+                  id: yield* idAllocator.allocate.contextHandoff({
+                    threadId: projection.thread.id,
+                    fromProviderInstanceId: run.providerInstanceId,
+                    toProviderInstanceId: run.providerInstanceId,
+                  }),
+                  run,
+                  toProviderThreadId: targetThread.id,
+                  nativeThreadId: targetNativeId,
+                  newestRowId: peerContext.newestRowId,
+                  createdAt: yield* DateTime.now,
+                });
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
           const pendingSideChatHandoff =
             activeSideChatHandoff === undefined
@@ -3510,6 +3503,7 @@ export const layer: Layer.Layer<
                 : handoff,
             ),
             ...(botContext === undefined ? [] : [botContext]),
+            ...(peerHandoff === undefined ? [] : [peerHandoff]),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
           const context = [
@@ -3631,6 +3625,7 @@ export const layer: Layer.Layer<
                           },
                         }),
                       ]),
+                  ...(peerHandoff === undefined ? [] : [persistHandoff(peerHandoff, true)]),
                   ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
                     ? [persistHandoff(redeliveredSideChatHandoff)]
                     : sideChatContext === "" ||
@@ -3789,7 +3784,7 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
+      const deliverySession = carriesContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
       return runExecution.startRootRun({

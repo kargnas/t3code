@@ -569,43 +569,63 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   );
 
   it.effect(
-    "hands the other bot's completed work to the next prompt once without starting a turn",
+    "gives the bot what was said on the other machine once, whoever starts its next turn",
     () => {
       const bot = ThreadId.make("bot-here");
-      const landed = (index: number, text: string, handoff = false) =>
+      const task = ScheduledTaskId.make("task:hourly");
+      type Landed = Parameters<typeof importedMessageEvents>[0]["message"];
+      const landed = (
+        index: number,
+        role: Landed["role"],
+        text: string,
+        { mark = "", sender }: { mark?: "auto:" | "handoff:" | ""; sender?: Landed["sender"] } = {},
+      ) =>
         importedMessageEvents({
-          prefix: handoff ? "bot-sync:handoff:bot-there" : "bot-sync:bot-there",
+          prefix: `bot-sync:${mark}bot-there`,
           threadId: bot,
           index,
-          message: {
-            role: handoff || index === 1 ? "assistant" : "user",
-            text,
-            createdAt: "2026-01-02T00:00:00.000Z",
-          },
+          message: { role, text, createdAt: "2026-01-02T00:00:00.000Z", ...(sender && { sender }) },
         });
+      const auto = { mark: "auto:" } as const;
       return story(
         Story.runningTurn(bot, "Remember local BLUE"),
         Story.emit(Provider.turnCompleted(bot)),
         {
           _tag: "History",
           events: [
-            ...landed(0, "Ship RED"),
-            ...landed(1, "RED shipped"),
-            ...landed(3, "Both bots agreed: wait for approval", true),
+            ...landed(0, "compaction", "SUMMARY_THERE"),
+            ...landed(1, "user", "Ship RED"),
+            ...landed(2, "assistant", "RED shipped"),
+            ...landed(3, "user", "Count GREEN", {
+              ...auto,
+              sender: { createdBy: "agent", creationSource: "mcp" },
+            }),
+            ...landed(4, "assistant", "Three GREEN", auto),
+            ...landed(5, "user", "Check WHITE", {
+              ...auto,
+              sender: { createdBy: "user", creationSource: "server", scheduledTaskId: task },
+            }),
+            ...landed(6, "assistant", "Both bots agreed: wait for approval", { mark: "handoff:" }),
           ],
         },
         Story.runs(bot, ["completed"]),
-        Story.projection(bot, (p) => assert.equal(p.turnItems.at(-1)?.type, "assistant_message")),
-        Story.when(Thread.send(bot, "Compare")),
+        Story.when(Thread.send(bot, "Report", { createdBy: "agent" })),
         Story.turnStarts(
           bot,
-          /history only.*do not repeat[\s\S]*Both bots agreed: wait for approval[\s\S]*bot-there[\s\S]*Ship RED[\s\S]*RED shipped[\s\S]*User message:\nCompare$/,
+          /other machine[\s\S]*\nSUMMARY_THERE\n[\s\S]*\["user","Ship RED"\]\n\["you","RED shipped"\]\n\["agent","Count GREEN"\]\n\["you","Three GREEN"\]\n\["schedule","Check WHITE"\]\n\["joint_handoff","Both bots agreed: wait for approval"\]\n[\s\S]*Report$/,
         ),
         Story.emit(Provider.turnCompleted(bot)),
         Story.when(Thread.send(bot, "Next")),
         Story.turnStarts(bot, "Next"),
         Story.emit(Provider.turnCompleted(bot)),
-        { _tag: "History", events: landed(2, "Before clear") },
+        { _tag: "History", events: landed(7, "user", "Ship BLACK") },
+        Story.when(Thread.send(bot, "Look again", { scheduledTaskId: task })),
+        Story.turnStarts(
+          bot,
+          /^(?![\s\S]*Ship RED)[\s\S]*\["user","Ship BLACK"\][\s\S]*Look again$/,
+        ),
+        Story.emit(Provider.turnCompleted(bot)),
+        { _tag: "History", events: landed(8, "user", "Before clear") },
         Story.when(Thread.send(bot, "Clear", { freshContext: true })),
         Story.turnStarts(bot, "Clear"),
         Story.emit(Provider.turnCompleted(bot)),

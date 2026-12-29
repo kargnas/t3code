@@ -6,12 +6,15 @@ import * as Schema from "effect/Schema";
 import type { ReconcileMode } from "./botDocuments.ts";
 import {
   BotFailoverRole,
+  BotMessage,
+  BotModelSubstitution,
   BotPendingRun,
   BotTakenRun,
   type BotHaSummary,
   type BotSyncStatus,
 } from "@t3tools/contracts/botSync";
 import { EnvironmentId, IsoDateTime, NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 export const HEARTBEAT_INTERVAL_SECONDS = 15;
 export const DEFAULT_GIT_PUSH_INTERVAL_SECONDS = 300;
@@ -36,6 +39,12 @@ export const BotHaState = Schema.Struct({
   /** What waits in the peer's queue: this machine sends it on when it leads. */
   pendingRuns: Schema.Array(BotPendingRun),
   takenRuns: Schema.Array(BotTakenRun).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** What was said on the machine that leads since the last sync. This one adds it when it takes over. */
+  unsent: Schema.Array(BotMessage).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** The model of the bot on the machine that leads, for this one to go on with when it takes over. */
+  leaderModel: Schema.optionalKey(ModelSelection),
+  /** Set while the bot runs here on another model than the one it should run on. */
+  modelSubstitution: Schema.optionalKey(BotModelSubstitution),
 });
 export type BotHaState = typeof BotHaState.Type;
 
@@ -65,6 +74,7 @@ export function initialHaState(input: {
       diverged: false,
       pendingRuns: [],
       takenRuns: [],
+      unsent: [],
     };
   }
   const isPrimary = input.preferredPrimaryId === input.localId;
@@ -85,6 +95,7 @@ export function initialHaState(input: {
     diverged: true,
     pendingRuns: [],
     takenRuns: [],
+    unsent: [],
   };
 }
 
@@ -257,6 +268,9 @@ export function buildBotSyncStatus(input: {
     diverged: state.diverged && state.lastSyncAt !== null,
     pendingRunCount: state.pendingRuns.length,
     scheduledTaskCount: input.scheduledTaskCount,
+    ...(state.modelSubstitution === undefined || state.role !== "primary"
+      ? {}
+      : { modelSubstitution: state.modelSubstitution }),
     stale,
     serverTime: input.nowIso,
   };

@@ -1,4 +1,5 @@
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -35,6 +36,7 @@ import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
@@ -82,6 +84,7 @@ import {
   type BotHaSummary,
   type BotIgnoreQuestionInput,
   type BotMessage,
+  type BotModelSubstitution,
   type BotProposal,
   type BotQuestionId,
   type BotQuestionsChange,
@@ -90,7 +93,9 @@ import {
 } from "@t3tools/contracts/botSync";
 import { CommandId, EnvironmentId, botThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PeerLinkError } from "@t3tools/contracts/peerLink";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
@@ -107,6 +112,10 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 const budget = 8 * 1024 * 1024;
 // A reaction reaches the other device within a few syncs, so only recent changes travel each time.
 const REACTION_SYNC_WINDOW_DAYS = 7;
+/** A machine that was off for longer gets only what people wrote, the answers, and the last summary. */
+const AUTOMATIC_SYNC_WINDOW_DAYS = 3;
+/** The summaries a machine lists of the ones it got. The peer only ever sends its newest. */
+const LISTED_SUMMARIES = 20;
 const FULL_SYNC_INTERVAL_MS = 30_000;
 const PAIR_NONCE_TTL_MS = 30_000;
 /** The longest time in which a move leaves both machines without the bot. */
@@ -275,6 +284,28 @@ const hashesOf = (files: BotSyncResult["files"], sqliteHash: string | null | und
   return hashes;
 };
 
+const isAutomatic = (row: BotMessage) => row.automatic === true || row.summary === true;
+const keysOf = (rows: readonly BotMessage[]) => rows.map(({ key }) => key);
+
+/** What a machine lists besides people's messages, and what it sends to a peer that takes the rest. */
+const automaticRows = ({ messages: rows, withdrawn }: Messages.BotMessages, now: DateTime.Utc) => {
+  const since = (days: number) => DateTime.formatIso(DateTime.subtract(now, { days }));
+  const sentSince = since(AUTOMATIC_SYNC_WINDOW_DAYS);
+  // A day more than what is sent, so that two clocks that differ send nothing twice.
+  const listedSince = since(AUTOMATIC_SYNC_WINDOW_DAYS + 1);
+  const turns = rows.filter((row) => row.automatic);
+  const summaries = rows.filter((row) => row.summary);
+  return {
+    known: keysOf([
+      ...turns.filter(({ createdAt }) => createdAt >= listedSince),
+      ...summaries.slice(-LISTED_SUMMARIES),
+      ...withdrawn,
+    ]),
+    sends: (row: BotMessage) =>
+      row.summary ? Messages.isFromHere(row) : !row.automatic || row.createdAt >= sentSince,
+  };
+};
+
 const page = (messages: readonly BotMessage[], known: readonly string[]) => {
   const seen = new Set(known);
   const pending: BotMessage[] = [];
@@ -323,6 +354,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   skippedFiles?: Ref.Ref<readonly BotSyncSkippedFile[]>;
   announceLists?: Effect.Effect<void>;
   messageReader?: Effect.Success<ReturnType<typeof Messages.makeReader>>;
+  /** The messages that the peer has for sure, or null when it takes no others than people's. */
+  peerKeys?: Ref.Ref<ReadonlySet<string> | null>;
 }) {
   const { id, dir, root } = input;
   const localLabel = input.label ?? null;
@@ -397,9 +430,13 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
 
   const readMessages = Effect.fn("BotSync.messages")(function* (requireIdle: boolean) {
     const present = requireIdle ? yield* idle() : yield* checkFolder();
-    if (!present) return [];
+    if (!present)
+      return { messages: [], unfinished: [], withdrawn: [] } satisfies Messages.BotMessages;
     return yield* messageReader;
   });
+
+  const rememberPeerKeys = (keys: readonly string[] | null) =>
+    input.peerKeys ? Ref.set(input.peerKeys, keys && new Set(keys)) : Effect.void;
 
   const recentReactions = Effect.fn("BotSync.recentReactions")(function* (
     rows: readonly BotMessage[],
@@ -455,20 +492,23 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     yield* commands.withLock(
       threadId,
       Effect.gen(function* () {
-        const existing = new Set((yield* readMessages(false)).map((row) => row.key));
+        const { messages, unfinished, withdrawn } = yield* readMessages(false);
+        const existing = new Set(keysOf([...messages, ...unfinished, ...withdrawn]));
         const events = rows.flatMap((message, index) => {
           if (existing.has(message.key)) return [];
           existing.add(message.key);
           const context = message.reply && { version: 1 as const, records: [message.reply] };
           const sendable = Documents.sendableMessage({ text: message.text, context });
           if (sendable === null) return [];
+          const mark = message.handoff ? "handoff:" : message.automatic ? "auto:" : "";
           return importedMessageEvents({
-            prefix: `bot-sync:${message.handoff ? "handoff:" : ""}${botThreadId(from)}`,
+            prefix: `bot-sync:${mark}${botThreadId(from)}`,
             threadId,
             index,
             stableKey: message.key,
             message: {
               ...message,
+              role: message.summary ? "compaction" : message.role,
               text: sendable.text,
               ...(sendable.reply ? { context } : {}),
             },
@@ -524,7 +564,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       if (request.folderId !== folderId || (proposal && !Negotiation.safeProposal(proposal))) {
         return yield* new Refused();
       }
-      const rows = yield* readMessages(true);
+      const rows = (yield* readMessages(true)).messages;
       const completed = rows.find((row) => row.handoff && row.key === key);
       if (completed) return { ...empty, messages: [completed] };
       const branch = (yield* negotiation.pending(from))[0];
@@ -622,10 +662,23 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     }
 
     // Read-only compare can serve snapshots from a busy primary; standby recipients stay idle.
-    const rows = yield* readMessages(!isPrimary);
+    const read = yield* readMessages(!isPrimary);
+    const rows = read.messages;
     const reactions = yield* recentReactions(rows);
     yield* mergeReactions(rows, request.reactions);
-    const branch = yield* negotiation.observe(request.from, request.known, rows);
+    const takesAutomatic = request.alsoKnown !== undefined;
+    const automatic = automaticRows(read, yield* DateTime.now);
+    const peerKnows = [...request.known, ...(request.alsoKnown ?? [])];
+    const outgoing = page(
+      rows.filter((row) => (takesAutomatic ? automatic.sends(row) : !isAutomatic(row))),
+      peerKnows,
+    );
+    yield* rememberPeerKeys(takesAutomatic ? [...peerKnows, ...keysOf(outgoing)] : null);
+    const branch = yield* negotiation.observe(
+      request.from,
+      { ordinary: request.known, all: peerKnows },
+      rows,
+    );
     const { files, blocked } = yield* scan;
     const localSqliteDigest = yield* fileOperation(() =>
       SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
@@ -664,8 +717,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       ...address,
       ...(branch ? { branch } : {}),
       blocked,
-      known: rows.map((row) => row.key),
-      messages: page(rows, request.known),
+      known: keysOf(rows.filter((row) => !isAutomatic(row))),
+      ...(takesAutomatic ? { alsoKnown: automatic.known } : {}),
+      messages: outgoing,
       reactions,
       files: files.map((doc) => {
         const metadata = {
@@ -736,7 +790,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     );
 
     const sender = { fromFolderId: folderId, ...(claim ? { ha: claim.ha } : {}) };
-    const rows = yield* readMessages(!isPrimary);
+    const read = yield* readMessages(!isPrimary);
+    const rows = read.messages;
+    const automatic = automaticRows(read, yield* DateTime.now);
     const local = yield* scan;
     const localSqliteMeta = yield* fileOperation(() =>
       SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
@@ -755,7 +811,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       type: "compare",
       from: id,
       to,
-      known: rows.map((row) => row.key),
+      known: keysOf(rows.filter((row) => !isAutomatic(row))),
+      alsoKnown: automatic.known,
       reactions: yield* recentReactions(rows),
       files: local.files.map(({ path: filePath, hash, executable }) => ({
         path: filePath,
@@ -779,7 +836,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
 
     yield* append(to, remote.messages);
     yield* mergeReactions(rows, remote.reactions);
-    const outgoing = page(rows, remote.known);
+    const takesAutomatic = remote.alsoKnown !== undefined;
+    const peerKnows = [...remote.known, ...(remote.alsoKnown ?? [])];
+    const outgoing = page(
+      rows.filter((row) => (takesAutomatic ? automatic.sends(row) : !isAutomatic(row))),
+      peerKnows,
+    );
     const baseFile = baseFileOf(to, remote.folderId);
     const base = yield* fileOperation(() => Documents.loadBase(baseFile));
     const plan = yield* Effect.try({
@@ -851,6 +913,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         ...sender,
       });
     }
+    yield* rememberPeerKeys(
+      takesAutomatic ? [...peerKnows, ...keysOf(outgoing), ...keysOf(remote.messages)] : null,
+    );
     for (const change of plan.push) {
       yield* post({
         type: "apply",
@@ -941,7 +1006,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
 
     const branch = remote.branch;
     const combined = [...rows, ...remote.messages];
-    const shared = new Set([...remote.known, ...outgoing.map((row) => row.key)]);
+    const shared = new Set([...peerKnows, ...keysOf(outgoing)]);
     const present = new Set(combined.map((row) => row.key));
     if (
       !branch ||
@@ -995,6 +1060,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   negotiate: Negotiation.Negotiate;
   /** Starts the next message in the bot's queue. */
   startWaitingRun?: Effect.Effect<void, Error>;
+  /** Whether this machine can run the bot on the model. Asks the providers again for `isSure`. */
+  hasModel?: (selection: ModelSelection, isSure: boolean) => Effect.Effect<boolean>;
   autoStartMonitor?: boolean;
 }) {
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -1033,7 +1100,9 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   // Runtime monitor state (not persisted; reinitialized cleanly on boot).
   const startedAtMs = yield* Clock.currentTimeMillis;
   const lastFullSyncAttemptMs = yield* Ref.make(0);
+  const hasModel = input.hasModel ?? (() => Effect.succeed(true));
   const messageReader = yield* Messages.makeReader(threadId);
+  const peerKeys = yield* Ref.make<ReadonlySet<string> | null>(null);
   const skippedFiles = yield* Ref.make<readonly BotSyncSkippedFile[]>([]);
   const listsRevision = yield* Ref.make(startedAtMs);
   // Each change makes a client read the whole list again, so a slow one needs only the newest.
@@ -1233,6 +1302,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         skippedFiles,
         announceLists,
         messageReader,
+        peerKeys,
       }),
     );
   }, Effect.mapError(refused));
@@ -1242,6 +1312,26 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     return Failover.toHaSummary(state, shell !== null && shell.activeRunId !== null);
   });
 
+  /** What was said here since the last sync, for a peer that would have to take over right now. */
+  const readUnsent = Effect.fn("BotSync.readUnsent")(function* () {
+    const known = yield* Ref.get(peerKeys);
+    if (known === null) return [];
+    const read = yield* messageReader;
+    const { sends } = automaticRows(read, yield* DateTime.now);
+    return page([...read.messages.filter(sends), ...read.unfinished], [...known]);
+  }, Effect.mapError(refused));
+
+  /** The model that the bot should run on, also while this machine has to use another one. */
+  const readModel = Effect.fn("BotSync.readModel")(function* ({
+    modelSubstitution,
+  }: Failover.BotHaState) {
+    const shell = yield* store.getThreadShell(threadId).pipe(Effect.mapError(refused));
+    if (shell === null) return undefined;
+    return modelSubstitution && modelSelectionsEqual(shell.modelSelection, modelSubstitution.used)
+      ? modelSubstitution.wanted
+      : shell.modelSelection;
+  });
+
   /** What the two machines tell each other: who leads, and what waits or was taken over here. */
   const report = Effect.fn("BotSync.report")(function* (state: Failover.BotHaState) {
     const ha = yield* summarize(state);
@@ -1249,7 +1339,14 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     const pendingRuns = yield* provideServices(ScheduledSync.readBotPendingRuns(id)).pipe(
       Effect.mapError(refused),
     );
-    return { ha, pendingRuns, takenRuns: state.takenRuns };
+    const modelSelection = yield* readModel(state);
+    return {
+      ha,
+      pendingRuns,
+      takenRuns: state.takenRuns,
+      unsent: state.role === "primary" ? yield* readUnsent() : [],
+      ...(modelSelection === undefined ? {} : { modelSelection }),
+    };
   });
 
   const postToPeer = Effect.fn("BotSync.postToPeer")(
@@ -1318,8 +1415,22 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     { epoch, pendingRuns, takenRuns }: Failover.BotHaState,
   ) {
     if (pendingRuns.length === 0) return;
+    // A message can ask for a model that only the other machine has.
+    const runnable = yield* Effect.forEach(pendingRuns, (run) =>
+      run.followsThreadSelection
+        ? Effect.succeed(run)
+        : Effect.map(hasModel(run.modelSelection, false), (isHere) =>
+            isHere ? run : { ...run, followsThreadSelection: true as const },
+          ),
+    );
     const taken = yield* provideServices(
-      ScheduledSync.takePendingRuns({ id, epoch, pendingRuns, takenRuns, ensureThread }),
+      ScheduledSync.takePendingRuns({
+        id,
+        epoch,
+        pendingRuns: runnable,
+        takenRuns,
+        ensureThread,
+      }),
     );
     const isTaken = ({ key }: { readonly key: string }) => taken.some((run) => run.key === key);
     yield* updateState(pairing, (current) => ({
@@ -1376,6 +1487,65 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       ),
     );
 
+  /** Goes on where the other machine was: with what was said there last, and on the same model. */
+  const takeUp = Effect.fn("BotSync.takeUp")(
+    function* (pairing: Pairing, state: Failover.BotHaState) {
+      if (state.unsent.length > 0) {
+        const replica = yield* openReplica(pairing.folder, state);
+        yield* provideServices(replica.append(pairing.peer, state.unsent));
+        yield* updateState(pairing, (current) => ({ ...current, unsent: [] }));
+      }
+      const { leaderModel, modelSubstitution: standIn } = state;
+      const wanted = leaderModel ?? standIn?.wanted;
+      if (wanted === undefined || Option.isNone(optionalThreads)) return;
+      const settled = (modelSubstitution?: BotModelSubstitution) =>
+        updateState(
+          pairing,
+          ({ leaderModel: _model, modelSubstitution: _substitution, ...current }) => ({
+            ...current,
+            ...(modelSubstitution ? { modelSubstitution } : {}),
+          }),
+        );
+      const shell = yield* store.getThreadShell(threadId);
+      if (shell === null) return;
+      const used = shell.modelSelection;
+      const wasPickedHere =
+        leaderModel === undefined &&
+        standIn !== undefined &&
+        !modelSelectionsEqual(used, standIn.used);
+      if (wasPickedHere || modelSelectionsEqual(used, wanted)) {
+        yield* settled();
+        return;
+      }
+      if (!(yield* hasModel(wanted, leaderModel !== undefined))) {
+        if (leaderModel === undefined) return;
+        yield* Effect.logWarning(
+          "The bot runs on another model: this machine does not have its own",
+          {
+            wanted: wanted.model,
+            used: used.model,
+          },
+        );
+        yield* settled({ wanted, used });
+        return;
+      }
+      yield* optionalThreads.value.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(
+          `bot-sync:model:${state.epoch}:${yield* Clock.currentTimeMillis}`,
+        ),
+        threadId,
+        modelSelection: wanted,
+      });
+      yield* settled();
+    },
+    Effect.catch((error) =>
+      Effect.logWarning("Bot sync could not go on where the other machine was", {
+        reason: failureKind(error),
+      }),
+    ),
+  );
+
   /** Makes what runs on this machine fit its role. */
   const settle = Effect.fn("BotSync.settle")(
     function* () {
@@ -1397,6 +1567,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       const unsure = yield* Ref.get(unsureSinceMs);
       if (leads && unsure !== null && nowMs - unsure < Failover.PEER_SILENT_AFTER_MS) return;
       yield* Ref.set(unsureSinceMs, null);
+      if (pairing && state && leads) yield* takeUp(pairing, state);
       const waited = yield* lease.isOver(threadId);
       yield* lease.setUntil(leads ? nowMs + Failover.PEER_SILENT_AFTER_MS : Infinity);
       if (leads) yield* alignRoutines(true, state.lastPeerContactAt);
@@ -1448,7 +1619,13 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
 
   const hear = Effect.fn("BotSync.hear")(function* (
     pairing: Pairing,
-    { ha, pendingRuns, takenRuns = [] }: Pick<BotSyncResult, "ha" | "pendingRuns" | "takenRuns">,
+    {
+      ha,
+      pendingRuns,
+      takenRuns = [],
+      unsent,
+      modelSelection,
+    }: Pick<BotSyncResult, "ha" | "pendingRuns" | "takenRuns" | "unsent" | "modelSelection">,
   ) {
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     yield* Ref.set(unsureSinceMs, null);
@@ -1458,6 +1635,13 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       ...(ha === undefined ? current : Failover.afterHearing(current, id, ha)),
       lastPeerContactAt: nowIso,
       ...(pendingRuns === undefined ? {} : { pendingRuns }),
+      // Only a machine that did not run the bot so far goes on from what the other one tells.
+      ...(current.role !== "standby"
+        ? {}
+        : {
+            ...(unsent === undefined ? {} : { unsent }),
+            ...(modelSelection === undefined ? {} : { leaderModel: modelSelection }),
+          }),
     }));
   });
 
@@ -2398,9 +2582,37 @@ export const layer = Layer.effect(
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const settings = yield* ServerSettings.ServerSettingsService;
     const environment = yield* ServerEnvironment.ServerEnvironment;
+    const registry = yield* ProviderRegistry.ProviderRegistry;
     const descriptor = yield* environment.getDescriptor;
     const id = descriptor.environmentId;
+
+    const hasModel = Effect.fn("BotSync.hasModel")(function* (
+      { instanceId, model }: ModelSelection,
+      isSure: boolean,
+    ) {
+      const cwd = Option.getOrUndefined(yield* folders.botFolder);
+      const offersIt = (providers: ReadonlyArray<ServerProvider>) =>
+        providers.some(
+          (provider) =>
+            provider.instanceId === instanceId &&
+            provider.enabled &&
+            provider.installed &&
+            provider.auth.status !== "unauthenticated" &&
+            // The bot folder's own provider settings can add models.
+            (
+              provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd)?.models ??
+              provider.models
+            ).some(({ slug, aliases }) => slug === model || aliases?.includes(model)),
+        );
+      if (offersIt(yield* registry.getProviders)) return true;
+      if (!isSure) return false;
+      const checked = yield* registry.refreshInstance(instanceId);
+      if (offersIt(checked) || cwd === undefined) return offersIt(checked);
+      return offersIt(yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd }));
+    });
+
     return yield* make({
+      hasModel,
       stateDir: config.stateDir,
       botFolder: folders.botFolder,
       negotiate: generators.negotiateBotHandoff,

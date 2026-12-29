@@ -28,13 +28,16 @@ import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.test
 import * as ServerConfig from "../config.ts";
 import * as BotLease from "../orchestration-v2/BotLease.ts";
 import * as BotMessageReactions from "../orchestration-v2/BotMessageReactions.ts";
-import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
+import { formatBotPeerRows } from "../orchestration-v2/BotPeerContext.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
+import {
+  importedMessageEvents,
+  type ImportedHistoryMessage,
+} from "../orchestration-v2/importedHistory.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -75,6 +78,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   OrchestrationV2Command,
@@ -137,8 +141,11 @@ const open = Effect.fn("test.openBot")(function* (
   );
   const sink = Context.get(context, EventSink.EventSinkV2);
   const store = Context.get(context, ProjectionStore.ProjectionStoreV2);
+  const thread = {
+    ...idleThreadProjection(liveThreadShell(threadId, { activeRunId: null })).thread,
+    worktreePath: root,
+  };
   if ((yield* store.getThreadShell(threadId)) === null) {
-    const thread = idleThreadProjection(liveThreadShell(threadId, { activeRunId: null })).thread;
     yield* sink.write({
       events: [
         {
@@ -146,11 +153,29 @@ const open = Effect.fn("test.openBot")(function* (
           type: "thread.created",
           threadId,
           occurredAt: DateTime.makeUnsafe(0),
-          payload: { ...thread, worktreePath: root },
+          payload: thread,
         },
       ],
     });
   }
+  /** Writes messages as those of a run that this machine ran. */
+  const writeRun = (
+    run: OrchestrationV2Run,
+    messages: ReadonlyArray<Omit<Parameters<typeof importedMessageEvents>[0], "threadId">>,
+  ) => {
+    const events = messages
+      .flatMap((message) => importedMessageEvents({ ...message, threadId }))
+      .map((event): OrchestrationV2DomainEvent => {
+        if (event.type === "message.updated") {
+          return { ...event, runId: run.id, payload: { ...event.payload, runId: run.id } };
+        }
+        if (event.type === "turn-item.updated") {
+          return { ...event, runId: run.id, payload: { ...event.payload, runId: run.id } };
+        }
+        return event;
+      });
+    return sink.write({ events: [runEvent(`run:${run.id}`, "run.created", run), ...events] });
+  };
   const say = (
     index: number,
     text: string,
@@ -160,27 +185,19 @@ const open = Effect.fn("test.openBot")(function* (
   ) => {
     const now = DateTime.makeUnsafe(index * 1000);
     const run = makeRun(threadId, RunId.make(`local:${index}`), now, { ordinal: index + 1 });
-    const events = importedMessageEvents({
-      prefix,
-      threadId,
-      index,
-      ...(index === 0 ? { stableKey: "copied" } : {}),
-      message: {
-        role,
-        text,
-        createdAt: DateTime.formatIso(now),
-        ...(reply ? { context: { version: 1, records: [reply] } } : {}),
+    return writeRun(run, [
+      {
+        prefix,
+        index,
+        ...(index === 0 ? { stableKey: "copied" } : {}),
+        message: {
+          role,
+          text,
+          createdAt: DateTime.formatIso(now),
+          ...(reply ? { context: { version: 1, records: [reply] } } : {}),
+        },
       },
-    }).map((event): OrchestrationV2DomainEvent => {
-      if (event.type === "message.updated") {
-        return { ...event, runId: run.id, payload: { ...event.payload, runId: run.id } };
-      }
-      if (event.type === "turn-item.updated") {
-        return { ...event, runId: run.id, payload: { ...event.payload, runId: run.id } };
-      }
-      return event;
-    });
-    return sink.write({ events: [runEvent(`run:${index}`, "run.created", run), ...events] });
+    ]);
   };
   const texts = store
     .getThreadSnapshotWindow(threadId, { rowLimit: 20, pruneOffWindowMessages: true })
@@ -206,6 +223,8 @@ const open = Effect.fn("test.openBot")(function* (
   }).pipe(Effect.provide(context));
   return {
     context,
+    thread,
+    writeRun,
     say,
     texts,
     replica,
@@ -445,6 +464,32 @@ const openPair = Effect.fn("test.openPair")(function* (
       });
       return run;
     });
+    /** A turn as the user sees it. Without an answer it still runs. */
+    const converse = Effect.fnUntraced(function* (
+      prompt: string,
+      answer: string | null,
+      sender?: ImportedHistoryMessage["sender"],
+    ) {
+      const at = time.now();
+      const createdAt = DateTime.formatIso(at);
+      written += 1;
+      const run = makeRun(threadId, RunId.make(`local:${id}:${written}`), at, {
+        ordinal: 100 + written,
+        status: answer === null ? "running" : "completed",
+      });
+      const messages: ImportedHistoryMessage[] = [
+        { role: "user", text: prompt, createdAt, ...(sender && { sender }) },
+        ...(answer === null ? [] : [{ role: "assistant" as const, text: answer, createdAt }]),
+      ];
+      yield* bot.writeRun(
+        run,
+        messages.map((message, at) => ({
+          prefix: "test",
+          index: 1_000 * run.ordinal + at,
+          message,
+        })),
+      );
+    });
     const endRun = (run: OrchestrationV2Run, status: "running" | "interrupted" | "cancelled") =>
       sink.write({
         events: [
@@ -526,6 +571,21 @@ const openPair = Effect.fn("test.openPair")(function* (
       })),
     ).pipe(Layer.provide(schedules.layer));
 
+    let selections = 0;
+    const selectModel = (modelSelection: ModelSelection) =>
+      sink.write({
+        events: [
+          {
+            id: EventId.make(`model:${id}:${(selections += 1)}`),
+            type: "thread.model-selection-updated",
+            threadId,
+            occurredAt: time.now(),
+            payload: { ...bot.thread, modelSelection },
+          },
+        ],
+      });
+    /** The models that the machine does not have. */
+    const lacks = new Set<string>();
     const sent = new Map<string, ThreadManagement.ThreadManagementSendInput>();
     const stopped: string[] = [];
     const threads = {
@@ -567,6 +627,9 @@ const openPair = Effect.fn("test.openPair")(function* (
               ],
             });
           }
+          if (command.type === "thread.model-selection.set") {
+            return yield* selectModel(command.modelSelection);
+          }
           return yield* Effect.die(`unexpected ${command.type}`);
         }),
     };
@@ -591,6 +654,7 @@ const openPair = Effect.fn("test.openPair")(function* (
         botFolder: Effect.succeedSome(bot.root),
         negotiate,
         ensureThread: Effect.void,
+        hasModel: ({ model }) => Effect.sync(() => !lacks.has(model)),
         startWaitingRun,
         autoStartMonitor: false,
       }).pipe(Effect.provideService(BotLease.BotLease, lease)),
@@ -646,6 +710,10 @@ const openPair = Effect.fn("test.openPair")(function* (
       failing,
       stopped,
       hasProcess,
+      lacks,
+      selectModel,
+      model: Effect.map(store.getThreadShell(threadId), (shell) => shell?.modelSelection),
+      converse,
       addRun,
       steer: (run: OrchestrationV2Run, text: string) =>
         sink.write({
@@ -1606,6 +1674,99 @@ it.live.each(["both", "b-to-a"] as const)(
       ]);
       expect([old.routines(), next.routines()]).toEqual([["newest: off"], ["newest: on"]]);
     }).pipe(Effect.provide(layerPair)),
+);
+
+it.live(
+  "the bot that takes over holds all that was said, and each message once after the return",
+  () =>
+    Effect.gen(function* () {
+      const { a: old, b: next, time, settle } = yield* openPair();
+      yield* old.converse("Ship RED", "RED shipped");
+      yield* old.converse("Count GREEN", "Three GREEN", {
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const scheduledTaskId = ScheduledTaskId.make("scheduled-task:routine");
+      yield* old.converse("Check WHITE", "WHITE is fine", {
+        createdBy: "user",
+        creationSource: "server",
+        scheduledTaskId,
+      });
+      const synced = [
+        "Check WHITE",
+        "Count GREEN",
+        "RED shipped",
+        "Ship RED",
+        "Three GREEN",
+        "WHITE is fine",
+      ];
+      yield* settle(1);
+      expect(yield* next.bot.texts).toEqual(synced);
+      const { turnItems } = yield* Context.get(
+        next.bot.context,
+        ProjectionStore.ProjectionStoreV2,
+      ).getThreadRecords(botThreadId(next.id), ["turnItems"], { turnItemTypes: ["user_message"] });
+      expect(
+        turnItems.flatMap((item) =>
+          item.type === "user_message" ? [[item.text, item.createdBy, item.scheduledTaskId]] : [],
+        ),
+      ).toEqual([
+        ["Ship RED", "user", undefined],
+        ["Count GREEN", "agent", undefined],
+        ["Check WHITE", "user", scheduledTaskId],
+      ]);
+
+      // The machine dies in the middle of a turn, after a heartbeat and before the next sync.
+      yield* old.converse("Ship BLACK", null);
+      yield* time.advance(15_000);
+      yield* old.check;
+      yield* Effect.forEach([old, next], (host) => host.setPluggedIn(false));
+      expect(yield* next.bot.texts).toEqual(synced);
+      yield* next.move(takeOver);
+      const all = [...synced, "Ship BLACK"].sort();
+      expect(yield* next.bot.texts).toEqual(all);
+      yield* Effect.forEach([old, next], (host) => host.setPluggedIn(true));
+      yield* settle(3);
+      expect([yield* old.bot.texts, yield* next.bot.texts]).toEqual([all, all]);
+
+      // An older build would store the words of a routine or an agent as the user's.
+      const forOlderPeer = yield* next.bot.replica.receive({
+        type: "compare",
+        from: old.id,
+        to: next.id,
+        known: [],
+        files: [],
+      });
+      expect(forOlderPeer.messages.map(({ text }) => text)).toEqual([
+        "Ship RED",
+        "RED shipped",
+        "Ship BLACK",
+      ]);
+    }).pipe(Effect.provide(layerPair)),
+);
+
+it.live("the bot keeps its model when it moves, or the machine tells that it lacks the model", () =>
+  Effect.gen(function* () {
+    const { a: main, b: backup, settle } = yield* openPair();
+    const wanted = { instanceId: ProviderInstanceId.make("codex"), model: "large" };
+    const used = yield* backup.model;
+    yield* main.selectModel(wanted);
+    yield* settle(1);
+    expect(yield* backup.model).toEqual(used);
+
+    backup.lacks.add(wanted.model);
+    yield* main.move(moveToBackup);
+    expect(yield* backup.model).toEqual(used);
+    expect((yield* backup.status).modelSubstitution).toEqual({ wanted, used });
+    yield* settle(1);
+    yield* backup.move(moveToBackup);
+    expect(yield* main.model).toEqual(wanted);
+
+    backup.lacks.clear();
+    yield* main.move(moveToBackup);
+    expect(yield* backup.model).toEqual(wanted);
+    expect((yield* backup.status).modelSubstitution).toBeUndefined();
+  }).pipe(Effect.provide(layerPair)),
 );
 
 it.live.each(["both", "a-to-b", "b-to-a"] as const)(
@@ -2932,9 +3093,12 @@ it.live(
         ["rotate it", undefined],
         ["go on", undefined],
       ]);
-      expect(ContextHandoffService.botPeerContext(itemsOnB, -1)).toContain(
-        "[Reply to the user's own message response_report: t3_thread_read({",
-      );
+      expect(
+        formatBotPeerRows(
+          botThreadId(b.environmentId),
+          itemsOnB.filter((item) => item.type === "user_message"),
+        ),
+      ).toContain("[Reply to the user's own message response_report: t3_thread_read({");
 
       // Both B (new primary) and isolated A write to WAL SQLite while partitioned (split-brain divergence).
       yield* hostB.say(1, "standby took over work");
