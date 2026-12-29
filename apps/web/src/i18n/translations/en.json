@@ -12713,7 +12713,6 @@
   "52bf388a5df5047a": "Answer later",
   "8e5bb43486ab1410": "Keeps the question open and leaves it out of the next send.",
   "139f34bb3f9e15b5": "Ignore",
-  "aba8030c02186991": "Takes the question off the list without an answer. The bot gets no message.",
   "3f9c28ecc23f5356": "Decline",
   "baaf596984f85faf": "Declines what the bot suggests and closes the question.",
   "32519a1f2df22ba6": "Declined",

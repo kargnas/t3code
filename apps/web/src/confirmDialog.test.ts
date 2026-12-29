@@ -28,6 +28,8 @@ describe("confirm dialog coordinator", () => {
       requestConfirmDialog("Delete the project?", { initialFocus: "confirm" }),
     );
     const second = requireConfirmation(requestConfirmDialog("Delete the worktree too?"));
+    const repeated = requireConfirmation(requestConfirmDialog("Delete the project?"));
+    await expect(repeated).resolves.toBe(false);
 
     const firstQuestion = main.read();
     main.respond(firstQuestion, false);
