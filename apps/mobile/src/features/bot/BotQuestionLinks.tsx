@@ -81,6 +81,9 @@ export function useBotQuestionTextParts(text: string, environmentId: Environment
   return splitTextLinks(useMessageThreadLinkLabels(text, environmentId));
 }
 
+export const botQuestionPlainText = (parts: ReturnType<typeof splitTextLinks>) =>
+  parts.map(({ source, link }) => link?.label ?? source).join("");
+
 /** A nested text's own underline replaces the line through the text around it. */
 const STRUCK_LINK_STYLE = { textDecorationLine: "underline line-through" } as const;
 
@@ -88,9 +91,12 @@ export function BotQuestionInlineText(props: {
   readonly text: string;
   readonly links: BotQuestionLinks;
   readonly struck?: boolean;
+  readonly folded?: boolean;
 }) {
   const { environmentId, open } = props.links;
-  return useBotQuestionTextParts(props.text, environmentId).map(({ source, link }, index) =>
+  const parts = useBotQuestionTextParts(props.text, environmentId);
+  if (props.folded) return botQuestionPlainText(parts).replace(/\s+/g, " ");
+  return parts.map(({ source, link }, index) =>
     link === null ? (
       source
     ) : (

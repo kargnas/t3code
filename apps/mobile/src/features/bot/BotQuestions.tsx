@@ -6,13 +6,15 @@ import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
   botListRevision,
+  botQuestionAnswer,
   botQuestionAnswers,
   botQuestionAnswersSendingAtom,
-  botQuestionDismissal,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionIgnoreErrorText,
   botQuestionKey,
+  botQuestionOutcome,
+  botQuestionOutcomeText,
   botQuestionRows,
   botQuestionsByMessage,
   botQuestionsWaiting,
@@ -27,6 +29,7 @@ import {
   type BotQuestionDraft,
   type BotQuestionDrafts,
   type BotQuestionIgnoreFailure,
+  type BotQuestionOutcome,
 } from "@t3tools/client-runtime/state/bot-work";
 import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -41,8 +44,9 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { memo, use, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Keyboard, Pressable, View } from "react-native";
+import { memo, use, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Keyboard, Pressable, View, type TextInputInstance, type ViewInstance } from "react-native";
+import Animated, { Easing, LinearTransition, ReduceMotion } from "react-native-reanimated";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -67,13 +71,20 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
 import { KeptScreenContext } from "../layout/useKeptScreen";
+import { THREAD_DISCLOSURE_TRANSITION_MS } from "../threads/thread-work-log";
 import {
   BotQuestionInlineText,
+  botQuestionPlainText,
   useBotQuestionLinks,
   useBotQuestionTextParts,
   type BotQuestionLinks,
 } from "./BotQuestionLinks";
-import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
+import {
+  BotQuestionsUnderRowContext,
+  focusedByRepeatedPress,
+  KeepBotQuestionInPlaceContext,
+  pressMovedRows,
+} from "./BotQuestionsUnderRow";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { MessageId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -88,11 +99,22 @@ const EMPTY_THREAD_HISTORY_ATOM = Atom.make<EnvironmentThreadState["history"]>(
   EMPTY_ENVIRONMENT_THREAD_STATE.history,
 ).pipe(Atom.withLabel("mobile-bot-questions-history:empty"));
 
-const QUESTION_ICON = {
+const QUESTION_ICON: Readonly<
+  Record<BotQuestionOutcome["kind"] | "open", readonly [AppSymbolName, string]>
+> = {
   open: ["questionmark.circle.fill", "accent-adaptive-amber-700-300"],
+  picked: ["checkmark", "accent-icon-muted"],
+  later: ["pause", "accent-icon-subtle"],
   sent: ["clock", "accent-adaptive-sky-600-400"],
-  skipped: ["circle", "accent-icon-subtle"],
-} as const;
+  answered: ["checkmark.circle.fill", "accent-adaptive-emerald-600-400"],
+  declined: ["slash.circle", "accent-icon-subtle"],
+  ignored: ["eye.slash", "accent-icon-subtle"],
+  cancelled: ["slash.circle", "accent-icon-subtle"],
+};
+
+const CARD_LAYOUT = LinearTransition.duration(THREAD_DISCLOSURE_TRANSITION_MS)
+  .easing(Easing.out(Easing.cubic))
+  .reduceMotion(ReduceMotion.System);
 
 /** The bot writes its folder's files in its runs, so they are read again when one of them ends. */
 export function useBotFolderFile(
@@ -239,7 +261,7 @@ export function useBotQuestionAnswers(input: {
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [sendingHere, setSendingHere] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const { visible, open, sent } = botQuestionRows(shown, sentDrafts);
+  const { open, sent } = botQuestionRows(shown, sentDrafts);
 
   const unlock = (keys: ReadonlyArray<string>) =>
     setDrafts((current) => withoutBotAnswersSent(current, keys));
@@ -268,7 +290,6 @@ export function useBotQuestionAnswers(input: {
   return {
     environmentId,
     open,
-    visible,
     sent,
     sending,
     sendingHere,
@@ -281,7 +302,7 @@ export function useBotQuestionAnswers(input: {
     send: () => send(botQuestionAnswers(open, registry.get(botQuestionDraftsAtom(environmentId)))),
     decline: (question: BotQuestion) => send([{ question, declined: true }]),
     canIgnore,
-    ignore: (question: BotQuestion) =>
+    ignore: (question: BotQuestion, onConfirmed: () => void) =>
       void Dialog.confirm({
         title: gt`Ignore question #${{ id: botQuestionKey(question) }}?`,
         message: gt`It leaves the question list without an answer, and the bot gets no message. Nothing is approved or declined.`,
@@ -289,6 +310,7 @@ export function useBotQuestionAnswers(input: {
         dismissOnClickOutside: false,
         onConfirm: () => {
           Keyboard.dismiss();
+          onConfirmed();
           void botQuestionIgnore.ignore(registry, environmentId, question);
         },
       }),
@@ -318,34 +340,39 @@ function QuestionCard(props: {
   const botShell = useQuietThreadShell(botRef);
   const answers = useBotQuestionAnswers({ botRef, botShell, pending, shown: questions });
   const links = useBotQuestionLinks(botRef);
-  if (answers.visible.length === 0) return null;
+  const keepInPlace = use(KeepBotQuestionInPlaceContext);
+  const [animates, setAnimates] = useState(true);
+  const layout = animates ? CARD_LAYOUT : undefined;
 
   return (
-    <View className="mb-4 rounded-[20px] border border-border bg-card-alt">
-      {answers.visible.map((question, index) => (
-        <View
+    <Animated.View layout={layout} className="mb-4 rounded-[20px] border border-border bg-card-alt">
+      {questions.map((question, index) => (
+        <Animated.View
           key={botQuestionKey(question)}
-          className={cn("px-3.5", index > 0 && "border-t border-border-subtle")}
+          layout={layout}
+          className={cn("overflow-hidden px-3.5", index > 0 && "border-t border-border-subtle")}
         >
-          {question.status === "pending" ? (
-            <PendingBotQuestionRow question={question} answers={answers} links={links} inline />
-          ) : (
-            <ClosedBotQuestionRow question={question} links={links} inline />
-          )}
-        </View>
+          <BotQuestionRow
+            question={question}
+            answers={answers}
+            links={links}
+            keepInPlace={(row, opens) => setAnimates(keepInPlace(row, opens))}
+            inline
+          />
+        </Animated.View>
       ))}
       {answers.open.length === 0 ? null : (
-        <View className="gap-2 border-t border-border-subtle px-3.5 py-3">
+        <Animated.View layout={layout} className="gap-2 border-t border-border-subtle px-3.5 py-3">
           {answers.failure === null ? null : (
             <Text textRole="label" className="text-danger-foreground">
               {answers.failure}
             </Text>
           )}
           <SendBotAnswersButton answers={answers} />
-        </View>
+        </Animated.View>
       )}
       {links.preview}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -422,31 +449,6 @@ export function SendBotAnswersButton(props: { readonly answers: BotQuestionAnswe
   );
 }
 
-/** The bot's number for a question, which its messages cite (`#12`). */
-function QuestionText(props: {
-  readonly question: BotQuestion;
-  readonly links: BotQuestionLinks;
-  readonly className?: string;
-  readonly cancelled?: boolean;
-  readonly numberOfLines?: number;
-}) {
-  return (
-    <Text
-      numberOfLines={props.numberOfLines}
-      className={cn(props.className, props.cancelled && "line-through")}
-    >
-      <Text className={cn("tabular-nums text-foreground-muted", props.cancelled && "line-through")}>
-        {`#${botQuestionKey(props.question)} `}
-      </Text>
-      <BotQuestionInlineText
-        text={props.question.text}
-        links={props.links}
-        struck={props.cancelled ?? false}
-      />
-    </Text>
-  );
-}
-
 function QuestionOption(props: {
   readonly option: string;
   readonly links: BotQuestionLinks;
@@ -462,7 +464,7 @@ function QuestionOption(props: {
   const optionLinks = parts.flatMap(({ link }) => (link === null ? [] : [link]));
   return (
     <ListChoiceRow
-      label={parts.map(({ source, link }) => link?.label ?? source).join("")}
+      label={botQuestionPlainText(parts)}
       labelContent={<BotQuestionInlineText text={option} links={links} />}
       selected={props.selected}
       separated={props.separated}
@@ -488,117 +490,184 @@ function QuestionOption(props: {
   );
 }
 
+let typedInto: TextInputInstance | null = null;
+const setTypedInto = (input: TextInputInstance | null) => {
+  typedInto = input;
+};
+
 /** Apart from its row, so that a typed key draws only the input again and none of the options. */
 function OwnAnswerInput(props: {
   readonly question: BotQuestion;
   readonly answers: BotQuestionAnswers;
+  readonly onDecide: () => void;
 }) {
   const { question, answers } = props;
   const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const inputRef = useRef<TextInputInstance>(null);
+  const edited = useRef(false);
   const key = botQuestionKey(question);
-  const custom = useAtomValue(
-    botQuestionDraftsAtom(answers.environmentId),
-    (drafts) => drafts.get(key)?.custom ?? "",
-  );
+  const draftsAtom = botQuestionDraftsAtom(answers.environmentId);
+  const custom = useAtomValue(draftsAtom, (drafts) => drafts.get(key)?.custom ?? "");
   return (
     <AppTextInput
+      ref={inputRef}
       value={custom}
       editable={!answers.disabled}
       placeholder={gt`Your own answer`}
       accessibilityLabel={gt`Your own answer`}
-      onChangeText={(text) => answers.editDraft(question, { custom: text })}
+      onFocus={() => {
+        if (focusedByRepeatedPress()) inputRef.current?.blur();
+        else setTypedInto(inputRef.current);
+      }}
+      onChangeText={(text) => {
+        edited.current = true;
+        answers.editDraft(question, { custom: text });
+      }}
+      // Also called when the question is skipped, sent or closed, with nothing left to decide then.
+      onBlur={() => {
+        setTypedInto(null);
+        const answer = botQuestionAnswer(question, registry.get(draftsAtom).get(key));
+        if (edited.current && answer !== null) props.onDecide();
+        edited.current = false;
+      }}
     />
   );
 }
 
-export function PendingBotQuestionRow(props: {
+export function BotQuestionRow(props: {
   readonly question: BotQuestion;
   readonly answers: BotQuestionAnswers;
   readonly links: BotQuestionLinks;
+  readonly keepInPlace: (row: ViewInstance, opens: boolean) => void;
   readonly inline?: boolean;
   readonly messageLink?: BotQuestionMessageLink;
 }) {
   const { question, answers, links } = props;
   const gt = useGT();
+  const messages = useMessages();
+  const rowRef = useRef<ViewInstance>(null);
   const key = botQuestionKey(question);
   const draft = useAtomValue(botQuestionDraftsAtom(answers.environmentId), (drafts) =>
     drafts.get(key),
   );
+  const outcome = botQuestionOutcome(question, draft);
+  const [openedAs, setOpenedAs] = useState<BotQuestionOutcome["kind"] | null>(null);
+  const kind = outcome?.kind ?? "open";
+  const open = outcome === null || openedAs === outcome.kind;
+  const editable = kind === "open" || kind === "picked";
+  const struck = kind === "declined" || kind === "ignored" || kind === "cancelled";
+  const plainText = botQuestionPlainText(
+    useBotQuestionTextParts(question.text, links.environmentId),
+  );
   const { disabled } = answers;
-  const onChange = (change: BotQuestionDraft) => answers.editDraft(question, change);
   const picked = draft?.custom?.trim() ? null : (draft?.choice ?? null);
-  const sentAnswer = draft?.sent;
-  const ignoreFailure = draft?.ignoreFailure;
-  const state = sentAnswer !== undefined ? "sent" : draft?.skipped ? "skipped" : "open";
-  const [icon, tint] = QUESTION_ICON[state];
+  const [icon, tint] = QUESTION_ICON[kind];
+
+  const move = (opens: boolean) => {
+    pressMovedRows();
+    if (rowRef.current !== null) props.keepInPlace(rowRef.current, opens);
+  };
+  const toggle = () => {
+    move(!open);
+    setOpenedAs(open || outcome === null ? null : outcome.kind);
+  };
+  const decide = (change: BotQuestionDraft) => {
+    typedInto?.blur();
+    move(false);
+    setOpenedAs(null);
+    answers.editDraft(question, change);
+  };
+  const stayOpen = () => {
+    move(true);
+    setOpenedAs(draft?.decided ? "picked" : null);
+  };
 
   return (
-    <View className="flex-row gap-3 py-3">
+    <View ref={rowRef} className="flex-row gap-3 py-3">
       <View className="h-5 justify-center">
         <SymbolView name={icon} size={16} tintColorClassName={tint} />
       </View>
       <View className="min-w-0 flex-1 gap-2">
         <View className="flex-row items-start gap-2">
-          <QuestionText
-            question={question}
-            links={links}
-            className={cn(
-              "min-w-0 flex-1 text-sm",
-              state === "open" ? "text-foreground" : "text-foreground-muted",
+          <Pressable
+            accessible={false}
+            focusable={false}
+            disabled={outcome === null}
+            onPress={toggle}
+            className="min-w-0 flex-1 gap-1"
+          >
+            <Text
+              numberOfLines={open ? undefined : 1}
+              className={cn(
+                "text-sm",
+                outcome === null ? "text-foreground" : "text-foreground-muted",
+                struck && "line-through",
+              )}
+            >
+              {/* The bot's number for a question, which its messages cite. */}
+              <Text className={cn("tabular-nums text-foreground-muted", struck && "line-through")}>
+                {`#${key} `}
+              </Text>
+              <BotQuestionInlineText
+                text={question.text}
+                links={links}
+                struck={struck}
+                folded={!open}
+              />
+            </Text>
+            {outcome === null ? null : (
+              <View className="flex-row items-start justify-between gap-2">
+                <Text
+                  textRole="label"
+                  numberOfLines={open ? undefined : 1}
+                  className="min-w-0 flex-1 text-foreground-muted"
+                >
+                  <BotQuestionInlineText
+                    text={botQuestionOutcomeText(outcome, messages)}
+                    links={links}
+                    folded={!open}
+                  />
+                </Text>
+                {open && question.status !== "pending" ? (
+                  <Text textRole="label" className="shrink-0 tabular-nums text-foreground-muted">
+                    <RelativeTime timestamp={question.resolvedAt ?? question.askedAt} />
+                  </Text>
+                ) : null}
+              </View>
             )}
-          />
+          </Pressable>
           {props.messageLink === undefined ? null : (
             <ShowMessageButton
               locating={props.messageLink.locating}
               onPress={props.messageLink.onShowMessage}
             />
           )}
-          {answers.canIgnore && state !== "sent" ? (
+          {answers.canIgnore && open && (editable || kind === "later") ? (
             <QuestionIconButton
               icon="xmark"
               label={gt`Ignore question #${{ id: key }}`}
               hint={gt`Takes the question off the list without an answer. The bot gets no message.`}
               disabled={disabled}
-              onPress={() => answers.ignore(question)}
+              onPress={() => answers.ignore(question, () => move(false))}
             />
           ) : null}
+          {outcome === null ? null : (
+            <QuestionIconButton
+              icon={open ? "chevron.down" : "chevron.right"}
+              label={`#${key} ${plainText}`}
+              expanded={open}
+              onPress={toggle}
+            />
+          )}
         </View>
         {props.messageLink?.missing ? <MessageMissing /> : null}
-        {question.reason === null ? null : (
+        {!open || question.reason === null ? null : (
           <Text textRole="label" className="text-foreground-muted">
             <BotQuestionInlineText text={question.reason} links={links} />
           </Text>
         )}
-        {state === "sent" ? (
-          <>
-            <Text textRole="label" className="text-foreground-muted">
-              <BotQuestionInlineText
-                text={gt`Sent “${{ answer: sentAnswer }}”, waiting for the bot to record it`}
-                links={links}
-              />
-            </Text>
-            <Button
-              tone="text"
-              size="compact"
-              label={gt`Answer again`}
-              disabled={disabled}
-              onPress={() => answers.unlock([key])}
-            />
-          </>
-        ) : state === "skipped" ? (
-          <>
-            <Text textRole="label" className="text-foreground-muted">
-              {gt`Left out of the next send`}
-            </Text>
-            <Button
-              tone="text"
-              size="compact"
-              label={gt`Put back`}
-              disabled={disabled}
-              onPress={() => onChange({ skipped: false })}
-            />
-          </>
-        ) : (
+        {!open ? null : editable ? (
           <>
             {question.options.length > 0 ? (
               <View
@@ -616,12 +685,16 @@ export function PendingBotQuestionRow(props: {
                     selected={option === picked}
                     separated={index > 0}
                     disabled={disabled}
-                    onPress={() => onChange({ choice: option, custom: "" })}
+                    onPress={() => decide({ choice: option, custom: "", decided: true })}
                   />
                 ))}
               </View>
             ) : null}
-            <OwnAnswerInput question={question} answers={answers} />
+            <OwnAnswerInput
+              question={question}
+              answers={answers}
+              onDecide={() => decide({ decided: true })}
+            />
             <View className="flex-row flex-wrap items-center justify-end gap-y-1">
               <Text textRole="label" className="mr-auto tabular-nums text-foreground-muted">
                 <RelativeTime timestamp={question.askedAt} />
@@ -631,7 +704,7 @@ export function PendingBotQuestionRow(props: {
                 label={gt`Answer later`}
                 accessibilityHint={gt`Keeps the question open and leaves it out of the next send.`}
                 disabled={disabled}
-                onPress={() => onChange({ skipped: true })}
+                onPress={() => decide({ skipped: true })}
               />
               <RowButton
                 tone="text"
@@ -639,12 +712,58 @@ export function PendingBotQuestionRow(props: {
                 accessibilityLabel={gt`Decline question #${{ id: key }}`}
                 accessibilityHint={gt`Declines what the bot suggests and closes the question.`}
                 disabled={disabled}
-                onPress={() => void answers.decline(question)}
+                onPress={() => {
+                  move(false);
+                  void answers.decline(question);
+                }}
               />
             </View>
           </>
+        ) : (
+          <>
+            {question.options.map((option) => (
+              <View key={option} className="flex-row gap-2">
+                <Text
+                  accessible={false}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
+                  className="text-sm text-foreground-muted"
+                >
+                  •
+                </Text>
+                <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
+                  <BotQuestionInlineText text={option} links={links} />
+                </Text>
+              </View>
+            ))}
+            {kind === "sent" ? (
+              <RowButton
+                tone="text"
+                size="compact"
+                label={gt`Answer again`}
+                disabled={disabled}
+                onPress={() => {
+                  stayOpen();
+                  answers.unlock([key]);
+                }}
+              />
+            ) : kind === "later" ? (
+              <RowButton
+                tone="text"
+                size="compact"
+                label={gt`Put back`}
+                disabled={disabled}
+                onPress={() => {
+                  stayOpen();
+                  answers.editDraft(question, { skipped: false });
+                }}
+              />
+            ) : null}
+          </>
         )}
-        {ignoreFailure === undefined ? null : <IgnoreError failure={ignoreFailure} />}
+        {question.status !== "pending" || draft?.ignoreFailure === undefined ? null : (
+          <IgnoreError failure={draft.ignoreFailure} />
+        )}
       </View>
     </View>
   );
@@ -673,77 +792,6 @@ function IgnoreError({ failure }: { readonly failure: BotQuestionIgnoreFailure }
   );
 }
 
-export function ClosedBotQuestionRow(props: {
-  readonly question: BotQuestion;
-  readonly links: BotQuestionLinks;
-  readonly inline?: boolean;
-  readonly messageLink?: BotQuestionMessageLink;
-}) {
-  const { question, links } = props;
-  const gt = useGT();
-  const cancelled = question.status === "cancelled";
-  const dismissal = botQuestionDismissal(question);
-
-  return (
-    <View className="flex-row gap-3 py-3">
-      <View className="h-5 justify-center">
-        <SymbolView
-          name={
-            dismissal === "ignored"
-              ? "eye.slash"
-              : cancelled
-                ? "slash.circle"
-                : "checkmark.circle.fill"
-          }
-          size={16}
-          tintColorClassName={cancelled ? "accent-icon-subtle" : "accent-adaptive-emerald-600-400"}
-        />
-      </View>
-      <View className="min-w-0 flex-1 gap-1">
-        <View className="flex-row items-start gap-2">
-          <QuestionText
-            question={question}
-            links={links}
-            cancelled={cancelled}
-            numberOfLines={props.inline ? undefined : 4}
-            className="min-w-0 flex-1 text-sm text-foreground-muted"
-          />
-          {props.messageLink === undefined ? null : (
-            <ShowMessageButton
-              locating={props.messageLink.locating}
-              onPress={props.messageLink.onShowMessage}
-            />
-          )}
-        </View>
-        {props.messageLink?.missing ? <MessageMissing /> : null}
-        <View className="flex-row items-start justify-between gap-2">
-          <Text textRole="label" className="min-w-0 flex-1 text-foreground-muted">
-            <BotQuestionInlineText
-              text={
-                dismissal === "declined"
-                  ? gt({ context: "the user declined a bot question" })`Declined`
-                  : dismissal === "ignored"
-                    ? gt({ context: "the user ignored a bot question" })`Ignored`
-                    : cancelled
-                      ? question.closeReason === null
-                        ? gt`Cancelled`
-                        : gt`Cancelled: ${{ reason: question.closeReason }}`
-                      : question.answer === null
-                        ? gt`Answered`
-                        : gt`Answer: ${{ answer: question.answer }}`
-              }
-              links={links}
-            />
-          </Text>
-          <Text textRole="label" className="shrink-0 tabular-nums text-foreground-muted">
-            <RelativeTime timestamp={question.resolvedAt ?? question.askedAt} />
-          </Text>
-        </View>
-      </View>
-    </View>
-  );
-}
-
 /** Scrolls the bot's conversation to the message the question came from. */
 function ShowMessageButton(props: { readonly locating: boolean; readonly onPress: () => void }) {
   const gt = useGT();
@@ -765,6 +813,7 @@ function QuestionIconButton(props: {
   readonly icon: AppSymbolName;
   readonly label: string;
   readonly hint?: string;
+  readonly expanded?: boolean;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
@@ -773,6 +822,7 @@ function QuestionIconButton(props: {
       accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityHint={props.hint}
+      accessibilityState={{ expanded: props.expanded }}
       disabled={props.disabled}
       onPress={props.onPress}
       className="-my-4.5 -mr-3 size-14 items-center justify-center rounded-full active:opacity-60 disabled:opacity-50"

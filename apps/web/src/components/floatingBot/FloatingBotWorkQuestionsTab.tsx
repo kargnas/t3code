@@ -11,8 +11,7 @@ import { useState } from "react";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import {
-  ClosedQuestionRow,
-  PendingQuestionRow,
+  BotQuestionRow,
   SendAnswersButton,
   useBotQuestionAnswers,
   type useBotQuestions,
@@ -92,7 +91,7 @@ export function FloatingBotWorkQuestionsTab({
                 const key = botQuestionKey(question);
                 return (
                   <div key={key} className="flex flex-col">
-                    <PendingQuestionRow
+                    <BotQuestionRow
                       botRef={botRef}
                       question={question}
                       answers={answers}
@@ -119,7 +118,7 @@ export function FloatingBotWorkQuestionsTab({
                 const key = botQuestionKey(question);
                 return (
                   <div key={key} className="flex flex-col">
-                    <PendingQuestionRow
+                    <BotQuestionRow
                       botRef={botRef}
                       question={question}
                       answers={answers}
@@ -153,9 +152,10 @@ export function FloatingBotWorkQuestionsTab({
                     const key = botQuestionKey(question);
                     return (
                       <div key={key} className="flex flex-col">
-                        <ClosedQuestionRow
+                        <BotQuestionRow
                           botRef={botRef}
                           question={question}
+                          answers={answers}
                           compact
                           messageLink={messageLinkOf(question)}
                         />
@@ -191,7 +191,7 @@ export function FloatingBotWorkQuestionsTab({
           <FloatingBotWorkNote>
             {gt`The question list has a format this version cannot read.`}
           </FloatingBotWorkNote>
-        ) : answers.visible.length + closed.length === 0 ? (
+        ) : answers.open.length + answers.sent.length + closed.length === 0 ? (
           <FloatingBotWorkNote>{gt`The bot has no questions for you.`}</FloatingBotWorkNote>
         ) : null}
       </div>
