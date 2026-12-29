@@ -32,7 +32,7 @@ On **mobile**, answer a question right under the message that prompted it. [Repl
 The **Tokens** tab splits usage across the conversation, routines and delegated tasks. Filter by machine to see where the work ran.
 
 <p align="center">
-  <img src="./docs/fork-readme/mobile-bot.webp" width="316" alt="iPhone bot conversation with a trail recommendation and an inline answer card" />
+  <img src="./docs/fork-readme/mobile-bot.webp" width="316" alt="Android bot conversation with a trail recommendation and an inline answer card, with an ✕ to ignore the question" />
   <img src="./docs/fork-readme/tokens.webp" width="322" alt="Floating window’s Tokens tab showing sample hourly usage, estimated cost and filters for two machines" />
 </p>
 
