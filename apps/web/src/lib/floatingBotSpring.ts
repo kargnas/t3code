@@ -96,7 +96,12 @@ export function resolveFloatingBotWorkLayout(
  * rest nothing crosses an edge, so the fade sits outside it instead (`bleed`), where it only
  * softens the shadows of the nearest bubbles rather than cutting them at the edge.
  */
-const FLOATING_BOT_FEED_FADE = { top: 28, bottom: 16, bleedTop: 14, bleedBottom: 22 } as const;
+export const FLOATING_BOT_FEED_FADE = {
+  top: 28,
+  bottom: 16,
+  bleedTop: 14,
+  bleedBottom: 22,
+} as const;
 /**
  * How far a bubble's glass reaches past the mask's outer stops, where the mask hides it. More than
  * a corner radius, so the cut and its corners never show. Left uncut, a tall bubble's glass runs up

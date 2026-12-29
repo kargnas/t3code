@@ -899,6 +899,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
+  const holdQuestionPlace = useStableCallback((rowId: string, opens: boolean) => {
+    if (opens) preserveDisclosurePosition(rowId, true);
+    return TIMELINE_MINIMAP_TARGET_OFFSET;
+  });
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
     readonly identity: string;
     readonly target: TimelineRowTarget;
@@ -1859,6 +1863,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   ? item.projectedItem?.item.id
                   : undefined
             }
+            rowId={item.id}
+            holdPlace={holdQuestionPlace}
           />
         </div>
       </div>

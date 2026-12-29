@@ -5,8 +5,27 @@ export const BotQuestionsUnderRowContext = createContext<((itemId: string) => Re
   null,
 );
 
+/**
+ * Called before a question folds or opens. The conversation around it stops following its end for
+ * one that opens, and returns the height of what covers its top edge.
+ */
+export const BotQuestionPlaceContext = createContext<((opens: boolean) => number) | null>(null);
+
 /** The bot's questions under the timeline row that shows the turn item `itemId`. */
-export function BotQuestionsUnderRow({ itemId }: { readonly itemId: string | undefined }) {
+export function BotQuestionsUnderRow({
+  itemId,
+  rowId,
+  holdPlace,
+}: {
+  readonly itemId: string | undefined;
+  readonly rowId: string;
+  readonly holdPlace: (rowId: string, opens: boolean) => number;
+}) {
   const render = use(BotQuestionsUnderRowContext);
-  return render === null || itemId === undefined ? null : render(itemId);
+  const questions = render === null || itemId === undefined ? null : render(itemId);
+  return questions === null ? null : (
+    <BotQuestionPlaceContext value={(opens) => holdPlace(rowId, opens)}>
+      {questions}
+    </BotQuestionPlaceContext>
+  );
 }
