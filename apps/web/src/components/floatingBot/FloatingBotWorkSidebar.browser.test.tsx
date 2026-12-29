@@ -1137,7 +1137,11 @@ it("takes a question off the list after asking, without a message, and brings it
 
   const dialog = page.getByRole("alertdialog", { name: "Ignore question #1?" });
   const pressIgnore = async (answer: "Cancel" | "Confirm") => {
-    await userEvent.click(screen.getByRole("button", { name: "Ignore", exact: true }));
+    const ignore = screen
+      .getByRole("button", { name: "Ignore", exact: true })
+      .element() as HTMLElement;
+    await userEvent.click(ignore);
+    ignore.click();
     expect(fixture.startTurnSpy).not.toHaveBeenCalled();
     await expect.element(dialog.getByText(/the bot gets no message/)).toBeVisible();
     await userEvent.click(dialog.getByRole("button", { name: answer }));

@@ -59,6 +59,7 @@ import {
 } from "react";
 
 import { jumpToBotMessage } from "../../botMessageJump";
+import { isConfirmDialogActive } from "../../confirmDialog";
 import { cn, newMessageId } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -257,6 +258,8 @@ export function useBotQuestionAnswers(input: {
     decline: (question: BotQuestion) => send([{ question, declined: true }]),
     canIgnore,
     ignore: async (question: BotQuestion) => {
+      // The floating bot asks in its other window, so a quick second press can still land here.
+      if (isConfirmDialogActive()) return;
       const confirmed = await ensureLocalApi().dialogs.confirm(
         [
           gt`Ignore question #${{ id: botQuestionKey(question) }}?`,
