@@ -54,6 +54,8 @@ function createConfirmDialogQueue() {
     },
     request(message: string, options?: ConfirmDialogRequestOptions) {
       if (listeners.size === 0) return undefined;
+      const alreadyAsked = pending.some((asked) => asked.message === message);
+      if (alreadyAsked) return Promise.resolve(false);
       return new Promise<boolean>((resolve) => {
         pending.push({
           message,

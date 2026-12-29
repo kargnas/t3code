@@ -59,7 +59,6 @@ import {
 } from "react";
 
 import { jumpToBotMessage } from "../../botMessageJump";
-import { isConfirmDialogActive } from "../../confirmDialog";
 import { cn, newMessageId } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -258,8 +257,6 @@ export function useBotQuestionAnswers(input: {
     decline: (question: BotQuestion) => send([{ question, declined: true }]),
     canIgnore,
     ignore: async (question: BotQuestion) => {
-      // The floating bot asks in its other window, so a quick second press can still land here.
-      if (isConfirmDialogActive()) return;
       const confirmed = await ensureLocalApi().dialogs.confirm(
         [
           gt`Ignore question #${{ id: botQuestionKey(question) }}?`,
@@ -476,37 +473,6 @@ function ShowMessageButton({ link }: { readonly link: QuestionMessageLink }) {
   );
 }
 
-/** Takes the question off the list, once the user has confirmed it. */
-function IgnoreButton({
-  questionTextId,
-  disabled,
-  onClick,
-}: {
-  readonly questionTextId: string;
-  readonly disabled: boolean;
-  readonly onClick: () => void;
-}) {
-  const gt = useGT();
-  const label = gt({ context: "ignore a bot question" })`Ignore`;
-  return (
-    <SharedTooltipTrigger
-      label={label}
-      render={
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={label}
-          aria-describedby={questionTextId}
-          disabled={disabled}
-          onClick={onClick}
-        />
-      }
-    >
-      <XIcon />
-    </SharedTooltipTrigger>
-  );
-}
-
 /** One way to set a question aside, with a tooltip that tells it from the other. */
 function QuestionAction({
   label,
@@ -664,14 +630,29 @@ export function PendingQuestionRow({
           >
             <QuestionText question={question} botRef={botRef} />
           </span>
-          <span className={cn("flex shrink-0 items-center gap-1 empty:hidden", line)}>
+          <span
+            className={cn(
+              "flex shrink-0 items-center gap-1 empty:hidden pointer-coarse:gap-5",
+              line,
+            )}
+          >
             {messageLink === undefined ? null : <ShowMessageButton link={messageLink} />}
             {answers.canIgnore && state !== "sent" ? (
-              <IgnoreButton
-                questionTextId={textId}
-                disabled={disabled}
-                onClick={() => void answers.ignore(question)}
-              />
+              <SharedTooltipTrigger
+                label={gt({ context: "ignore a bot question" })`Ignore`}
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt({ context: "ignore a bot question" })`Ignore`}
+                    aria-describedby={textId}
+                    disabled={disabled}
+                    onClick={() => void answers.ignore(question)}
+                  />
+                }
+              >
+                <XIcon />
+              </SharedTooltipTrigger>
             ) : null}
           </span>
         </span>
