@@ -1208,6 +1208,15 @@ function FloatingBotAirFloatShell({
     };
 
     rafIdRef.current = animationWindow.requestAnimationFrame(step);
+    // While an animation such as the working dots runs in the conversation's window, its compositor ends
+    // each refresh before the step of that refresh is in, and draws only every second step. For a page
+    // that has asked for a frame it waits.
+    const keepFramesComing = () => {
+      if (rafIdRef.current !== null) ownerWindow.requestAnimationFrame(keepFramesComing);
+    };
+    if (animationWindow !== ownerWindow && ownerWindow.document.getAnimations().length > 0) {
+      keepFramesComing();
+    }
   });
 
   const scheduleGeometrySync = useStableCallback(() => {

@@ -22,6 +22,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { flushSync } from "react-dom";
 
 import {
   closeBotPane,
@@ -204,18 +205,32 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
     } else if (container !== null) {
       releaseTooltipWithin?.(container);
     }
-    // Each takes less than a refresh of the screen. The compositor waits for a page that takes longer,
-    // and the motion misses a frame.
+    // The compositor waits for a frame of the page, and the motion misses one that takes long. So each
+    // step has a frame of its own, and what is laid out in the step leaves that frame the painting.
+    const laidOut = (step: () => void) =>
+      besideSidebar
+        ? () => {
+            flushSync(step);
+            document.body.getBoundingClientRect();
+          }
+        : step;
     const steps = opening
       ? [
-          () => {
+          laidOut(() => {
             if (useBotPaneStore.getState().page === "free") setPageUnderBotPane("behind");
-          },
-          () => setPresence("shown"),
+          }),
+          laidOut(() => setPresence("shown")),
           () => setInUse(true),
-          () => setChatInFront("pane"),
+          laidOut(() => setChatInFront("pane")),
         ]
-      : [() => setChatInFront("page"), () => setPageUnderBotPane("free"), () => setInUse(false)];
+      : [
+          laidOut(() => setChatInFront("page")),
+          laidOut(() => {
+            if (useBotPaneStore.getState().page === "covered") setPageUnderBotPane("behind");
+          }),
+          laidOut(() => setPageUnderBotPane("free")),
+          () => setInUse(false),
+        ];
     // Not in the frame after the press, which can be drawn late in its refresh.
     if (besideSidebar) return afterPaint(() => undefined, ...steps);
     for (const step of steps) step();
