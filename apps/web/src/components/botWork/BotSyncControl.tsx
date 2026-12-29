@@ -3,6 +3,7 @@ import {
   BOT_SYNC_INELIGIBLE_NO_BOT,
   BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE,
   BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION,
+  botModelSubstitutionMessage,
   botSyncAgeSeconds,
   botSyncSkippedFileMessage,
   deriveBotSyncPresentation,
@@ -113,6 +114,7 @@ function BadgeIcon({
   switch (kind) {
     case "off":
     case "no-main-machine":
+    case "different-model":
     case "stale":
     case "error":
       return <AlertTriangleIcon aria-hidden />;
@@ -200,6 +202,8 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
         return gt`Sync off`;
       case "no-main-machine":
         return gt`No main machine`;
+      case "different-model":
+        return gt`Different model`;
       case "peer-offline":
         return status.role === "standby" ? gt`Bot machine offline` : gt`Backup offline`;
       case "error":
@@ -366,6 +370,13 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
               {triggerLabel}
             </Badge>
           </div>
+
+          {status.modelSubstitution ? (
+            <div className="rounded-lg border border-warning/25 bg-warning/8 p-3 text-warning-foreground">
+              <p className="font-medium">{gt`Bot runs on a different model`}</p>
+              <p className="mt-1">{m(botModelSubstitutionMessage(status.modelSubstitution))}</p>
+            </div>
+          ) : null}
 
           {status.skippedFiles?.length ? (
             <div className="rounded-lg border border-warning/25 bg-warning/8 p-3 text-warning-foreground">
