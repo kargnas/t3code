@@ -766,7 +766,9 @@ function FloatingBotControlsHeader({
                     ? gt`Bot sync: Running here`
                     : syncPresentation.kind === "healthy-standby"
                       ? gt`Bot sync: Backup ready`
-                      : gt`Bot sync needs attention`}
+                      : syncPresentation.kind === "different-model"
+                        ? gt`Bot sync: Different model`
+                        : gt`Bot sync needs attention`}
               </span>
             </MenuItem>
           ) : null}

@@ -177,8 +177,24 @@ export const BotBranch = Schema.Struct({
 });
 export type BotBranch = typeof BotBranch.Type;
 
+/** Who sent a prompt that no person wrote. */
+export const BotMessageSender = Schema.Struct({
+  createdBy: OrchestrationV2Actor,
+  creationSource: OrchestrationV2CreationSource,
+  scheduledTaskId: Schema.optionalKey(ScheduledTaskId),
+});
+export type BotMessageSender = typeof BotMessageSender.Type;
+
 export const BotMessage = Schema.Struct({
   handoff: Schema.optionalKey(Schema.Literal(true)),
+  /** Part of a turn that a routine or another agent began. */
+  automatic: Schema.optionalKey(Schema.Literal(true)),
+  /** Present on the prompt of an automatic turn. */
+  sender: Schema.optionalKey(BotMessageSender),
+  /** `text` is the summary the bot's session was compacted to. */
+  summary: Schema.optionalKey(Schema.Literal(true)),
+  /** The user began a new conversation with it, as `/clear` does. What came before is over. */
+  startsConversation: Schema.optionalKey(Schema.Literal(true)),
   key: BotDigest,
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
@@ -282,6 +298,20 @@ export type BotSyncPeerWorkResponse = typeof BotSyncPeerWorkResponse.Type;
 
 const botAddresses = { from: EnvironmentId, to: EnvironmentId };
 
+/** What the standby keeps from the machine that runs the bot, for the case that it takes over. */
+const botTakeover = {
+  /** What was said since the last sync, also in the turn that still runs. */
+  unsent: Schema.optionalKey(Schema.Array(BotMessage)),
+  modelSelection: Schema.optionalKey(ModelSelection),
+};
+
+/**
+ * The keys of automatic turns, of summaries, and of messages that were taken back. A peer from
+ * before this list sends none, and it gets no automatic turn and no summary, because it would show
+ * them as the user's words.
+ */
+const alsoKnown = Schema.optionalKey(Schema.Array(BotDigest));
+
 export const BotSyncRequest = Schema.Union([
   Schema.Struct({
     ...botAddresses,
@@ -291,6 +321,7 @@ export const BotSyncRequest = Schema.Union([
     sentAt: IsoDateTime,
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
     takenRuns: Schema.optionalKey(Schema.Array(BotTakenRun)),
+    ...botTakeover,
   }),
   Schema.Struct({
     ...botAddresses,
@@ -338,6 +369,7 @@ export const BotSyncRequest = Schema.Union([
     type: Schema.Literal("compare"),
     fromFolderId: Schema.optionalKey(BotDigest),
     known: Schema.Array(BotDigest),
+    alsoKnown,
     files: Schema.Array(BotDocument),
     /** Recently changed reactions. Peers from before reactions ignore them. */
     reactions: Schema.optionalKey(Schema.Array(BotSyncedMessageReactions)),
@@ -369,6 +401,7 @@ export const BotSyncResult = Schema.Struct({
   folderId: BotDigest,
   blocked: Schema.Array(BotDigest),
   known: Schema.Array(BotDigest),
+  alsoKnown,
   messages: Schema.Array(BotMessage),
   files: Schema.Array(BotDocument),
   reactions: Schema.optionalKey(Schema.Array(BotSyncedMessageReactions)),
@@ -376,6 +409,7 @@ export const BotSyncResult = Schema.Struct({
   scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
   pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
   takenRuns: Schema.optionalKey(Schema.Array(BotTakenRun)),
+  ...botTakeover,
   workSnapshotHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
   workSnapshot: Schema.optionalKey(Schema.NullOr(BotPeerWorkSnapshot)),
   ha: Schema.optionalKey(BotHaSummary),
@@ -394,6 +428,13 @@ const BotSyncSkippedFile = Schema.Struct({
   reason: Schema.Literals(["secret", "too-large", "invalid-text", "unsafe-file", "executable"]),
 });
 export type BotSyncSkippedFile = typeof BotSyncSkippedFile.Type;
+
+/** The bot runs on another model here, because this machine does not have the one it should run on. */
+export const BotModelSubstitution = Schema.Struct({
+  wanted: ModelSelection,
+  used: ModelSelection,
+});
+export type BotModelSubstitution = typeof BotModelSubstitution.Type;
 
 export const BotSyncStatus = Schema.Struct({
   enabled: Schema.Boolean,
@@ -416,6 +457,7 @@ export const BotSyncStatus = Schema.Struct({
   diverged: Schema.Boolean,
   pendingRunCount: NonNegativeInt,
   scheduledTaskCount: NonNegativeInt,
+  modelSubstitution: Schema.optionalKey(BotModelSubstitution),
   stale: Schema.Boolean,
   serverTime: IsoDateTime,
 });

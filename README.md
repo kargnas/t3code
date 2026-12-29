@@ -38,7 +38,7 @@ The **Tokens** tab splits usage across the conversation, routines and delegated 
 
 ## Switch machines and track pull requests
 
-[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules, and move the bot from one to the other from its header. Open the sync status on either machine to see which local files it skipped and why. Choose a machine in the bot header to keep its conversation on screen, or turn on **Follow the running bot** to move with the bot.
+[Pair two trusted machines](./docs/user/thread-sidebar.md#sync-the-bot-between-trusted-machines) to sync bot messages, files and schedules, and move the bot from one to the other from its header. It goes on with the same conversation and model. Open the sync status on either machine to see which local files it skipped and why. Choose a machine in the bot header to keep its conversation on screen, or turn on **Follow the running bot** to move with the bot.
 
 **Thread badges** use the latest reply and linked pull request states to flag work in review, awaiting merge, merged or deployed. You can customize the rules and icons.
 

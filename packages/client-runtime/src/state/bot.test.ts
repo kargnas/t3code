@@ -316,6 +316,20 @@ describe("deriveBotSyncPresentation", () => {
       tone: "warning",
       prominent: true,
     });
+    const selection = (model: string) => ({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model,
+    });
+    expect(
+      deriveBotSyncPresentation({
+        ...baseStatus,
+        peerConnection: "unreachable",
+        modelSubstitution: {
+          wanted: selection("claude-opus-5-5"),
+          used: selection("claude-haiku-5-5"),
+        },
+      }),
+    ).toEqual({ kind: "different-model", tone: "warning", prominent: true });
     expect(deriveBotSyncPresentation(baseStatus)).toEqual({
       kind: "healthy-primary",
       tone: "success",
