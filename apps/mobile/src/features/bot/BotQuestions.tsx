@@ -283,6 +283,7 @@ export function useBotQuestionAnswers(input: {
         title: gt`Ignore question #${{ id: botQuestionKey(question) }}?`,
         message: gt`It leaves the question list without an answer, and the bot gets no message. Nothing is approved or declined.`,
         confirmText: gt({ context: "ignore a bot question" })`Ignore`,
+        dismissOnClickOutside: false,
         onConfirm: () => {
           Keyboard.dismiss();
           void botQuestionIgnore.ignore(registry, environmentId, question);
