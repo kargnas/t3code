@@ -43,6 +43,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   computeFloatingBotFeedFade,
+  FLOATING_BOT_FEED_FADE,
   floatingBotFeedMaskProperties,
   NO_FLOATING_BOT_FEED_FADE,
   stepSpring,
@@ -67,6 +68,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { BotQuestionCard, useBotQuestionsByMessage } from "../botWork/BotQuestions";
+import { BotQuestionPlaceContext } from "../botWork/BotQuestionsUnderRow";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
 import {
   hasMessageReactionStickers,
@@ -129,6 +131,8 @@ const NO_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const selectDeliveryStatus = (shell: EnvironmentThreadShell | null) =>
   shell?.deliveryStatus ?? null;
 
+// Longer than a question takes to open or fold.
+const QUESTION_MOTION_MS = 300;
 // Below this the jump pill would stick out above the part of the feed the dock leaves.
 const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
 // A run's steps are hidden, so the newest history can hold nothing to show. A feed its messages
@@ -355,6 +359,7 @@ export function FloatingBotFeed({
   const dockRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
+  const questionMotionRef = useRef<number | null>(null);
   const pendingPlaceRef = useRef<ScrollAnchorSnapshot | null>(null);
   const lastReadingPlaceRef = useRef<ScrollAnchorSnapshot | null>(null);
   const jumpingToLatestRef = useRef(false);
@@ -461,7 +466,7 @@ export function FloatingBotFeed({
     // the last stick can arrive before the resize that sticks again. Only scrolling up leaves it.
     const scrolledUp = scroller.scrollTop < lastScrollTopRef.current;
     lastScrollTopRef.current = scroller.scrollTop;
-    if (distanceFromBottom <= 28) {
+    if (distanceFromBottom <= 28 && questionMotionRef.current === null) {
       jumpingToLatestRef.current = false;
       stickToBottomRef.current = true;
     } else if (scrolledUp && !jumpingToLatestRef.current) {
@@ -518,6 +523,21 @@ export function FloatingBotFeed({
         scroller.style.setProperty(name, value);
       }
     }
+  });
+
+  // Following the end would push the first line of a question that opens out of view, and catching
+  // up with an end that comes near while one folds would move it back and forth.
+  const holdQuestionPlace = useStableCallback((opens: boolean) => {
+    if (questionMotionRef.current !== null) ownerWindow.clearTimeout(questionMotionRef.current);
+    questionMotionRef.current = null;
+    if (opens) stickToBottomRef.current = false;
+    if (!stickToBottomRef.current) {
+      questionMotionRef.current = ownerWindow.setTimeout(() => {
+        questionMotionRef.current = null;
+        if (scrollRef.current !== null) updateScrollFlags(scrollRef.current);
+      }, QUESTION_MOTION_MS);
+    }
+    return startInset + FLOATING_BOT_FEED_FADE.top;
   });
 
   const drawGlide = useStableCallback(() => {
@@ -1049,23 +1069,25 @@ export function FloatingBotFeed({
                   </div>
                 </div>
               ) : (
-                <FloatingBotFeedRows
-                  open={open}
-                  bubbles={bubbles}
-                  placeKey={keepPlace ? threadKey : null}
-                  jumpBubbleId={jump?.itemId ?? null}
-                  scrollRef={scrollRef}
-                  deliveryStatus={deliveryStatus}
-                  deliveryStatusBubbleId={deliveryStatusBubbleId}
-                  threadRef={threadRef}
-                  workspaceRoot={workspaceRoot}
-                  pane={pane}
-                  timestampFormat={timestampFormat}
-                  onExpandImage={onExpandImage}
-                  onOpenFile={onOpenFile}
-                  onReply={onReply}
-                  working={working}
-                />
+                <BotQuestionPlaceContext value={holdQuestionPlace}>
+                  <FloatingBotFeedRows
+                    open={open}
+                    bubbles={bubbles}
+                    placeKey={keepPlace ? threadKey : null}
+                    jumpBubbleId={jump?.itemId ?? null}
+                    scrollRef={scrollRef}
+                    deliveryStatus={deliveryStatus}
+                    deliveryStatusBubbleId={deliveryStatusBubbleId}
+                    threadRef={threadRef}
+                    workspaceRoot={workspaceRoot}
+                    pane={pane}
+                    timestampFormat={timestampFormat}
+                    onExpandImage={onExpandImage}
+                    onOpenFile={onOpenFile}
+                    onReply={onReply}
+                    working={working}
+                  />
+                </BotQuestionPlaceContext>
               )}
               {showWorking ? <FloatingBotWorkingBubble /> : null}
               {tail}

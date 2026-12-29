@@ -22,7 +22,8 @@ import {
   botListRevision,
   botQuestionAnswer,
   botQuestionAnswers,
-  botQuestionDismissal,
+  botQuestionOutcome,
+  botQuestionOutcomeText,
   botQuestionDraftsAtom,
   botQuestionIgnoreErrorText,
   botQuestionMessageStep,
@@ -1343,7 +1344,8 @@ it("locks a single decline across views, restores failed drafts and keeps other 
   const staleAnswers = botQuestionAnswers(pending, picks);
   const failed = decline();
   const locked = registry.get(drafts);
-  expect(botQuestionRows([first], locked).visible).toEqual([]);
+  expect(botQuestionRows([first], locked)).toEqual({ open: [], sent: [first] });
+  expect(botQuestionOutcome(first, locked.get("1"))).toEqual({ kind: "declined" });
   expect(botQuestionsWaiting({ pending, closed: [] }, locked)).toBe(2);
   expect(botQuestionAnswers(pending, locked)).toEqual(staleAnswers.slice(1));
   expect(await decline()).toBeNull();
@@ -1469,11 +1471,8 @@ describe("createBotQuestionIgnore", () => {
 
     t.run.mockReturnValueOnce(Effect.fail(new BotIgnoreQuestionError({ reason: "write_failed" })));
     const failed = t.ignore(asked);
-    expect(botQuestionRows(pending, drafts())).toEqual({
-      visible: [kept],
-      open: [kept],
-      sent: [],
-    });
+    expect(botQuestionRows(pending, drafts())).toEqual({ open: [kept], sent: [] });
+    expect(botQuestionOutcome(asked, drafts().get("1"))).toEqual({ kind: "ignored" });
     expect(botQuestionAnswers(pending, drafts())).toEqual([{ question: kept, answer: "night" }]);
     expect(waiting()).toBe(1);
     // The server announces its change, so the list is not read again at each step of the bot.
@@ -1504,7 +1503,7 @@ describe("createBotQuestionIgnore", () => {
     expect(reason()).toBe("Could not ignore the question. Try again.");
 
     await t.ignore(asked);
-    expect(botQuestionRows(pending, drafts()).visible).toEqual([kept]);
+    expect(botQuestionRows(pending, drafts()).open).toEqual([kept]);
     expect(t.requests()).toEqual(
       Array.from({ length: 3 }, () => ({
         environmentId: t.environmentId,
@@ -1549,19 +1548,57 @@ describe("createBotQuestionIgnore", () => {
   });
 });
 
-it("keeps a recorded decline or ignore only in closed questions and tells them from other cancellations", () => {
-  const declined = { ...question(1, "cancelled"), closeReason: "사용자가 거절함" };
-  const ignored = { ...question(4, "cancelled"), closeReason: "무시함" };
-  const cancelled = question(2, "cancelled");
-  const answered = question(3, "answered");
-  expect(botQuestionDismissal(declined)).toBe("declined");
-  expect(botQuestionDismissal(ignored)).toBe("ignored");
-  expect(botQuestionDismissal(cancelled)).toBeNull();
-  expect(botQuestionDismissal({ ...question(5, "pending"), closeReason: "무시함" })).toBeNull();
-  expect(botQuestionRows([declined, ignored, cancelled, answered], new Map()).visible).toEqual([
-    cancelled,
-    answered,
-  ]);
+describe("botQuestionOutcome", () => {
+  const asked = question(1, "pending");
+  const outcomeOf = (draft: BotQuestionDraft) => {
+    const outcome = botQuestionOutcome(asked, draft);
+    return outcome === null ? null : botQuestionOutcomeText(outcome, mSource);
+  };
+
+  it("leaves a question open until the owner is done with its answer", () => {
+    expect(botQuestionOutcome(asked, undefined)).toBeNull();
+    expect(outcomeOf({ custom: "at no" })).toBeNull();
+    expect(outcomeOf({ choice: "night" })).toBeNull();
+    expect(outcomeOf({ custom: "  ", decided: true })).toBeNull();
+    expect(outcomeOf({ choice: "night", custom: "at noon ", decided: true })).toBe(
+      "Answer: at noon",
+    );
+    expect(outcomeOf({ choice: "night", decided: true, skipped: true })).toBe(
+      "Left out of the next send",
+    );
+    expect(outcomeOf({ choice: "night", decided: true, sent: "night" })).toBe(
+      "Sent “night”, waiting for the bot to record it",
+    );
+  });
+
+  it("stays decided through Answer later and Put back, but not without an answer", () => {
+    const cleared = withBotQuestionDraft(
+      new Map([["1", { custom: "at noon", decided: true }]]),
+      [asked],
+      asked,
+      { custom: "" },
+    );
+    const typedAgain = withBotQuestionDraft(cleared, [asked], asked, { custom: "a" });
+    expect(botQuestionOutcome(asked, typedAgain.get("1"))).toBeNull();
+    const picked = new Map([["1", { choice: "night", decided: true }]]);
+    const later = withBotQuestionDraft(picked, [asked], asked, { skipped: true });
+    const putBack = withBotQuestionDraft(later, [asked], asked, { skipped: false });
+    expect(botQuestionOutcome(asked, later.get("1"))).toEqual({ kind: "later" });
+    expect(botQuestionOutcome(asked, putBack.get("1"))).toEqual({
+      kind: "picked",
+      answer: "night",
+    });
+  });
+
+  it("tells a recorded decline or ignore from other cancellations", () => {
+    const closed = (status: BotQuestion["status"], closeReason: string | null) =>
+      botQuestionOutcome({ ...question(1, status), closeReason }, undefined);
+    expect(closed("cancelled", "사용자가 거절함")).toEqual({ kind: "declined" });
+    expect(closed("cancelled", "무시함")).toEqual({ kind: "ignored" });
+    expect(closed("cancelled", "outdated")).toEqual({ kind: "cancelled", reason: "outdated" });
+    expect(closed("answered", null)).toEqual({ kind: "answered", answer: "morning" });
+    expect(closed("pending", "무시함")).toBeNull();
+  });
 });
 
 describe("withBotAnswersSent", () => {

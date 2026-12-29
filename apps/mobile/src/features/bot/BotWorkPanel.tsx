@@ -113,6 +113,7 @@ import {
   View,
   type LayoutChangeEvent,
   type ScrollViewInstance,
+  type ViewInstance,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
@@ -167,9 +168,9 @@ import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 import { useBotQuestionLinks } from "./BotQuestionLinks";
+import { REPEATED_PRESS_GUARD } from "./BotQuestionsUnderRow";
 import {
-  ClosedBotQuestionRow,
-  PendingBotQuestionRow,
+  BotQuestionRow,
   SendBotAnswersButton,
   useBotQuestionAnswers,
   useBotQuestions,
@@ -1430,10 +1431,12 @@ function useMountedPages(pages: ReadonlyArray<Page>, shown: Page) {
 /** One tab's list. All tabs stay mounted, so each keeps its scroll and its open sections. */
 function BotWorkPage({
   width,
+  scrollRef,
   footer,
   children,
 }: {
   readonly width: number;
+  readonly scrollRef?: RefObject<ScrollViewInstance | null>;
   readonly footer?: ReactNode;
   readonly children: ReactNode;
 }) {
@@ -1442,6 +1445,7 @@ function BotWorkPage({
   return (
     <>
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           paddingHorizontal: horizontalPadding,
@@ -1452,6 +1456,7 @@ function BotWorkPage({
       </ScrollView>
       {footer ? (
         <View
+          {...REPEATED_PRESS_GUARD}
           className="gap-2 border-t border-border-subtle pt-3"
           style={{
             paddingHorizontal: horizontalPadding,
@@ -2666,27 +2671,49 @@ function BotQuestionsPage(props: {
     };
   };
 
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const [animates, setAnimates] = useState(true);
+  const keepInPlace = (row: ViewInstance, opens: boolean) => {
+    const list = scrollRef.current;
+    const contentTop = list?.getInnerViewRef()?.getBoundingClientRect().top;
+    if (list === null || contentTop === undefined) return;
+    const topEdge = list.getBoundingClientRect().top;
+    const { top, bottom } = row.getBoundingClientRect();
+    const inSight = opens || top >= topEdge - 1;
+    if (!inSight && bottom > topEdge) list.scrollTo({ y: top - contentTop, animated: false });
+    setAnimates(inSight);
+  };
+
   const rows: ReactElement[] = [];
   const add = (key: string, child: ReactNode) =>
     rows.push(
-      <Animated.View key={key} layout={ROW_LAYOUT} className={props.surfaceClassName}>
+      <Animated.View
+        key={key}
+        {...REPEATED_PRESS_GUARD}
+        layout={animates ? ROW_LAYOUT : undefined}
+        className={props.surfaceClassName}
+      >
         {child}
       </Animated.View>,
     );
-  const addPending = (key: string, title: string, list: ReadonlyArray<BotQuestion>) => {
-    if (list.length === 0) return;
-    add(key, <SectionHeader title={title} count={list.length} />);
+  const addQuestions = (prefix: string, list: ReadonlyArray<BotQuestion>) => {
     for (const question of list) {
       add(
-        `question:${botQuestionKey(question)}`,
-        <PendingBotQuestionRow
+        `${prefix}:${botQuestionKey(question)}`,
+        <BotQuestionRow
           question={question}
           answers={answers}
           links={links}
+          keepInPlace={keepInPlace}
           messageLink={showMessageOf(question)}
         />,
       );
     }
+  };
+  const addPending = (key: string, title: string, list: ReadonlyArray<BotQuestion>) => {
+    if (list.length === 0) return;
+    add(key, <SectionHeader title={title} count={list.length} />);
+    addQuestions("question", list);
   };
   addPending("questions-open", gt`Waiting for your answer`, answers.open);
   addPending("questions-sent", gt`Sent to the bot`, answers.sent);
@@ -2701,16 +2728,7 @@ function BotQuestionsPage(props: {
         onToggle={() => setClosedShown(closedShown > 0 ? 0 : CLOSED_LIST_LIMIT)}
       />,
     );
-    for (const question of closed.slice(0, closedShown)) {
-      add(
-        `closed-question:${botQuestionKey(question)}`,
-        <ClosedBotQuestionRow
-          question={question}
-          links={links}
-          messageLink={showMessageOf(question)}
-        />,
-      );
-    }
+    addQuestions("closed-question", closed.slice(0, closedShown));
     const hidden = closed.length - closedShown;
     if (closedShown > 0 && hidden > 0) {
       add(
@@ -2738,13 +2756,14 @@ function BotQuestionsPage(props: {
       "note:questions",
       <Note>{gt`The question list has a format this version cannot read.`}</Note>,
     );
-  } else if (answers.visible.length + closed.length === 0) {
+  } else if (answers.open.length + answers.sent.length + closed.length === 0) {
     add("note:questions", <Note>{gt`The bot has no questions for you.`}</Note>);
   }
 
   return (
     <BotWorkPage
       width={props.width}
+      scrollRef={scrollRef}
       footer={
         waiting === 0 ? null : (
           <>

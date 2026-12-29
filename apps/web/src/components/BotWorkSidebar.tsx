@@ -126,8 +126,7 @@ import { formatDateTimeTimestamp } from "../timestampFormat";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
 import {
-  ClosedQuestionRow,
-  PendingQuestionRow,
+  BotQuestionRow,
   SendAnswersButton,
   useBotFileRevision,
   useBotQuestionAnswers,
@@ -2301,8 +2300,8 @@ function BotQuestionsTab({
   const pending = groups?.pending ?? [];
   const answers = useBotQuestionAnswers({ botRef, botShell, pending });
   const { open, sent } = answers;
-  const renderPending = (question: (typeof pending)[number]) => (
-    <PendingQuestionRow
+  const renderQuestion = (question: (typeof pending)[number]) => (
+    <BotQuestionRow
       key={botQuestionKey(question)}
       botRef={botRef}
       question={question}
@@ -2329,30 +2328,19 @@ function BotQuestionsTab({
     >
       {open.length > 0 ? (
         <Section title={gt`Waiting for your answer`} count={open.length}>
-          {open.map(renderPending)}
+          {open.map(renderQuestion)}
         </Section>
       ) : null}
       {sent.length > 0 ? (
         <Section title={gt`Sent to the bot`} count={sent.length}>
-          {sent.map(renderPending)}
+          {sent.map(renderQuestion)}
         </Section>
       ) : null}
       {groups !== null && groups.closed.length > 0 ? (
-        <CappedSection
-          title={gt`Closed questions`}
-          items={groups.closed}
-          render={(question) => (
-            <ClosedQuestionRow
-              key={botQuestionKey(question)}
-              botRef={botRef}
-              question={question}
-              messageLink={messageLinkOf(question)}
-            />
-          )}
-        />
+        <CappedSection title={gt`Closed questions`} items={groups.closed} render={renderQuestion} />
       ) : null}
       {groups !== null ? (
-        answers.visible.length + groups.closed.length === 0 ? (
+        open.length + sent.length + groups.closed.length === 0 ? (
           <Note>
             <T>The bot has no questions for you.</T>
           </Note>

@@ -340,6 +340,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-voice-level-in: voice-level-in 240ms ease-out;
   /* A reaction's sticker comes down on its message once: larger from above, pressed in, then flat. */
   --animate-reaction-stamp: reaction-stamp 360ms ease-out;
+  --animate-unclamped: unclamped 200ms;
   /* Four hard shadows cut a paper edge around the sticker's own shape; the fifth lifts it off
      the bubble. */
   --drop-shadow-reaction-sticker:
@@ -507,6 +508,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
     75% {
       scale: 1.07;
+    }
+  }
+  @keyframes unclamped {
+    from,
+    to {
+      -webkit-line-clamp: none;
     }
   }
   @keyframes status-ping {

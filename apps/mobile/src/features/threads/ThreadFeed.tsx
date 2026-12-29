@@ -99,7 +99,7 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { BotQuestionsUnderRow } from "../bot/BotQuestionsUnderRow";
+import { BotQuestionsUnderRow, REPEATED_PRESS_GUARD } from "../bot/BotQuestionsUnderRow";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import {
   MessageReactionStickers,
@@ -4372,6 +4372,7 @@ function DisclosureRow(props: {
   const entering = !!layout && previous === undefined;
   return (
     <Animated.View
+      {...REPEATED_PRESS_GUARD}
       collapsable={false}
       style={
         layout
@@ -5911,12 +5912,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   const working = props.activeWorkStartedAt !== null || props.runlessWorkActive === true;
-  const captureDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
+  const captureDisclosureMotion = (anchorKey: string) => {
     const list = listRef.current;
-    if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
-      list.cancelScroll();
-      list.anchorVisibleContent({ key: anchorKey });
-    }
     if (list && !working && !reduceMotion) {
       const state = list.getState();
       const anchorIndex = state.indexByKey(anchorKey);
@@ -5952,8 +5949,46 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
 
+  const captureDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
+    const list = listRef.current;
+    if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
+      list.cancelScroll();
+      list.anchorVisibleContent({ key: anchorKey });
+    }
+    captureDisclosureMotion(anchorKey);
+  };
+
   // A cached row needs the current feed and motion preference when toggled.
   const preserveDisclosurePosition = useStableCallback(captureDisclosurePosition);
+
+  const keepBotQuestionInPlace = useStableCallback(
+    (rowId: string, question: ViewInstance, opens: boolean) => {
+      const list = listRef.current;
+      const viewport = viewportRef.current;
+      if (!list || !viewport) return true;
+      if (opens) {
+        captureDisclosurePosition(rowId, true);
+        return !working;
+      }
+      const state = list.getState();
+      const topEdge = viewport.getBoundingClientRect().top + anchorTopInset;
+      const { top, bottom } = question.getBoundingClientRect();
+      if (top < topEdge - 1) {
+        if (bottom > topEdge) {
+          void list.scrollToOffset({
+            offset: Math.max(0, state.scroll + top - topEdge),
+            animated: false,
+          });
+        }
+        return false;
+      }
+      // What is above a folding question keeps its place by itself. A hold would stop the feed from
+      // following the end, so this only drops the one from opening a question.
+      if (!state.isFollowingEnd) list.cancelScroll();
+      captureDisclosureMotion(rowId);
+      return !working;
+    },
+  );
 
   const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
     // A stream can resize rows every frame. Let an idle toggle finish if work starts mid-hold.
@@ -6324,6 +6359,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             })}
           </BotSwipeTimestampRow>
           <BotQuestionsUnderRow
+            rowId={info.item.id}
+            keepInPlace={keepBotQuestionInPlace}
             itemId={
               info.item.type === "sent-message"
                 ? info.item.itemId

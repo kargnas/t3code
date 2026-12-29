@@ -5,13 +5,15 @@ import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
   botListRevision,
+  botQuestionAnswer,
   botQuestionAnswers,
   botQuestionAnswersSendingAtom,
-  botQuestionDismissal,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionIgnoreErrorText,
   botQuestionKey,
+  botQuestionOutcome,
+  botQuestionOutcomeText,
   botQuestionRows,
   botQuestionsByMessage,
   botQuestionsWaiting,
@@ -26,6 +28,7 @@ import {
   type BotQuestion,
   type BotQuestionDraft,
   type BotQuestionDrafts,
+  type BotQuestionOutcome,
 } from "@t3tools/client-runtime/state/bot-work";
 import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -38,6 +41,8 @@ import { splitTextLinks } from "@t3tools/shared/textLinks";
 
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
+  CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleHelpIcon,
@@ -47,18 +52,25 @@ import {
   MessageSquareTextIcon,
   SendIcon,
   XIcon,
+  type LucideIcon,
 } from "lucide-react";
 import {
   memo,
   useContext,
   useEffect,
   useId,
+  useRef,
   useState,
   type ComponentProps,
+  type FocusEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { jumpToBotMessage } from "../../botMessageJump";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { ignoreStrayPresses } from "../../lib/strayPresses";
 import { cn, newMessageId } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -77,12 +89,13 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
+import { BotQuestionPlaceContext, BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -218,7 +231,8 @@ export function useBotQuestionAnswers(input: {
   const sending = useAtomValue(botQuestionAnswersSendingAtom(environmentId));
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [failure, setFailure] = useState<string | null>(null);
-  const { visible, open, sent } = botQuestionRows(shown, sentDrafts);
+  const [openedAs, setOpenedAs] = useState<ReadonlyMap<string, OutcomeKind | null>>(new Map());
+  const { open, sent } = botQuestionRows(shown, sentDrafts);
 
   const unlock = (keys: ReadonlyArray<string>) =>
     setDrafts((current) => withoutBotAnswersSent(current, keys));
@@ -244,10 +258,12 @@ export function useBotQuestionAnswers(input: {
   return {
     environmentId,
     open,
-    visible,
     sent,
     sending,
     failure,
+    openedAs,
+    setOpenedAs: (question: BotQuestion, kind: OutcomeKind | null) =>
+      setOpenedAs((current) => new Map(current).set(botQuestionKey(question), kind)),
     /** For every question's controls: a send in flight anywhere holds them all. */
     disabled: !canOperate || botShell === null || sending,
     editDraft: (question: BotQuestion, change: BotQuestionDraft) =>
@@ -269,6 +285,7 @@ export function useBotQuestionAnswers(input: {
 }
 
 type BotQuestionAnswers = ReturnType<typeof useBotQuestionAnswers>;
+type OutcomeKind = BotQuestionOutcome["kind"];
 
 interface QuestionMessageLink {
   readonly locating: boolean;
@@ -309,7 +326,7 @@ export function useBotQuestionMessageLinks(botRef: ScopedThreadRef, beforeJump?:
 /**
  * The bot's questions under the message that asked them, answered there: the Questions tab's rows
  * over the same picks and sent answers. A card sends only its own questions, and a closed one stays,
- * answered, for as long as the bot's list keeps it.
+ * folded, for as long as the bot's list keeps it.
  */
 function QuestionCard({
   botRef,
@@ -326,29 +343,19 @@ function QuestionCard({
 }) {
   const botShell = useQuietThreadShell(botRef);
   const answers = useBotQuestionAnswers({ botRef, botShell, pending, shown: questions });
-  if (answers.visible.length === 0) return null;
   const compact = surface === "floating";
   const content = (
     <>
       <ul className="m-0 flex list-none flex-col divide-y divide-border/60 p-0">
-        {answers.visible.map((question) =>
-          question.status === "pending" ? (
-            <PendingQuestionRow
-              key={botQuestionKey(question)}
-              botRef={botRef}
-              question={question}
-              compact={compact}
-              answers={answers}
-            />
-          ) : (
-            <ClosedQuestionRow
-              key={botQuestionKey(question)}
-              botRef={botRef}
-              question={question}
-              compact={compact}
-            />
-          ),
-        )}
+        {questions.map((question) => (
+          <BotQuestionRow
+            key={botQuestionKey(question)}
+            botRef={botRef}
+            question={question}
+            compact={compact}
+            answers={answers}
+          />
+        ))}
       </ul>
       {answers.open.length === 0 ? null : (
         <div className="flex items-center gap-2 border-t border-border/60 px-2 pt-1">
@@ -433,7 +440,10 @@ export function SendAnswersButton({
       size={size}
       className={className}
       disabled={answers.disabled || count === 0}
-      onClick={() => void answers.send()}
+      onClick={({ nativeEvent }) => {
+        void answers.send();
+        if (nativeEvent.detail > 0) ignoreStrayPresses(nativeEvent);
+      }}
     >
       {answers.sending ? <Spinner size="xs" /> : <SendIcon />}
       {count === 0
@@ -485,7 +495,7 @@ function QuestionAction({
   readonly hint: string;
   readonly questionTextId: string;
   readonly disabled: boolean;
-  readonly onClick: () => void;
+  readonly onClick: (event: ReactMouseEvent) => void;
 }) {
   const hintId = useId();
   return (
@@ -511,10 +521,18 @@ function QuestionAction({
   );
 }
 
-function LinkedText({ text, botRef }: { readonly text: string; readonly botRef: ScopedThreadRef }) {
+function LinkedText({
+  text,
+  botRef,
+}: {
+  readonly text: string;
+  readonly botRef: ScopedThreadRef | null;
+}) {
   return splitTextLinks(text).map((part, index) =>
     part.link === null ? (
       part.source
+    ) : botRef === null ? (
+      part.link.label
     ) : (
       <ChatMarkdown
         // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
@@ -530,36 +548,26 @@ function LinkedText({ text, botRef }: { readonly text: string; readonly botRef: 
   );
 }
 
-/** The bot's number for a question, which its messages cite (`#12`). */
-function QuestionText({
-  question,
-  botRef,
-}: {
-  readonly question: BotQuestion;
-  readonly botRef: ScopedThreadRef;
-}) {
-  return (
-    <>
-      <span className="me-1.5 text-muted-foreground tabular-nums">#{botQuestionKey(question)}</span>
-      <LinkedText text={question.text} botRef={botRef} />
-    </>
-  );
-}
-
 // Base UI takes an arrow key on a link in an option as a move to another radio, which picks it.
 const ignoreKeysOffRadios: ComponentProps<typeof RadioGroup>["onKeyDown"] = (event) => {
-  if ((event.target as Element).closest("[role='radio']") === null) event.preventBaseUIHandler();
+  if (!isOnRadio(event.target)) event.preventBaseUIHandler();
 };
+
+const isOnRadio = (target: EventTarget) => (target as Element).closest("[role='radio']") !== null;
 
 /** Apart from its row, so that a typed key draws only the input again and none of the options. */
 function OwnAnswerInput({
   question,
   answers,
   compact,
+  onEdit,
+  onEnter,
 }: {
   readonly question: BotQuestion;
   readonly answers: BotQuestionAnswers;
   readonly compact: boolean;
+  readonly onEdit: (change: BotQuestionDraft) => void;
+  readonly onEnter: () => void;
 }) {
   const gt = useGT();
   const key = botQuestionKey(question);
@@ -574,12 +582,114 @@ function OwnAnswerInput({
       disabled={answers.disabled}
       placeholder={gt`Your own answer`}
       aria-label={gt`Your own answer`}
-      onChange={(event) => answers.editDraft(question, { custom: event.currentTarget.value })}
+      onChange={(event) => onEdit({ custom: event.currentTarget.value })}
+      onKeyDown={(event) => {
+        const { isComposing, keyCode } = event.nativeEvent;
+        if (event.key !== "Enter" || isComposing || keyCode === 229) return;
+        // The key would go on to the button that has the focus once the question has folded.
+        event.preventDefault();
+        onEnter();
+      }}
     />
   );
 }
 
-export function PendingQuestionRow({
+const DONE = "text-muted-foreground/60";
+const UNDER_WAY = "text-info-foreground";
+const OUTCOME_LOOKS: Readonly<
+  Record<
+    OutcomeKind,
+    { readonly Icon: LucideIcon; readonly tone: string; readonly struck: boolean }
+  >
+> = {
+  picked: { Icon: CheckIcon, tone: UNDER_WAY, struck: false },
+  later: { Icon: CirclePauseIcon, tone: DONE, struck: false },
+  sent: { Icon: SendIcon, tone: UNDER_WAY, struck: false },
+  answered: { Icon: CircleCheckIcon, tone: DONE, struck: false },
+  declined: { Icon: CircleXIcon, tone: DONE, struck: true },
+  ignored: { Icon: EyeOffIcon, tone: DONE, struck: true },
+  cancelled: { Icon: CircleXIcon, tone: DONE, struck: true },
+};
+const OPEN_LOOK = { Icon: CircleHelpIcon, tone: "text-warning-foreground", struck: false };
+
+const topOf = (element: Element) => element.getBoundingClientRect().top;
+
+function listAround(row: HTMLElement) {
+  let list = row.parentElement;
+  while (list !== null && !/auto|scroll/.test(getComputedStyle(list).overflowY)) {
+    list = list.parentElement;
+  }
+  return list;
+}
+
+const prefersNoMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Safari gives the click it passes on from a label no `detail`, and passes one on after a drag. */
+function pressLabel(event: ReactMouseEvent, onPress: (press: MouseEvent) => void) {
+  if ((event.target as Element).closest("a, button") !== null) return;
+  event.preventDefault();
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  if (event.detail > 0 && selection?.isCollapsed === false) return;
+  onPress(event.nativeEvent);
+}
+
+/** A label, because an unfocused floating bot moves on a press outside its controls. */
+function FoldingText({
+  id,
+  toggleId,
+  onPress,
+  folded,
+  moves,
+  line,
+  className,
+  textClassName,
+  children,
+}: {
+  readonly id: string;
+  readonly toggleId: string | undefined;
+  readonly onPress: (press: MouseEvent) => void;
+  readonly folded: boolean;
+  readonly moves: boolean;
+  readonly line: string;
+  readonly className: string;
+  readonly textClassName: string;
+  readonly children: ReactNode;
+}) {
+  const text = {
+    id,
+    className: cn(
+      "block wrap-anywhere",
+      toggleId !== undefined && "cursor-pointer",
+      textClassName,
+      folded && "line-clamp-1",
+      // Clamped at once, the text would be one line high before the fold has begun.
+      folded && moves && "animate-unclamped motion-reduce:animate-none",
+    ),
+    children,
+  };
+  return (
+    <span
+      className={cn(
+        "block overflow-clip [interpolate-size:allow-keywords] [overflow-clip-margin:2px]",
+        moves && "transition-[height] duration-200 motion-reduce:transition-none",
+        className,
+        folded && line,
+      )}
+    >
+      {toggleId === undefined ? (
+        <span {...text} />
+      ) : (
+        <label htmlFor={toggleId} {...text} onClick={(event) => pressLabel(event, onPress)} />
+      )}
+    </span>
+  );
+}
+
+/**
+ * One question. Once it has an outcome it folds to its number and first line with the outcome under
+ * it, and opens again on a press.
+ */
+export function BotQuestionRow({
   botRef,
   question,
   answers,
@@ -596,40 +706,138 @@ export function PendingQuestionRow({
   const gt = useGT();
   const m = useMessages();
   const textId = useId();
+  const outcomeId = useId();
+  const toggleId = useId();
   const key = botQuestionKey(question);
-  const draft = useAtomValue(botQuestionDraftsAtom(answers.environmentId), (drafts) =>
-    drafts.get(key),
+  const draft = useAtomValue(
+    question.status === "pending"
+      ? botQuestionDraftsAtom(answers.environmentId)
+      : NO_BOT_QUESTION_DRAFTS,
+    (drafts) => drafts.get(key),
   );
+  const holdPlace = useContext(BotQuestionPlaceContext);
+  const rowRef = useRef<HTMLLIElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const editedRef = useRef(false);
+  const [still, setStill] = useState(prefersNoMotion);
+
+  const outcome = botQuestionOutcome(question, draft);
+  const kind = outcome?.kind ?? null;
+  const open = kind === null || answers.openedAs.get(key) === kind;
+  // Its content stays in sight while the question folds. Undefined while it was never open here.
+  const [lastOpenKind, setLastOpenKind] = useState(open ? kind : undefined);
+  if (open && lastOpenKind !== kind) setLastOpenKind(kind);
+  const editable = lastOpenKind === null || lastOpenKind === "picked";
+  const moves = !still && lastOpenKind !== undefined;
+  const { Icon, tone, struck } = kind === null ? OPEN_LOOK : OUTCOME_LOOKS[kind];
   const { disabled } = answers;
-  const onChange = (change: BotQuestionDraft) => answers.editDraft(question, change);
-  const picked = draft?.custom?.trim() ? null : (draft?.choice ?? null);
-  const sentAnswer = draft?.sent;
-  const ignoreFailure = draft?.ignoreFailure;
-  const state = sentAnswer !== undefined ? "sent" : draft?.skipped ? "skipped" : "open";
   const line = compact ? "h-4" : "h-5";
+  const size = compact ? "text-xs" : "text-sm";
+
+  const settle = (press: MouseEvent | null, openedAs: OutcomeKind | null, act?: () => void) => {
+    const row = rowRef.current;
+    const list = row === null ? null : listAround(row);
+    const scrolled = list?.scrollTop ?? 0;
+    const covered =
+      holdPlace?.(openedAs !== null) ??
+      (list === null ? 0 : Number.parseFloat(getComputedStyle(list).scrollPaddingTop) || 0);
+    const above = row === null || list === null ? 0 : topOf(list) - topOf(row);
+    const foldsAbove = openedAs === null && above > 0;
+    // Typing in one question can end with a press far below it, whose place matters then.
+    const inSight = row !== null && row.offsetHeight > above;
+    if (list !== null) {
+      // When a fold shortens the list at its end, Chromium gives that scroll back as the list grows
+      // again, which would move the question that opens. A scroll makes it forget.
+      list.scrollTop = scrolled - 1;
+      list.scrollTop = scrolled;
+    }
+    const hadFocus = row !== null && row.contains(row.ownerDocument.activeElement);
+    const pressed = press !== null && press.detail > 0;
+    editedRef.current = false;
+    flushSync(() => {
+      setStill(foldsAbove || prefersNoMotion());
+      answers.setOpenedAs(question, openedAs);
+      act?.();
+    });
+    if (list !== null && foldsAbove && inSight) list.scrollTop = scrolled - above - covered;
+    if (hadFocus) toggleRef.current?.focus({ preventScroll: true, focusVisible: !pressed });
+    if (pressed) ignoreStrayPresses(press);
+  };
+  const toggle = (press: MouseEvent) => settle(press, open ? null : kind);
+  const edit = useStableCallback((change: BotQuestionDraft) => {
+    editedRef.current = true;
+    answers.editDraft(question, change);
+  });
+  const decide = useStableCallback((press: MouseEvent | null, pick?: BotQuestionDraft) => {
+    if (botQuestionAnswer(question, { ...draft, ...pick }) === null) return false;
+    settle(press, null, () => answers.editDraft(question, { ...pick, decided: true }));
+    return true;
+  });
+  const decideOnLeave = (event: FocusEvent<HTMLLIElement>) => {
+    const row = event.currentTarget;
+    const page = row.ownerDocument;
+    if (!editedRef.current || row.contains(event.relatedTarget) || !page.hasFocus()) return;
+    const leave = (press: MouseEvent | null) =>
+      void setTimeout(() => {
+        if (!editedRef.current || row.contains(page.activeElement)) return;
+        if (decide(null) && press !== null) ignoreStrayPresses(press);
+      });
+    // The floating bot's page is in quirks mode, where a bare `:active` matches links only.
+    if (!page.documentElement.matches("html:active")) {
+      leave(null);
+      return;
+    }
+    // Folding under a press that is still down would move its target away.
+    const landing = new AbortController();
+    for (const type of ["pointerup", "mouseup", "pointercancel"] as const) {
+      page.addEventListener(
+        type,
+        (press) => {
+          landing.abort();
+          leave(press);
+        },
+        { capture: true, signal: landing.signal },
+      );
+    }
+  };
+
+  const picked = draft?.custom?.trim() ? null : (draft?.choice ?? null);
+  const ignoreFailure = draft?.ignoreFailure;
+  const ignorable = open && question.status === "pending" && draft?.sent === undefined;
   return (
-    <li className="flex list-none items-start gap-2 px-2 py-1.5 whitespace-pre-line">
+    <li
+      ref={rowRef}
+      // A press beside its controls keeps the focus in the question.
+      tabIndex={-1}
+      className="flex list-none items-start gap-2 px-2 py-1.5 whitespace-pre-line outline-none"
+      onBlur={decideOnLeave}
+    >
       <span className={cn("flex shrink-0 items-center", line)}>
-        {state === "sent" ? (
-          <SendIcon aria-hidden className="size-3.5 text-info-foreground" />
-        ) : state === "skipped" ? (
-          <CirclePauseIcon aria-hidden className="size-3.5 text-muted-foreground/60" />
-        ) : (
-          <CircleHelpIcon aria-hidden className="size-3.5 text-warning-foreground" />
-        )}
+        <Icon aria-hidden className={cn("size-3.5", tone)} />
       </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <Collapsible
+        open={open}
+        onOpenChange={(_open, { event }) => toggle(event as MouseEvent)}
+        className="flex min-w-0 flex-1 flex-col"
+      >
         <span className="flex min-w-0 items-start gap-1">
-          <span
+          <FoldingText
             id={textId}
-            className={cn(
-              "min-w-0 flex-1 wrap-anywhere",
-              compact ? "text-xs" : "text-sm",
-              state === "open" ? "text-foreground" : "text-muted-foreground",
+            toggleId={kind === null ? undefined : toggleId}
+            onPress={toggle}
+            folded={!open}
+            moves={moves}
+            line={line}
+            className="min-w-0 flex-1"
+            textClassName={cn(
+              size,
+              kind === null ? "text-foreground" : "text-muted-foreground",
+              struck && "line-through",
             )}
           >
-            <QuestionText question={question} botRef={botRef} />
-          </span>
+            <span className="me-1.5 text-muted-foreground tabular-nums">#{key}</span>
+            <LinkedText text={question.text} botRef={open ? botRef : null} />
+          </FoldingText>
           <span
             className={cn(
               "flex shrink-0 items-center gap-1 empty:hidden pointer-coarse:gap-5",
@@ -637,7 +845,7 @@ export function PendingQuestionRow({
             )}
           >
             {messageLink === undefined ? null : <ShowMessageButton link={messageLink} />}
-            {answers.canIgnore && state !== "sent" ? (
+            {answers.canIgnore && ignorable ? (
               <SharedTooltipTrigger
                 label={gt({ context: "ignore a bot question" })`Ignore`}
                 render={
@@ -647,117 +855,186 @@ export function PendingQuestionRow({
                     aria-label={gt({ context: "ignore a bot question" })`Ignore`}
                     aria-describedby={textId}
                     disabled={disabled}
-                    onClick={() => void answers.ignore(question)}
+                    onClick={() => {
+                      // Its dialog borrows the focus, which does not leave the question then.
+                      const edited = editedRef.current;
+                      editedRef.current = false;
+                      void answers.ignore(question).then(() => {
+                        editedRef.current = edited;
+                      });
+                    }}
                   />
                 }
               >
                 <XIcon />
               </SharedTooltipTrigger>
             ) : null}
+            {kind === null ? null : (
+              <CollapsibleTrigger
+                ref={toggleRef}
+                id={toggleId}
+                aria-labelledby={textId}
+                aria-describedby={outcomeId}
+                onKeyDown={(event) => {
+                  // An Enter still held from the answer that folded the question.
+                  if (event.key === "Enter" && event.repeat) event.preventDefault();
+                }}
+                render={<Button size="icon-xs" variant="ghost" />}
+              >
+                <ChevronDownIcon
+                  aria-hidden
+                  className={cn(
+                    "transition-transform motion-reduce:transition-none",
+                    !open && "-rotate-90",
+                  )}
+                />
+              </CollapsibleTrigger>
+            )}
           </span>
         </span>
-        {question.reason === null ? null : (
-          <span className="text-2xs text-muted-foreground wrap-anywhere">
-            <LinkedText text={question.reason} botRef={botRef} />
-          </span>
+        {outcome === null ? null : (
+          <FoldingText
+            id={outcomeId}
+            toggleId={toggleId}
+            onPress={toggle}
+            folded={!open || kind === "picked"}
+            moves={moves}
+            line="h-4"
+            className={cn("mt-1", moves && "starting:h-0")}
+            textClassName="text-2xs text-muted-foreground"
+          >
+            <LinkedText text={botQuestionOutcomeText(outcome, m)} botRef={open ? botRef : null} />
+          </FoldingText>
         )}
-        {state === "sent" ? (
-          <span className="flex items-start gap-1.5 text-2xs text-muted-foreground">
-            <span className="min-w-0 flex-1 wrap-anywhere">
-              <LinkedText
-                text={gt`Sent “${{ answer: sentAnswer }}”, waiting for the bot to record it`}
-                botRef={botRef}
-              />
-            </span>
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={disabled}
-              onClick={() => answers.unlock([key])}
-            >
-              {gt`Answer again`}
-            </Button>
-          </span>
-        ) : state === "skipped" ? (
-          <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-            <span className="min-w-0 flex-1">{gt`Left out of the next send`}</span>
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={disabled}
-              onClick={() => onChange({ skipped: false })}
-            >
-              {gt`Put back`}
-            </Button>
-          </span>
-        ) : (
-          <>
-            <RadioGroup
-              aria-labelledby={textId}
-              disabled={disabled}
-              value={picked}
-              onValueChange={(value) => onChange({ choice: String(value), custom: "" })}
-              onKeyDownCapture={ignoreKeysOffRadios}
-              onKeyDown={ignoreKeysOffRadios}
-            >
-              {question.options.map((option, index) => (
-                // Without an id, the radio asks the browser for its label, which searches the page.
-                <label
-                  key={option}
-                  id={`${textId}-${index}`}
-                  className={cn(
-                    "flex cursor-pointer items-start gap-2 text-foreground",
-                    compact ? "text-xs" : "text-sm",
-                  )}
+        <CollapsiblePanel animate={!still} inert={!open}>
+          <div className="flex flex-col gap-1 pt-1">
+            {question.reason === null ? null : (
+              <span className="text-2xs text-muted-foreground wrap-anywhere">
+                <LinkedText text={question.reason} botRef={botRef} />
+              </span>
+            )}
+            {editable ? (
+              <>
+                <RadioGroup
+                  aria-labelledby={textId}
+                  disabled={disabled}
+                  value={picked}
+                  onValueChange={(value) => edit({ choice: String(value), custom: "" })}
+                  onKeyDownCapture={ignoreKeysOffRadios}
+                  onKeyDown={ignoreKeysOffRadios}
                 >
-                  <span className={cn("flex shrink-0 items-center", line)}>
-                    <Radio value={option} aria-labelledby={`${textId}-${index}`} />
-                  </span>
-                  <span className="min-w-0 flex-1 wrap-anywhere">
-                    <LinkedText text={option} botRef={botRef} />
-                  </span>
-                  {option === question.recommended ? (
-                    <span
-                      className={cn(
-                        "shrink-0 text-2xs text-info-foreground",
-                        compact ? "leading-4" : "leading-5",
-                      )}
+                  {question.options.map((option, index) => (
+                    // Without aria-labelledby, the radio asks for its labels, which searches the page.
+                    <label
+                      key={option}
+                      id={`${textId}-${index}`}
+                      className={cn("flex cursor-pointer items-start gap-2 text-foreground", size)}
+                      // An arrow key also picks, but only Space, which presses the radio, gets here.
+                      onClick={(event) =>
+                        pressLabel(event, (press) => {
+                          if (!disabled) decide(press, { choice: option, custom: "" });
+                        })
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" || !isOnRadio(event.target)) return;
+                        decide(null, { choice: option, custom: "" });
+                      }}
                     >
-                      {gt({ context: "the answer the bot suggests" })`Recommended`}
-                    </span>
-                  ) : null}
-                </label>
-              ))}
-            </RadioGroup>
-            <OwnAnswerInput question={question} answers={answers} compact={compact} />
+                      <span className={cn("flex shrink-0 items-center", line)}>
+                        <Radio value={option} aria-labelledby={`${textId}-${index}`} />
+                      </span>
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        <LinkedText text={option} botRef={botRef} />
+                      </span>
+                      {option === question.recommended ? (
+                        <span
+                          className={cn(
+                            "shrink-0 text-2xs text-info-foreground",
+                            compact ? "leading-4" : "leading-5",
+                          )}
+                        >
+                          {gt({ context: "the answer the bot suggests" })`Recommended`}
+                        </span>
+                      ) : null}
+                    </label>
+                  ))}
+                </RadioGroup>
+                <OwnAnswerInput
+                  question={question}
+                  answers={answers}
+                  compact={compact}
+                  onEdit={edit}
+                  onEnter={() => decide(null)}
+                />
+              </>
+            ) : question.options.length === 0 ? null : (
+              <ul className={cn("m-0 list-disc space-y-1 ps-4 text-muted-foreground", size)}>
+                {question.options.map((option) => (
+                  <li key={option} className="wrap-anywhere">
+                    <LinkedText text={option} botRef={botRef} />
+                  </li>
+                ))}
+              </ul>
+            )}
             <span className="flex flex-wrap items-center justify-end gap-1.5">
               <span className="me-auto text-2xs text-muted-foreground tabular-nums">
-                <RelativeTimeLabel timestamp={question.askedAt} />
+                <RelativeTimeLabel timestamp={question.resolvedAt ?? question.askedAt} />
               </span>
-              <QuestionAction
-                label={gt`Answer later`}
-                hint={gt`Keeps the question open and leaves it out of the next send.`}
-                questionTextId={textId}
-                disabled={disabled}
-                onClick={() => onChange({ skipped: true })}
-              />
-              <QuestionAction
-                label={gt({ context: "decline a bot question" })`Decline`}
-                hint={gt`Declines what the bot suggests and closes the question.`}
-                questionTextId={textId}
-                disabled={disabled}
-                onClick={() => void answers.decline(question)}
-              />
+              {editable ? (
+                <>
+                  <QuestionAction
+                    label={gt`Answer later`}
+                    hint={gt`Keeps the question open and leaves it out of the next send.`}
+                    questionTextId={textId}
+                    disabled={disabled}
+                    onClick={({ nativeEvent }) =>
+                      settle(nativeEvent, null, () =>
+                        answers.editDraft(question, { skipped: true }),
+                      )
+                    }
+                  />
+                  <QuestionAction
+                    label={gt({ context: "decline a bot question" })`Decline`}
+                    hint={gt`Declines what the bot suggests and closes the question.`}
+                    questionTextId={textId}
+                    disabled={disabled}
+                    onClick={({ nativeEvent }) =>
+                      settle(nativeEvent, null, () => void answers.decline(question))
+                    }
+                  />
+                </>
+              ) : lastOpenKind === "later" ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={disabled}
+                  onClick={({ nativeEvent }) =>
+                    settle(nativeEvent, "picked", () =>
+                      answers.editDraft(question, { skipped: false }),
+                    )
+                  }
+                >
+                  {gt`Put back`}
+                </Button>
+              ) : lastOpenKind === "sent" ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={disabled}
+                  onClick={({ nativeEvent }) =>
+                    settle(nativeEvent, "picked", () => answers.unlock([key]))
+                  }
+                >
+                  {gt`Answer again`}
+                </Button>
+              ) : null}
             </span>
-          </>
-        )}
+          </div>
+        </CollapsiblePanel>
         {ignoreFailure === undefined ? null : (
           <p
             role="alert"
-            className={cn(
-              "flex items-start gap-1.5 text-destructive-foreground",
-              compact ? "text-xs" : "text-sm",
-            )}
+            className={cn("mt-1 flex items-start gap-1.5 text-destructive-foreground", size)}
           >
             <span className={cn("flex shrink-0 items-center", line)}>
               <CircleAlertIcon aria-hidden className="size-3.5" />
@@ -767,69 +1044,7 @@ export function PendingQuestionRow({
             </span>
           </p>
         )}
-      </div>
-    </li>
-  );
-}
-
-export function ClosedQuestionRow({
-  botRef,
-  question,
-  compact = false,
-  messageLink,
-}: {
-  readonly botRef: ScopedThreadRef;
-  readonly question: BotQuestion;
-  /** The floating bot's type size. */
-  readonly compact?: boolean;
-  readonly messageLink?: QuestionMessageLink;
-}) {
-  const gt = useGT();
-  const cancelled = question.status === "cancelled";
-  const dismissal = botQuestionDismissal(question);
-  const Icon = dismissal === "ignored" ? EyeOffIcon : cancelled ? CircleXIcon : CircleCheckIcon;
-  return (
-    <li className="flex list-none items-start gap-2 px-2 py-1.5 whitespace-pre-line">
-      <span className={cn("flex shrink-0 items-center", compact ? "h-4" : "h-5")}>
-        <Icon aria-hidden className="size-3.5 text-muted-foreground/60" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex min-w-0 items-start gap-1">
-          <span
-            className={cn(
-              "min-w-0 flex-1 text-muted-foreground wrap-anywhere",
-              compact ? "text-xs" : "text-sm",
-              cancelled && "line-through",
-            )}
-          >
-            <QuestionText question={question} botRef={botRef} />
-          </span>
-          {messageLink === undefined ? null : <ShowMessageButton link={messageLink} />}
-        </span>
-        <span className="flex min-w-0 items-start gap-1.5 text-2xs text-muted-foreground">
-          <span className="min-w-0 flex-1 wrap-anywhere">
-            <LinkedText
-              text={
-                dismissal === "declined"
-                  ? gt({ context: "the user declined a bot question" })`Declined`
-                  : dismissal === "ignored"
-                    ? gt({ context: "the user ignored a bot question" })`Ignored`
-                    : cancelled
-                      ? question.closeReason === null
-                        ? gt`Cancelled`
-                        : gt`Cancelled: ${{ reason: question.closeReason }}`
-                      : question.answer === null
-                        ? gt`Answered`
-                        : gt`Answer: ${{ answer: question.answer }}`
-              }
-              botRef={botRef}
-            />
-          </span>
-          <span className="shrink-0 tabular-nums">
-            <RelativeTimeLabel timestamp={question.resolvedAt ?? question.askedAt} />
-          </span>
-        </span>
-      </span>
+      </Collapsible>
     </li>
   );
 }
