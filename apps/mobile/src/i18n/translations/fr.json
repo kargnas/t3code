@@ -557,7 +557,6 @@
   "c773f8ffc9995bd7": "Le serveur de cet environnement ne permet pas encore de désactiver la clôture automatique par fil. Mettez à jour le serveur pour l’utiliser.",
   "3a0028d38a615336": "Le paramètre de clôture automatique n’a pas pu être modifié.",
   "1460e727aca3aa91": "Impossible de mettre à jour les notifications",
-  "945e7f39eb24631e": "Le serveur de cet environnement ne permet pas encore de désactiver les notifications de fin pour chaque fil. Mettez à jour le serveur pour l’utiliser.",
   "01454655d41362c8": "Les notifications de fin n’ont pas pu être modifiées.",
   "6ed54762d4e20404": "Impossible de régénérer le titre",
   "576d1af7592d38b6": "Le serveur de cet environnement ne prend pas encore en charge la régénération des titres. Mettez à jour le serveur pour régénérer les titres des fils.",

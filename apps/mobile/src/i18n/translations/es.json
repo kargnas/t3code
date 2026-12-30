@@ -557,7 +557,6 @@
   "c773f8ffc9995bd7": "El servidor de este entorno aún no permite desactivar la resolución automática por hilo. Actualiza el servidor para usarlo.",
   "3a0028d38a615336": "No se pudo cambiar el ajuste de resolución automática.",
   "1460e727aca3aa91": "No se pudieron actualizar las notificaciones",
-  "945e7f39eb24631e": "El servidor de este entorno aún no permite silenciar las notificaciones de finalización por hilo. Actualiza el servidor para usarlo.",
   "01454655d41362c8": "No se pudieron cambiar las notificaciones de finalización.",
   "6ed54762d4e20404": "No se pudo regenerar el título",
   "576d1af7592d38b6": "El servidor de este entorno aún no admite regenerar títulos. Actualiza el servidor para regenerar los títulos de los hilos.",

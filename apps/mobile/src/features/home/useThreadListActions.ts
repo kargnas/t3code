@@ -125,18 +125,6 @@ export async function setThreadCompletionsMuted(
 ): Promise<void> {
   const title = m(msg("Could not update notifications"));
   if (!checkThreadOperationPermission(m, thread, title)) return;
-  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
-  if (config?.environment.capabilities.threadCompletionMute !== true) {
-    Dialog.alert(
-      title,
-      m(
-        msg(
-          "This environment's server does not support muting completion notifications per thread yet. Update the server to use it.",
-        ),
-      ),
-    );
-    return;
-  }
   selectionHaptic();
   const result = await runAtomCommand(
     appAtomRegistry,

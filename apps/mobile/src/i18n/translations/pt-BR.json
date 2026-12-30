@@ -557,7 +557,6 @@
   "c773f8ffc9995bd7": "O servidor deste ambiente ainda não permite desativar a conclusão automática por thread. Atualize o servidor para usar este recurso.",
   "3a0028d38a615336": "Não foi possível alterar a configuração de conclusão automática.",
   "1460e727aca3aa91": "Não foi possível atualizar as notificações",
-  "945e7f39eb24631e": "O servidor deste ambiente ainda não permite silenciar as notificações de conclusão por thread. Atualize o servidor para usar este recurso.",
   "01454655d41362c8": "Não foi possível alterar as notificações de conclusão.",
   "6ed54762d4e20404": "Não foi possível regenerar o título",
   "576d1af7592d38b6": "O servidor deste ambiente ainda não suporta regenerar títulos. Atualize o servidor para regenerar títulos de threads.",

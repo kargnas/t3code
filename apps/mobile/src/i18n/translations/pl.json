@@ -557,7 +557,6 @@
   "c773f8ffc9995bd7": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego dokańczania dla pojedynczych wątków. Zaktualizuj serwer, aby z tego korzystać.",
   "3a0028d38a615336": "Nie udało się zmienić ustawienia automatycznego dokańczania.",
   "1460e727aca3aa91": "Nie udało się zaktualizować powiadomień",
-  "945e7f39eb24631e": "Serwer tego środowiska nie obsługuje jeszcze wyciszania powiadomień o ukończeniu dla pojedynczych wątków. Zaktualizuj serwer, aby z tego korzystać.",
   "01454655d41362c8": "Nie udało się zmienić powiadomień o ukończeniu.",
   "6ed54762d4e20404": "Nie udało się ponownie wygenerować tytułu",
   "576d1af7592d38b6": "Serwer tego środowiska nie obsługuje jeszcze ponownego generowania tytułów. Zaktualizuj serwer, aby ponownie generować tytuły wątków.",
