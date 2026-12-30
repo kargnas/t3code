@@ -1192,7 +1192,10 @@ function ThreadDetailBody(
       : floatingStatus;
   const effectiveExtensionStatus = isBotCleanView ? null : extensionStatus;
   const effectiveAgentsSegment = isBotCleanView ? null : agentsSegment;
-  const effectiveQueuedCount = isBotCleanView ? 0 : queuedCount;
+  // The bot's conversation ends with its waiting messages, so their count shows only while that end
+  // is out of sight. There is nothing for it to cover at the end, so it takes no room there.
+  const queueInFeed = isBotThreadId(props.selectedThread.id);
+  const effectiveQueuedCount = queueInFeed ? 0 : queuedCount;
   const effectiveDevicePreviewCount = isBotCleanView ? 0 : devicePreviewCount;
   const effectiveBrowserTabCount = isBotCleanView ? 0 : browserTabCount;
   const showWorkingControl = effectiveFloatingStatus !== null;
@@ -2178,7 +2181,7 @@ function ThreadDetailBody(
                         threadId: props.selectedThread.id,
                       });
                     }}
-                    queuedCount={effectiveQueuedCount}
+                    queuedCount={queueInFeed && !isAtEnd ? queuedCount : effectiveQueuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {

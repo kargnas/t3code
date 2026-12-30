@@ -13,6 +13,7 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
   appendPendingThreadMessages,
+  appendQueuedMessages,
   createThreadFeedGrouping,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
@@ -27,7 +28,26 @@ const pending = (id: string): QueuedThreadMessage => ({
   createdAt: "2026-09-06T10:00:00.000Z",
 });
 
+const queued = (id: string) =>
+  ({ messageId: MessageId.make(id) }) as Parameters<typeof appendQueuedMessages>[1][number];
+
 describe("pending timeline messages", () => {
+  it("ends the feed with the waiting messages, each once, on the row its sent message will have", () => {
+    const feed = appendPendingThreadMessages(
+      [],
+      [],
+      [pending("sending"), { ...pending("steering"), dispatchMode: "steer" }],
+    );
+    const rows = appendQueuedMessages(feed, [queued("b"), queued("a"), queued("sending")]);
+    expect(rows.map(({ type, id }) => [type, id])).toEqual([
+      ["message", "steering"],
+      ["queued-message", "b"],
+      ["queued-message", "a"],
+      ["message", "sending"],
+    ]);
+    expect(appendQueuedMessages(feed, [])).toBe(feed);
+  });
+
   it("keeps unchanged row identities while text streams and updates adjacent grouping", () => {
     const group = createThreadFeedGrouping();
     const [first, second, third] = appendPendingThreadMessages(
