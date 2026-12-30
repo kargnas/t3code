@@ -171,7 +171,7 @@ export function appendGuestPendingMessages(
   ];
 }
 
-/** Waiting messages go last. One this device is still sending keeps the row it has. */
+/** Waiting messages go last. One this device still sends to wait keeps its own row, behind them. */
 export function appendQueuedMessages(
   presentedFeed: ReadonlyArray<ThreadFeedRow>,
   queuedRuns: ReadonlyArray<QueuedThreadRun>,
@@ -184,7 +184,15 @@ export function appendQueuedMessages(
     queuedRuns,
     index,
   }));
-  return [...presentedFeed, ...waiting.filter(({ id }) => !shownIds.has(id))];
+  const willWait = (entry: ThreadFeedRow) =>
+    entry.type === "message" &&
+    entry.pendingMessage !== undefined &&
+    entry.pendingMessage.dispatchMode !== "steer";
+  return [
+    ...presentedFeed.filter((entry) => !willWait(entry)),
+    ...waiting.filter(({ id }) => !shownIds.has(id)),
+    ...presentedFeed.filter(willWait),
+  ];
 }
 
 export function appendPendingThreadMessages(

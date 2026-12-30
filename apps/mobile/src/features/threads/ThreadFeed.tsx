@@ -6283,7 +6283,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       arrivalSide={
         bubbleMaxWidth === undefined
           ? undefined
-          : info.item.type === "message" && info.item.message.role === "user"
+          : info.item.type === "queued-message" ||
+              (info.item.type === "message" && info.item.message.role === "user")
             ? "end"
             : "start"
       }

@@ -33,13 +33,17 @@ const queued = (id: string) =>
 
 describe("pending timeline messages", () => {
   it("ends the feed with the waiting messages, each once, on the row its sent message will have", () => {
-    const feed = appendPendingThreadMessages([], [], [pending("sent"), pending("sending")]);
-    const rows = appendQueuedMessages(feed, [queued("sending"), queued("b"), queued("a")]);
+    const feed = appendPendingThreadMessages(
+      [],
+      [],
+      [pending("sending"), { ...pending("steering"), dispatchMode: "steer" }],
+    );
+    const rows = appendQueuedMessages(feed, [queued("b"), queued("a"), queued("sending")]);
     expect(rows.map(({ type, id }) => [type, id])).toEqual([
-      ["message", "sent"],
-      ["message", "sending"],
+      ["message", "steering"],
       ["queued-message", "b"],
       ["queued-message", "a"],
+      ["message", "sending"],
     ]);
     expect(appendQueuedMessages(feed, [])).toBe(feed);
   });
