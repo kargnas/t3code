@@ -86,6 +86,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
 import {
   memo,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -1469,7 +1470,9 @@ export default function Sidebar({
   const excludedProjectKeys = inNoProjectTab ? EMPTY_KEYS : noProjectTabKeys;
   // Older settled rows load per project, so Projects asks for every known project but scratch.
   const settledScopeProjectKeys = scopedProjectKeys ?? projectsTabKeys;
-  const excludeAgentCreated = !showAgentStartedThreads;
+  // Hundreds of rows take longer than a frame to draw, so the button answers the press first.
+  const listedAgentStartedThreads = useDeferredValue(persistedShowAgentStartedThreads);
+  const excludeAgentCreated = !(listedAgentStartedThreads[threadTab] || revealShowsAgentThread);
   const viewedThread = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
   // Rows the open thread keeps listed, such as its parked Settled row, can shift the list once
   // the tab's page lands, so the anchor goes back once more then.
