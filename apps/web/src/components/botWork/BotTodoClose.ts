@@ -24,6 +24,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { botQuestionIgnore } from "../../state/bot";
 import { useQuietThreadShell, useThreadItemCount } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
+import { shownDraftTarget } from "../chat/useQueuedRunEdit";
 import { useBotFileRevision, useBotFolderFile } from "./BotQuestions";
 import { useBotTodoRegrouping } from "./BotTodoRegroup";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -118,9 +119,10 @@ export function useWebBotTodoClose(environmentId: EnvironmentId) {
   };
 }
 
-/** Inserts a to-do mention into the bot thread's composer draft without sending a message. */
+/** Inserts a to-do mention into the draft the bot's composer shows, without sending a message. */
 export function mentionWebBotTodo(botRef: ScopedThreadRef, todo: BotTodo): void {
   const store = useComposerDraftStore.getState();
-  const currentPrompt = store.getComposerDraft(botRef)?.prompt ?? "";
-  store.setPrompt(botRef, appendBotTodoMention(currentPrompt, todo));
+  const target = shownDraftTarget(botRef);
+  const currentPrompt = store.getComposerDraft(target)?.prompt ?? "";
+  store.setPrompt(target, appendBotTodoMention(currentPrompt, todo));
 }

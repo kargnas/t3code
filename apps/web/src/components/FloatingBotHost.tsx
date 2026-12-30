@@ -1,3 +1,4 @@
+import { composerShortcutEmpty } from "@t3tools/client-runtime/composer-shortcut-context";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -31,7 +32,12 @@ import {
   toggleBotPane,
   useBotPaneStore,
 } from "../botPane";
-import { composerDraftHasUserContent, useComposerDraftStore } from "../composerDraftStore";
+import {
+  composerDraftHasNonPromptContent,
+  composerDraftHasUserContent,
+  composerTargetKey,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { isElectron } from "../env";
 import {
   closeFloatingBot,
@@ -63,6 +69,7 @@ import {
 } from "../hooks/usePrebuiltPanel";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
+import { isEditableFocused } from "../lib/editableFocus";
 import {
   botToggleAcceleratorFromKeybindings,
   buildFloatingBotGlassFrame,
@@ -117,9 +124,13 @@ import {
   type FloatingBotDockDragHandlers,
 } from "./floatingBot/FloatingBotDock";
 import { BotReplyNavigationContext } from "./chat/MessageReply";
+import { countPreparingComposerImages } from "./chat/preparingComposerImages";
+import type { QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
+import { shownDraftTarget } from "./chat/useQueuedRunEdit";
 import { resolveThreadStatusPresentation, TopStatusIcon } from "./sidebar/SidebarThreadRow";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
+import { FloatingBotQueuedMessages } from "./floatingBot/FloatingBotQueuedMessages";
 import {
   FloatingBotWorkSidebar,
   FloatingBotWorkToggleButton,
@@ -611,6 +622,8 @@ function FloatingBotAirFloatShell({
     ),
   );
   const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const queueRef = useRef<QueuedRunsControlHandle>(null);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   // Whether the composer had the keys last. A press that only moves the panel does not take them.
   const composerHasKeysRef = useRef(true);
   // Focusing an element does not give its window the keys; showing the open panel does.
@@ -1544,6 +1557,41 @@ function FloatingBotAirFloatShell({
     };
   }, [desktopPanel, ownerWindow, scheduleGeometrySync]);
 
+  /** The main window's keys for its queue: send the first message, edit the last. */
+  const runQueueShortcut = useStableCallback((event: KeyboardEvent, target: Element | null) => {
+    if (queueRef.current === null || event.isComposing || event.keyCode === 229) return false;
+    const draftTarget = shownDraftTarget(threadRef);
+    const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+    const command = resolveShortcutCommand(
+      event,
+      appAtomRegistry.get(primaryServerKeybindingsAtom),
+      {
+        matchCommand: (candidate) =>
+          candidate === "thread.steerQueuedMessage" || candidate === "thread.editQueuedMessage",
+        context: {
+          editableFocus: isEditableFocused(target),
+          composerFocus:
+            target?.closest(`${FLOATING_BOT_DOCK_SELECTOR} [contenteditable='true']`) != null,
+          composerEmpty: composerShortcutEmpty({
+            editingQueuedMessage: draftTarget !== threadRef,
+            pendingQuestion: false,
+            hasNonPromptContent: composerDraftHasNonPromptContent(draft),
+            preparingImages: countPreparingComposerImages(composerTargetKey(draftTarget)) > 0,
+            pendingDraftWork: false,
+            dictating: false,
+            prompt: draft?.prompt ?? "",
+          }),
+        },
+      },
+    );
+    if (command === "thread.steerQueuedMessage") {
+      return !popupOpen() && queueRef.current.steerNext(event.repeat);
+    }
+    if (command !== "thread.editQueuedMessage" || popupOpen()) return false;
+    const caret = editorRef.current?.readSelectionRange();
+    return caret?.start === 0 && caret.end === 0 && queueRef.current.editLatest(event.repeat);
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles bot.toggle, Cmd/Ctrl+W close, Esc, Cmd+ArrowUp height toggle, focus sync, and popup click-through
   useEffect(() => {
     if (!shown) return;
@@ -1587,6 +1635,12 @@ function FloatingBotAirFloatShell({
         event.stopPropagation();
         if (useFloatingBotStore.getState().stash !== null) openFromStash();
         else closeFloatingBot();
+        return;
+      }
+
+      if (runQueueShortcut(event, targetEl)) {
+        event.preventDefault();
+        event.stopPropagation();
         return;
       }
 
@@ -1820,6 +1874,7 @@ function FloatingBotAirFloatShell({
     pressMovesPanelAt,
     scheduleGeometrySync,
     reconcileHistoryOpacity,
+    runQueueShortcut,
   ]);
 
   // A menu opened from the dock is its child in React, so its events arrive here, but it is not
@@ -2055,7 +2110,7 @@ function FloatingBotAirFloatShell({
     if (!drawn) showHudError(gt`The original message shows only when every step is shown.`);
   });
   const handleReply = useStableCallback((reply: ResponseContextRecord) => {
-    useComposerDraftStore.getState().setReplyTo(threadRef, reply);
+    useComposerDraftStore.getState().setReplyTo(shownDraftTarget(threadRef), reply);
     focusComposerAtEnd();
   });
   const replyNavigation = {
@@ -2241,6 +2296,16 @@ function FloatingBotAirFloatShell({
                 jump={jump}
                 onJumped={handleJumped}
                 onReply={handleReply}
+                tail={
+                  <FloatingBotQueuedMessages
+                    threadRef={threadRef}
+                    keybindings={keybindings}
+                    queueRef={queueRef}
+                    onExpandImage={setExpandedImage}
+                    onFocusComposer={focusComposerAtEnd}
+                    onError={showHudError}
+                  />
+                }
                 dock={
                   <>
                     {hudError !== null ? (
@@ -2252,7 +2317,9 @@ function FloatingBotAirFloatShell({
                         className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs"
                       >
                         <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
-                        <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
+                        <span className="min-w-0 flex-1 wrap-anywhere whitespace-pre-line">
+                          {hudError}
+                        </span>
                         <button
                           type="button"
                           aria-label={gt`Dismiss error`}

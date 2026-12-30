@@ -107,6 +107,12 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   label: "web-queued-run-edits",
 });
 
+/** The draft the thread's composers show: that of its open queued message, or its own. */
+export function shownDraftTarget(threadRef: ScopedThreadRef): ComposerThreadTarget {
+  const edit = queuedRunEdits.get(scopedThreadKey(threadRef));
+  return edit === null ? threadRef : queuedRunEditDraftId(threadRef, edit.runId);
+}
+
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
   readonly prompt: string;
@@ -237,7 +243,12 @@ export function useQueuedRunEdit(input: {
   readonly serverProjection: Pick<ThreadStructure, "thread" | "runs" | "messages"> | null;
   readonly openQuestionCount: number;
   readonly promptRef: { current: string };
-  readonly composerRef: RefObject<ChatComposerHandle | null>;
+  readonly composerRef: RefObject<Pick<
+    ChatComposerHandle,
+    "focusAtEnd" | "resetCursorState"
+  > | null>;
+  /** Also tells an unsaved edit whose message left the queue where the toast is out of sight. */
+  readonly onLeftQueue?: (notice: string) => void;
 }) {
   const m = useMessages();
   const {
@@ -434,20 +445,21 @@ export function useQueuedRunEdit(input: {
           const title = appAtomRegistry.get(
             environmentThreadShells.threadShellAtom(threadRef),
           )?.title;
+          const notice = {
+            title: m(msg("Queued message is no longer queued")),
+            description:
+              title === undefined
+                ? recovery === "kept"
+                  ? m(msg("Your unsaved edit was kept in the composer."))
+                  : m(msg("Your unsaved edit was discarded."))
+                : recovery === "kept"
+                  ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
+                  : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+          };
           toastManager.add(
-            stackedThreadToast({
-              type: recovery === "kept" ? "info" : "warning",
-              title: m(msg("Queued message is no longer queued")),
-              description:
-                title === undefined
-                  ? recovery === "kept"
-                    ? m(msg("Your unsaved edit was kept in the composer."))
-                    : m(msg("Your unsaved edit was discarded."))
-                  : recovery === "kept"
-                    ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
-                    : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
-            }),
+            stackedThreadToast({ type: recovery === "kept" ? "info" : "warning", ...notice }),
           );
+          input.onLeftQueue?.(`${notice.title}\n${notice.description}`);
         },
       },
     );
