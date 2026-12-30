@@ -1180,6 +1180,7 @@ function listItemFromShell(
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
+    ...(shell.completionNotifications?.muted ? { completionsMuted: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...threadBackgroundWork(shell),
     waitingForInput: shell.pendingRuntimeRequest !== null,

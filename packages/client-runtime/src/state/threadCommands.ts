@@ -56,6 +56,7 @@ import {
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadGroup,
+  setThreadCompletionNotifications,
   setThreadToolOverrides,
   pinThread,
   reorderPinnedThread,
@@ -215,7 +216,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     return { requestId, sequence: result.sequence };
   });
 
-  // Counts the commands that move or remove a thread's row. A list that holds its rows while
+  // Counts the commands that move, mark or remove a thread's row. A list that holds its rows while
   // environments synchronize (`stepSteadyShells`) shows the user's own change at once.
   const rowActionsAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make(0).pipe(Atom.keepAlive),
@@ -293,6 +294,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     linkIssue: threadCommand("link-issue", linkThreadIssue),
     unlinkIssue: threadCommand("unlink-issue", unlinkThreadIssue),
     setGroup: threadCommand("set-group", setThreadGroup),
+    setCompletionNotifications: threadCommand(
+      "set-completion-notifications",
+      setThreadCompletionNotifications,
+    ),
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
@@ -386,6 +391,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
     setGroup: rowAction(sent.setGroup),
+    setCompletionNotifications: rowAction(sent.setCompletionNotifications),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   /**
@@ -511,6 +517,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     ),
     markUnread: early(commands.markUnread, () => ThreadShellUpdates.markUnread),
     setGroup: early(commands.setGroup, ThreadShellUpdates.setGroup),
+    setCompletionNotifications: early(
+      commands.setCompletionNotifications,
+      ThreadShellUpdates.setCompletionNotifications,
+    ),
     archive: early(commands.archive, () => ThreadShellUpdates.archive),
     delete: early(commands.delete, ThreadShellUpdates.remove),
   };

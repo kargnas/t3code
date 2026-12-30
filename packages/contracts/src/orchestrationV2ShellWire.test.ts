@@ -179,6 +179,7 @@ describe("compact shell wire codec", () => {
       visibleItemCount: 18,
       updatedAt: t1,
       pinnedAt: t1,
+      completionNotifications: { muted: true, changedAt: "2026-10-02T00:00:00.000Z" },
       lastVisitedAt: t1,
     });
     const settledThreads = Array.from({ length: 25 }, (_, index) => {

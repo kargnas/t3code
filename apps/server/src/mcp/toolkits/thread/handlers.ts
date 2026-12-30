@@ -523,6 +523,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         case "mark_unread":
           command = { ...common, type: "thread.mark-unread" };
           break;
+        case "mute_completions":
+        case "unmute_completions":
+          command = {
+            ...common,
+            type: "thread.completion-notifications.set",
+            muted: input.action === "mute_completions",
+          };
+          break;
         case "pin": {
           // Always send a key, as the client does: the reducer ignores it for a
           // thread that is already pinned, and a projection read before this

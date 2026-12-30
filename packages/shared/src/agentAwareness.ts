@@ -101,6 +101,22 @@ export function subagentUserWait(
   };
 }
 
+/**
+ * Whether a run that completed at `completedAtMs` stays silent. After an unmute, a later update
+ * such as a rename publishes the thread again, so a run that ended while muted has to stay silent.
+ */
+export function completionMuted(
+  thread: Pick<OrchestrationV2ThreadShell, "completionNotifications">,
+  completedAtMs: number | null,
+): boolean {
+  const notifications = thread.completionNotifications;
+  if (notifications == null) return false;
+  return (
+    notifications.muted ||
+    (completedAtMs !== null && completedAtMs <= Date.parse(notifications.changedAt))
+  );
+}
+
 export interface AgentAwarenessState {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -127,10 +143,12 @@ export interface ProjectThreadAwarenessV2Input {
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
+    | "completionNotifications"
     | "delegatedFrom"
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "latestRunCompletedAt"
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "modelSelection"
@@ -161,7 +179,14 @@ export function projectThreadAwarenessV2(
   // A stopped run, or a scheduled check that said nothing, has no result to announce.
   if (
     phase === "completed" &&
-    (thread.latestRunStopRequested === true || thread.latestRunQuiet === true)
+    (thread.latestRunStopRequested === true ||
+      thread.latestRunQuiet === true ||
+      completionMuted(
+        thread,
+        thread.latestRunCompletedAt == null
+          ? null
+          : DateTime.toEpochMillis(thread.latestRunCompletedAt),
+      ))
   ) {
     return null;
   }

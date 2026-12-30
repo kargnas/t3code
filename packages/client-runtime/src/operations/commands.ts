@@ -181,6 +181,10 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly expectedGroup?: ThreadGroup | null;
 }
 
+export interface SetThreadCompletionNotificationsInput extends ThreadCommandInput {
+  readonly muted: boolean;
+}
+
 interface StartThreadBootstrap {
   readonly createThread?: {
     readonly projectId: ProjectId;
@@ -881,6 +885,17 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
     threadId: input.threadId,
     group: input.group,
     ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
+  });
+});
+
+export const setThreadCompletionNotifications = Effect.fn(
+  "EnvironmentCommands.setThreadCompletionNotifications",
+)(function* (input: SetThreadCompletionNotificationsInput) {
+  return yield* dispatch({
+    type: "thread.completion-notifications.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    muted: input.muted,
   });
 });
 
