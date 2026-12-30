@@ -22,13 +22,19 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { useContext, useRef } from "react";
+import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { jumpToBotMessage, useBotMessageJumpStore } from "~/botMessageJump";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { useFloatingBotStore, type FloatingBotSurface } from "~/floatingBotStore";
+import {
+  destroyFloatingBotSurface,
+  ensureFloatingBotSurface,
+  useFloatingBotStore,
+  type FloatingBotSurface,
+} from "~/floatingBotStore";
 import {
   FLOATING_BOT_INACTIVE_HISTORY_OPACITY,
   NO_FLOATING_BOT_FEED_FADE,
@@ -1726,6 +1732,65 @@ it("uses the narrow bot column for a long reply with a thread link in a wide win
   expect(bubble.offsetWidth).toBeGreaterThan(feed.clientWidth * 0.75);
   expect(short.offsetWidth).toBeLessThan(feed.clientWidth / 2);
   expect(feed.scrollWidth).toBe(feed.clientWidth);
+});
+
+it("keeps a message with a table clear of the messages around it in the desktop panel's window", async () => {
+  const table = "| Step | Result |\n| --- | --- |\n| 1 | Passed |\n| 2 | Passed |";
+  const rows = [
+    ...makeBotConversationItems(BOT_THREAD_REF, 1),
+    makeBotReplyRow(BOT_THREAD_REF, "before", 3, "The checks have finished.", false),
+    makeBotReplyRow(BOT_THREAD_REF, "table", 4, `The results:\n\n${table}\n\n${table}`, false),
+    makeBotReplyRow(BOT_THREAD_REF, "after", 5, "Nothing else is open.", true),
+  ];
+  using stack = new DisposableStack();
+  provideTimelineRows(stack, Atom.make(rows));
+  using _shell = vi
+    .spyOn(environmentThreadShells, "quietThreadShellAtom")
+    .mockReturnValue(Atom.make(makeBotShell()));
+  using _bridge = stubGlobal("desktopBridge", {
+    allowFloatingBot: () => Promise.resolve(),
+    getClientSettings: () => Promise.resolve(null),
+    getSystemLocale: () => "en-US",
+  });
+  stack.defer(destroyFloatingBotSurface);
+  const surface = (await ensureFloatingBotSurface())!;
+  const noop = () => {};
+  await using _screen = await render(
+    createPortal(
+      <div className="flex h-160 w-[350px] flex-col">
+        <FloatingBotFeed
+          threadRef={BOT_THREAD_REF}
+          open
+          desktopPanel
+          optimisticMessages={[]}
+          working={false}
+          onPruneOptimisticMessages={noop}
+          onExpandImage={noop}
+          onOpenFile={noop}
+          fadeRef={{ current: NO_FLOATING_BOT_FEED_FADE }}
+          onGeometryChange={noop}
+          onGeometryFrame={noop}
+        />
+      </div>,
+      surface.root,
+    ),
+  );
+
+  await vi.waitFor(() => expect(surface.root.querySelectorAll("table")).toHaveLength(2));
+  const bubbles = [...surface.root.querySelectorAll<HTMLElement>("[data-floating-bubble-id]")];
+  expect(bubbles.map((bubble) => bubble.dataset.floatingBubbleId)).toEqual(
+    expect.arrayContaining(["before", "table", "after"]),
+  );
+  const covered = bubbles.slice(1).flatMap((bubble, index) => {
+    const above = bubbles[index]!;
+    const pixels = above.getBoundingClientRect().bottom - bubble.getBoundingClientRect().top;
+    return pixels > 0
+      ? [
+          `${bubble.dataset.floatingBubbleId} covers ${pixels}px of ${above.dataset.floatingBubbleId}`,
+        ]
+      : [];
+  });
+  expect(covered).toEqual([]);
 });
 
 it("keeps emotion dot buttons out of bot bubble body width while preserving inspector toggle across pane and floating surfaces", async () => {

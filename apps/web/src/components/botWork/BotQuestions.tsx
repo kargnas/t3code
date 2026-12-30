@@ -778,7 +778,7 @@ export function BotQuestionRow({
         if (!editedRef.current || row.contains(page.activeElement)) return;
         if (decide(null) && press !== null) ignoreStrayPresses(press);
       });
-    // The floating bot's page is in quirks mode, where a bare `:active` matches links only.
+    // A thread pop-out's page is in quirks mode, where a bare `:active` matches links only.
     if (!page.documentElement.matches("html:active")) {
       leave(null);
       return;

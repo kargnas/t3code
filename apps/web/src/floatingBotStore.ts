@@ -296,6 +296,10 @@ async function openFloatingBotLayer(name: string): Promise<FloatingBotLayer | nu
   const child = window.open("about:blank", name, "popup");
   if (child === null) return null;
 
+  // An empty pop-up is in quirks mode, where the `height: 100%` of a table's box takes the height of
+  // a box further out. Writing removes the document's listeners, so it comes before any is added.
+  child.document.write("<!doctype html>");
+  child.document.close();
   makeNodesWithMainDocument(child.document);
   const { setBreakpointWidths, stopMirroringStyles } = mirrorFloatingBotStyles(child.document);
   const closed = new Promise<"closed">((resolve) => {
@@ -331,7 +335,7 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
   if (existing !== null && !existing.window.closed) {
     return Promise.resolve(existing);
   }
-  if (!isElectron || typeof window.desktopBridge?.allowFloatingBot !== "function") {
+  if (typeof window.desktopBridge?.allowFloatingBot !== "function") {
     return Promise.resolve(null);
   }
   if (warmingPromise !== null) return warmingPromise;
