@@ -331,7 +331,7 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
   if (existing !== null && !existing.window.closed) {
     return Promise.resolve(existing);
   }
-  if (!isElectron || typeof window.desktopBridge?.allowFloatingBot !== "function") {
+  if (typeof window.desktopBridge?.allowFloatingBot !== "function") {
     return Promise.resolve(null);
   }
   if (warmingPromise !== null) return warmingPromise;
