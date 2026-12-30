@@ -113,9 +113,20 @@ export function QueuedRunsControl({
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
+  /** The floating bot's panel: a message and its buttons share one glass island. */
+  readonly floating?: boolean;
+  /** Tells a failed action in the view itself instead of in a toast of the main window. */
+  readonly onError?: (message: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const floating = props.floating === true;
+  // The panel is narrower than the breakpoint that makes `xs` as small as the text beside it.
+  const textButtonSize = floating ? "compact" : "xs";
+  const showFailure = (title: string, description?: string) => {
+    if (props.onError) props.onError([title, description].filter(Boolean).join("\n"));
+    else toastManager.add({ type: "error", title, description });
+  };
   const steerShortcutLabel = props.steerShortcut ? formatShortcutLabel(props.steerShortcut) : null;
   const steerShortcutKeyParts = props.steerShortcut
     ? formatShortcutKeyParts(props.steerShortcut)
@@ -217,14 +228,12 @@ export function QueuedRunsControl({
     setBusyRunId(null);
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: messages(msg("Could not send queued message")),
-        description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, messages) ?? error.message)
-            : messages(msg("An error occurred.")),
-      });
+      showFailure(
+        messages(msg("Could not send queued message")),
+        error instanceof Error
+          ? (thrownErrorMessage(error, messages) ?? error.message)
+          : messages(msg("An error occurred.")),
+      );
     }
   };
 
@@ -292,12 +301,10 @@ export function QueuedRunsControl({
     });
     setBusyRunId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      toastManager.add({
-        type: "error",
-        title:
-          errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
+      showFailure(
+        errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
           messages(msg("An error occurred.")),
-      });
+      );
     }
   };
 
@@ -312,7 +319,10 @@ export function QueuedRunsControl({
       )}`}
       data-thread-queue="true"
       // Anchors the sr-only live region; unanchored, it escapes the timeline scroller and makes the chat column scroll.
-      className="relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-4"
+      className={cn(
+        "relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col",
+        floating ? "gap-1.5" : "gap-2 pb-4",
+      )}
     >
       <span className="sr-only" aria-live="polite">
         {gt`${plural(
@@ -323,7 +333,10 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol className="flex flex-col items-end gap-3" id={queueListId}>
+      <ol
+        className={cn("flex flex-col items-end", floating ? "gap-1.5" : "gap-3")}
+        id={queueListId}
+      >
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
@@ -355,12 +368,13 @@ export function QueuedRunsControl({
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
+                floating={floating}
               >
                 {props.canOperateThread &&
                 item.serverIndex !== null &&
                 queued.length > 1 &&
                 !isEditing ? (
-                  <span className="flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
+                  <span className={cn("flex", !floating && SHOWN_ON_HOVER)}>
                     {queuedRunMoves(queued, item.serverIndex, messages).map(
                       ({ id, title, beforeRunId }) => (
                         <SharedTooltipTrigger
@@ -412,7 +426,7 @@ export function QueuedRunsControl({
                       }
                     >
                       <Button
-                        size="xs"
+                        size={textButtonSize}
                         variant="ghost-muted"
                         disabled={item.runId === null || busyRunId !== null}
                         onClick={() => {
@@ -423,7 +437,7 @@ export function QueuedRunsControl({
                       >
                         <ArrowUpIcon />
                         <T>Send now</T>
-                        {item.serverIndex === 0 && steerShortcutKeyParts ? (
+                        {item.serverIndex === 0 && steerShortcutKeyParts && !floating ? (
                           <span aria-hidden className="inline-flex pointer-coarse:hidden">
                             <KbdGroup>
                               {steerShortcutKeyParts.map((part, index) => (
@@ -452,7 +466,7 @@ export function QueuedRunsControl({
                       <T>Editing in the composer</T>
                     </span>
                     <Button
-                      size="xs"
+                      size={textButtonSize}
                       variant="ghost"
                       aria-label={gt`Cancel editing queued message`}
                       disabled={props.isSavingEdit === true}
@@ -526,7 +540,13 @@ export function QueuedRunsControl({
         })}
       </ol>
       {collapsible ? (
-        <div className="self-end pe-1 text-xs pointer-coarse:[&_[data-slot=inline-button]]:relative pointer-coarse:[&_[data-slot=inline-button]]:after:absolute pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-x-1.5 pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-y-3.5">
+        <div
+          className={cn(
+            "self-end text-xs pointer-coarse:[&_[data-slot=inline-button]]:relative pointer-coarse:[&_[data-slot=inline-button]]:after:absolute pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-x-1.5 pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-y-3.5",
+            floating ? "floating-bot-glass-island rounded-full px-2.5 py-1" : "pe-1",
+          )}
+          {...(floating ? GLASS_ISLAND : {})}
+        >
           <InlineButton
             tone="muted"
             aria-expanded={showAll}
@@ -557,6 +577,10 @@ export function QueuedRunsControl({
     </section>
   );
 }
+
+const SHOWN_ON_HOVER =
+  "opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100";
+const GLASS_ISLAND = { "data-floating-glass-rect": "bubble", "data-floating-glass-radius": "16" };
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
@@ -611,8 +635,10 @@ function QueuedMessage(props: {
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly children: ReactNode;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
+  readonly floating: boolean;
 }) {
   const gt = useGT();
+  const { floating } = props;
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
@@ -645,8 +671,17 @@ function QueuedMessage(props: {
           }
         : null;
   const bodyVisible = fold === null || expanded;
+  // Dashed and unfilled: a turn that has not been sent yet.
+  const edge = cn(
+    "min-w-0 rounded-2xl border border-dashed",
+    props.isEditing
+      ? "border-primary/60 text-foreground"
+      : attribution === "guest"
+        ? "border-guest/50 text-muted-foreground"
+        : "border-muted-foreground/40 text-muted-foreground",
+  );
 
-  return (
+  const content = (
     <>
       {attribution === "t3code" ? (
         <p className="me-1 text-2xs text-muted-foreground/70">
@@ -656,16 +691,11 @@ function QueuedMessage(props: {
       {presentation?.guestName === undefined ? null : (
         <GuestMessageName name={presentation.guestName} />
       )}
-      {/* Dashed and unfilled: a turn that has not been sent yet. */}
       <div
         className={cn(
-          "flex min-w-0 max-w-[80%] flex-col rounded-2xl border border-dashed text-sm",
-          props.isEditing
-            ? "border-primary/60 text-foreground"
-            : attribution === "guest"
-              ? "border-guest/50 text-muted-foreground"
-              : "border-muted-foreground/40 text-muted-foreground",
-          fold === null && "px-3 py-2",
+          "flex min-w-0 flex-col",
+          floating ? "max-w-full text-xs text-foreground" : cn(edge, "max-w-[80%] text-sm"),
+          fold === null && !floating && "px-3 py-2",
           fold !== null && expanded && "w-full",
         )}
       >
@@ -689,6 +719,8 @@ function QueuedMessage(props: {
             className={cn(
               "flex flex-col gap-2",
               fold !== null && "max-h-96 overflow-auto px-3 pb-2",
+              // A long message scrolls by itself: the small panel keeps room for the conversation.
+              floating && "max-h-24 overflow-y-auto",
             )}
           >
             {props.thumbnails.length > 0 ? (
@@ -726,9 +758,20 @@ function QueuedMessage(props: {
           </div>
         ) : null}
       </div>
-      <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
+      <div
+        className={cn(
+          "flex items-center gap-0.5 text-xs text-muted-foreground",
+          floating ? "max-w-full flex-wrap justify-end" : "pe-1",
+        )}
+      >
         {props.message ? (
-          <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
+          <span
+            className={cn(
+              "me-1 flex items-center",
+              floating ? "gap-1" : cn("gap-2 px-1", SHOWN_ON_HOVER),
+            )}
+          >
+            {floating ? <Clock3Icon aria-hidden className="size-3" /> : null}
             {scheduledTaskId ? (
               <InlineButton
                 tone="muted"
@@ -752,5 +795,18 @@ function QueuedMessage(props: {
         {props.children}
       </div>
     </>
+  );
+  return floating ? (
+    <div
+      {...GLASS_ISLAND}
+      className={cn(
+        "floating-bot-glass-island flex max-w-[90%] flex-col items-end gap-1 px-2.5 py-1.5",
+        edge,
+      )}
+    >
+      {content}
+    </div>
+  ) : (
+    content
   );
 }

@@ -53,6 +53,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   startComposerTurn,
+  threadEnvironment,
 } from "~/state/threads";
 import type { ChatMessage } from "~/types";
 import { render, stubGlobal } from "../../../test/render";
@@ -60,16 +61,21 @@ import { BotCleanFeed } from "../chat/BotCleanFeed";
 import { HiddenThreadContext } from "../chat/backgroundThread";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { FloatingBotHost } from "../FloatingBotHost";
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { FloatingBotComposer } from "./FloatingBotComposer";
 import { FloatingBotFeed } from "./FloatingBotFeed";
+import { FloatingBotQueuedMessages } from "./FloatingBotQueuedMessages";
 import { AuthStandardClientScopes, type AuthSessionState } from "@t3tools/contracts/auth";
 import {
   botThreadId,
   EnvironmentId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
@@ -2473,4 +2479,226 @@ it("dims only the conversation history when the desktop floating bot loses focus
     expect(hideFloatingBot).toHaveBeenCalled();
     expect(useFloatingBotStore.getState().mounted).toBe(false);
   });
+});
+
+/** The bot at work, with a message that was sent later but waits behind another one. */
+function mockBotQueue(stack: AsyncDisposableStack) {
+  const base = makeBotProjection({});
+  const [activeRun] = base.projection.runs;
+  const [firstMessage] = base.projection.messages;
+  const queued = (id: string, ordinal: number, queuePosition: number) => ({
+    run: {
+      ...activeRun!,
+      id: RunId.make(`run-${id}`),
+      ordinal,
+      queuePosition,
+      userMessageId: MessageId.make(`message-${id}`),
+      status: "queued" as const,
+      startedAt: null,
+    },
+    message: {
+      ...firstMessage!,
+      id: MessageId.make(`message-${id}`),
+      runId: RunId.make(`run-${id}`),
+      text: `${id} text`,
+    },
+  });
+  const structureWith = (
+    entries: ReadonlyArray<ReturnType<typeof queued>>,
+  ): EnvironmentThreadStructure => ({
+    ...base,
+    projection: {
+      ...base.projection,
+      runs: [
+        { ...activeRun!, activeAttemptId: RunAttemptId.make("bot-attempt") },
+        ...entries.map(({ run }) => run),
+      ],
+      messages: [firstMessage!, ...entries.map(({ message }) => message)],
+      providerTurns: [
+        {
+          id: ProviderTurnId.make("bot-turn"),
+          providerThreadId: ProviderThreadId.make("bot-provider-thread"),
+          nodeId: NodeId.make("bot-node"),
+          runAttemptId: RunAttemptId.make("bot-attempt"),
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: AT,
+          completedAt: null,
+        },
+      ],
+    },
+  });
+  const later = queued("later", 2, 2);
+  const sooner = queued("sooner", 3, 1);
+  const shellAtom = Atom.make<EnvironmentThreadShell | null>(makeBotShell());
+  const projectionAtom = Atom.make<EnvironmentThreadStructure | null>(
+    structureWith([later, sooner]),
+  );
+  const structureValueOf = Atom.family((select: (structure: ThreadStructure | null) => unknown) =>
+    Atom.make((get) => select(get(projectionAtom)?.projection ?? null)),
+  );
+
+  stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
+  stack.use(
+    vi
+      .spyOn(environmentThreadDetails, "structureValueAtom")
+      .mockImplementation((_ref, select) => structureValueOf(select) as never),
+  );
+  provideTimelineRows(
+    stack,
+    Atom.make<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>(
+      makeBotConversationItems(BOT_THREAD_REF, 1),
+    ),
+  );
+  stack.use(
+    vi
+      .spyOn(environmentThreadDetails, "historyAtom")
+      .mockReturnValue(Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HISTORY_META)),
+  );
+  stack.use(
+    vi
+      .spyOn(environmentSession, "sessionStateAtom")
+      .mockReturnValue(
+        AUTHENTICATED_SESSION_ATOM as ReturnType<typeof environmentSession.sessionStateAtom>,
+      ),
+  );
+  stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
+  stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
+  stack.use(vi.spyOn(botSync, "statusValueAtom").mockReturnValue(Atom.make(null) as never));
+  const done = () => Effect.succeed({ sequence: 1 }) as never;
+  const promote = stack.use(
+    vi.spyOn(threadEnvironment.promoteQueuedRun, "run").mockImplementation(done),
+  );
+  const save = stack.use(vi.spyOn(threadEnvironment.editQueuedRun, "run").mockImplementation(done));
+  const cancel = stack.use(
+    vi.spyOn(threadEnvironment.cancelQueuedRun, "run").mockImplementation(done),
+  );
+  return { later, sooner, promote, save, cancel, clearQueue: structureWith([]), projectionAtom };
+}
+
+it("lists the messages that wait in the floating bot, in their order, and sends and removes them", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.use(
+    stubGlobal("desktopBridge", {
+      getClientSettings: () => Promise.resolve(null),
+      getSystemLocale: () => "en-US",
+      getLocalEnvironmentEnabled: () => false,
+      getLocalEnvironmentBootstraps: () => [],
+    }),
+  );
+  const { later, sooner, promote, cancel, clearQueue, projectionAtom } = mockBotQueue(stack);
+
+  const registry = AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(providersByEnvironmentIgnoringCheckedAtAtom, new Map()),
+      Atom.initialValue(primaryServerKeybindingsAtom, []),
+      Atom.initialValue(
+        botTargetAtom,
+        { environmentId: ENVIRONMENT_ID, threadId: BOT_THREAD_ID },
+        {
+          skipInitialRun: true,
+        },
+      ),
+      Atom.initialValue(botMachinesAtom, [
+        { environmentId: ENVIRONMENT_ID, state: null, paired: false, selectable: true },
+      ]),
+      Atom.initialValue(botWorkspaceRootAtom(ENVIRONMENT_ID), "/bot"),
+    ],
+  });
+  registry.mount(providersByEnvironmentIgnoringCheckedAtAtom);
+  registry.mount(primaryServerKeybindingsAtom);
+  registry.mount(botTargetAtom);
+  registry.mount(botMachinesAtom);
+  registry.mount(botWorkspaceRootAtom(ENVIRONMENT_ID));
+  stack.defer(() => registry.dispose());
+  // The message the floating bot sent itself, which the server has put in the queue.
+  void floatingBotOutbox.enqueue(
+    registry,
+    scopedThreadKey(BOT_THREAD_REF),
+    {
+      id: later.message.id,
+      text: "later text",
+      attachments: [],
+      createdAt: "2026-12-20T07:01:00Z",
+    },
+    () => Promise.resolve(null),
+  );
+
+  useFloatingBotStore.setState({ open: true, mounted: true, surface: null, composerOnly: false });
+  stack.defer(() => useFloatingBotStore.setState({ open: false, mounted: false }));
+  await using _screen = await render(
+    <RegistryContext value={registry}>
+      <FloatingBotHost />
+    </RegistryContext>,
+    { router: "/" },
+  );
+
+  const rows = page.getByRole("list").getByRole("listitem");
+  await expect.element(rows.nth(1)).toBeVisible();
+  expect(rows.elements().map((row) => row.querySelector("p")?.textContent)).toEqual([
+    "sooner text",
+    "later text",
+  ]);
+  await expect.element(page.getByText("later text")).toBeVisible();
+
+  await rows.nth(1).getByRole("button", { name: "Send now" }).click();
+  await vi.waitFor(() =>
+    expect(promote.mock.calls.at(-1)?.[1].input).toMatchObject({ queuedRunId: later.run.id }),
+  );
+
+  // Off a Mac, only an empty composer leaves Ctrl+Enter to the queue.
+  stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
+  await page.getByRole("textbox", { name: "Message Bot" }).click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await vi.waitFor(() =>
+    expect(promote.mock.calls.at(-1)?.[1].input).toMatchObject({ queuedRunId: sooner.run.id }),
+  );
+
+  await rows.nth(0).getByRole("button", { name: "Remove queued message" }).click();
+  await vi.waitFor(() =>
+    expect(cancel.mock.calls.at(-1)?.[1].input).toMatchObject({ runId: sooner.run.id }),
+  );
+
+  registry.set(projectionAtom, clearQueue);
+  await expect.element(page.getByText("sooner text")).not.toBeInTheDocument();
+});
+
+it("edits a message that waits in the floating bot's composer, and then shows the draft again", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { sooner, save } = mockBotQueue(stack);
+  const drafts = useComposerDraftStore.getState();
+  drafts.clearComposerContent(BOT_THREAD_REF);
+  drafts.setPrompt(BOT_THREAD_REF, "my own draft");
+  stack.defer(() => useComposerDraftStore.getState().clearComposerContent(BOT_THREAD_REF));
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <FloatingBotQueuedMessages
+        threadRef={BOT_THREAD_REF}
+        keybindings={[]}
+        queueRef={null}
+        onExpandImage={() => {}}
+        onFocusComposer={() => {}}
+        onError={() => {}}
+      />
+      <FloatingBotComposerHarness threadRef={BOT_THREAD_REF} onError={() => {}} />
+    </AppAtomRegistryProvider>,
+    { router: "/" },
+  );
+
+  const editor = page.getByRole("textbox", { name: "Message Bot" });
+  await expect.element(editor).toHaveTextContent("my own draft");
+  await page.getByRole("button", { name: "Edit queued message" }).first().click();
+  await expect.element(editor).toHaveTextContent("sooner text");
+  await editor.click();
+  await userEvent.keyboard("{End}, changed{Enter}");
+  await vi.waitFor(() =>
+    expect(save.mock.calls.at(-1)?.[1].input).toMatchObject({
+      runId: sooner.run.id,
+      text: "sooner text, changed",
+    }),
+  );
+  await expect.element(editor).toHaveTextContent("my own draft");
 });

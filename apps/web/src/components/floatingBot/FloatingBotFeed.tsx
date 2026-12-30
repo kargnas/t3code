@@ -165,6 +165,11 @@ function feedGroups(scroller: HTMLDivElement): ReadonlyArray<HTMLElement> {
   );
 }
 
+// The messages that wait below the bubbles do not count: they would keep a closed feed from loading
+// the bubbles above them, and the first opening would draw all of those while it moves.
+const bubblesFillView = (scroller: HTMLDivElement, waiting: HTMLElement | null) =>
+  scroller.scrollHeight - (waiting?.offsetHeight ?? 0) > scroller.clientHeight;
+
 const feedRows = (scroller: HTMLDivElement) => feedGroups(scroller).flatMap(childElements);
 
 // A row's top in the content box, in layout pixels. Its rect is scaled while the open spring runs
@@ -295,7 +300,7 @@ export function FloatingBotFeed({
   readonly desktopPanel: boolean;
   /** The feed fills a pane of the main window: the chat's type size, on the pane's surface. */
   readonly pane?: boolean;
-  /** Pane only. Scrollable end-of-conversation content (such as queued turns) placed after the bubbles. */
+  /** Scrolls with the bubbles, after the newest one: the messages that wait their turn. */
   readonly tail?: ReactNode;
   /**
    * Pane only. Pinned at the bottom with the jump pill above it, while the bubbles scroll behind
@@ -370,6 +375,7 @@ export function FloatingBotFeed({
   const lastLoadItemCountRef = useRef(0);
   const lastLoadFirstItemIdRef = useRef<string | null>(null);
   const fillLoadsRef = useRef(0);
+  const waitingRef = useRef<HTMLDivElement>(null);
   const appliedFadeKeyRef = useRef("");
   const appliedScrollbarWidthRef = useRef(0);
   const tailRef = useRef<FeedTail | null>(null);
@@ -391,7 +397,39 @@ export function FloatingBotFeed({
   const dockBlurId = `${blurId}-dock-blur`;
   const startBlurId = `${blurId}-start-blur`;
 
-  const bubbles = useFloatingBotBubbles({ threadRef, optimisticMessages, pane });
+  // A sent message has a bubble of its own until the server's copy is in the timeline or in the
+  // queue below the bubbles, or its run ended without either.
+  const settledOptimisticKey =
+    optimisticMessages.length === 0
+      ? ""
+      : optimisticMessages
+          .filter(
+            (opt) =>
+              visibleTurnItems.some(
+                ({ item }) => item.type === "user_message" && item.messageId === opt.id,
+              ) ||
+              projection?.runs.some(
+                (run) =>
+                  run.userMessageId === opt.id &&
+                  (run.status === "queued" ||
+                    run.status === "cancelled" ||
+                    run.status === "failed" ||
+                    run.status === "interrupted" ||
+                    run.status === "completed"),
+              ),
+          )
+          .map((opt) => opt.id)
+          .join("\u0000");
+  const settledOptimisticIds = new Set(settledOptimisticKey.split("\u0000"));
+  const unsettledMessages =
+    settledOptimisticKey.length === 0
+      ? optimisticMessages
+      : optimisticMessages.filter((message) => !settledOptimisticIds.has(message.id));
+  const bubbles = useFloatingBotBubbles({
+    threadRef,
+    optimisticMessages: unsettledMessages,
+    pane,
+  });
   const rawDeliveryStatus = useQuietThreadShellSelector(
     pane ? threadRef : null,
     selectDeliveryStatus,
@@ -425,34 +463,6 @@ export function FloatingBotFeed({
   const hasMoreHistory = threadHistory.hasMoreHistory;
   const historyGaps = threadHistory.gaps ?? [];
   const hasAnyEarlier = hasMoreHistory || historyGaps.length > 0;
-
-  // Prune optimistic entries once their user_message commits into the projected timeline
-  // OR once a queued run referencing that message finishes/cancels without entering visibleTurnItems.
-  const settledOptimisticKey =
-    optimisticMessages.length === 0
-      ? ""
-      : optimisticMessages
-          .filter(
-            (opt) =>
-              visibleTurnItems.some(
-                ({ item }) =>
-                  item.type === "user_message" &&
-                  item.messageId === opt.id &&
-                  // A queued message has no bubble of its own until its run starts.
-                  !(item.inputIntent === "queued_turn" && item.status === "pending"),
-              ) ||
-              (projection?.runs.some(
-                (run) =>
-                  run.userMessageId === opt.id &&
-                  (run.status === "cancelled" ||
-                    run.status === "failed" ||
-                    run.status === "interrupted" ||
-                    run.status === "completed"),
-              ) ??
-                false),
-          )
-          .map((opt) => opt.id)
-          .join("\u0000");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears committed or terminated optimistic user messages from host state
   useEffect(() => {
@@ -617,7 +627,7 @@ export function FloatingBotFeed({
       if (scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
       if (!ignoreError && threadHistory.error !== null) return;
       const fill =
-        scroller.scrollHeight <= scroller.clientHeight && fillLoadsRef.current < MAX_FILL_LOADS;
+        !bubblesFillView(scroller, waitingRef.current) && fillLoadsRef.current < MAX_FILL_LOADS;
       // Closed, the feed loads only what fills its view, so that it opens full.
       if (!fill && (!open || (!allowAtBottom && stickToBottomRef.current))) return;
 
@@ -638,10 +648,9 @@ export function FloatingBotFeed({
 
       if (!shouldLoadHistory && !shouldLoadGap) return;
 
-      if (fill) {
-        // Nothing scrolls yet, so the feed stays on its newest bubble while older ones arrive.
-        fillLoadsRef.current += 1;
-      } else {
+      if (fill) fillLoadsRef.current += 1;
+      // A feed that is filled while at its end stays there while older bubbles arrive.
+      if (!fill || !stickToBottomRef.current) {
         if (allowAtBottom) {
           stickToBottomRef.current = false;
           jumpingToLatestRef.current = false;
@@ -815,7 +824,7 @@ export function FloatingBotFeed({
     loadingInFlightRef.current = false;
     const scroller = scrollRef.current;
     if (threadHistory.error !== null || scroller === null) return;
-    const filled = scroller.scrollHeight > scroller.clientHeight;
+    const filled = bubblesFillView(scroller, waitingRef.current);
     if (
       filled &&
       (stickToBottomRef.current || scroller.scrollTop > FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX)
@@ -856,7 +865,7 @@ export function FloatingBotFeed({
       }
       updateScrollFlags(scroller);
       // Groups that take their real height can leave the view unfilled without moving the sentinel.
-      if (scroller.scrollHeight <= scroller.clientHeight) triggerLoadEarlier();
+      if (!bubblesFillView(scroller, waitingRef.current)) triggerLoadEarlier();
       // Measured in this frame, after the scroll above: a row that unfolds resizes in every frame,
       // and a frame later the glass would sit one step off its row.
       onGeometryFrame();
@@ -1090,7 +1099,12 @@ export function FloatingBotFeed({
                 </BotQuestionPlaceContext>
               )}
               {showWorking ? <FloatingBotWorkingBubble /> : null}
-              {tail}
+              <div
+                ref={waitingRef}
+                className={cn("flex shrink-0 flex-col empty:hidden", pane ? "gap-3" : "gap-1.5")}
+              >
+                {tail}
+              </div>
               {hasDock ? (
                 <div aria-hidden className="shrink-0" style={{ height: dockInset }} />
               ) : null}

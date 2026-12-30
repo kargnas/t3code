@@ -29,9 +29,10 @@ import {
   formatModelSlugName,
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react";
-import { ArrowUpIcon, ChevronDownIcon, PaperclipIcon, SquareIcon } from "lucide-react";
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, PaperclipIcon, SquareIcon } from "lucide-react";
 import {
   type DragEvent as ReactDragEvent,
   type ReactNode,
@@ -130,6 +131,7 @@ import {
   ComposerAttachmentFileList,
   ComposerAttachmentMediaRow,
   ComposerFilePreviewDialog,
+  ComposerQueuedAttachmentRow,
 } from "../chat/ComposerAttachmentStrip";
 import {
   reconcileAttachmentContextReferences,
@@ -142,13 +144,18 @@ import {
 } from "../chat/ComposerCommandMenu";
 import { DeferredComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
 import { resolveComposerMenuActiveItemId } from "../chat/composerMenuHighlight";
-import { buildExpandedImagePreview, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import {
+  buildAttachmentVideoPreview,
+  buildExpandedImagePreview,
+  type ExpandedImagePreview,
+} from "../chat/ExpandedImagePreview";
 import { BotReplyDraft } from "../chat/MessageReply";
 import {
   countPreparingComposerImages,
   usePreparingComposerImages,
 } from "../chat/preparingComposerImages";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+import { isQueuedFileAttachment, isQueuedImageAttachment } from "../chat/queuedMessageEdit";
 import { useComposerAttachmentIntake } from "../chat/useComposerAttachmentIntake";
 import { skillMenuItems } from "../chat/useComposerMenuItems";
 import { useComposerTriggerState } from "../chat/useComposerTriggerState";
@@ -168,6 +175,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { FLOATING_BOT_DOCK_DRAG_CLASS, type FloatingBotDockDragHandlers } from "./FloatingBotDock";
+import { useFloatingBotQueuedEdit } from "./FloatingBotQueuedMessages";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { CommandId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -185,6 +193,7 @@ const NO_SKILL_HIGHLIGHT: { readonly itemId: string | null; readonly searchKey: 
 const SKILL_MENU_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"]);
 const NO_PENDING_USER_INPUTS: ReadonlyArray<PendingUserInput> = [];
 const NO_IDS: ReadonlyArray<string> = [];
+const NO_QUEUED_ATTACHMENTS: ReadonlyArray<never> = [];
 const NO_SNAP_SHOT_ANIMATIONS: ReadonlyArray<never> = [];
 const NOT_REVERTING_CHECKPOINT: RefObject<boolean> = { current: false };
 
@@ -246,7 +255,8 @@ export function FloatingBotComposer({
   const environmentId = threadRef.environmentId;
   const threadKey = scopedThreadKey(threadRef);
   const optimisticMessages = useAtomValue(floatingBotOutbox.messagesAtom(threadKey));
-  const [draftTarget] = useState(threadRef);
+  const queuedEdit = useFloatingBotQueuedEdit(threadRef, onError);
+  const { draftTarget, isEditing: isEditingQueued } = queuedEdit;
   const draftTargetKey = composerTargetKey(draftTarget);
   const shell = useQuietThreadShell(threadRef);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
@@ -272,6 +282,7 @@ export function FloatingBotComposer({
   );
   const clearDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const setDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
+  const setDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
 
   const startThreadTurn = useOrchestrationCommand(startComposerTurn, { reportFailure: false });
   const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
@@ -294,7 +305,14 @@ export function FloatingBotComposer({
   const promptRef = useRef(prompt);
   const composerImagesRef = useRef<ComposerImageAttachment[]>(composerImages);
   const composerFilesRef = useRef<ComposerFileAttachment[]>(composerFiles);
-  const [cursor, setCursor] = useState(() => collapseExpandedComposerCursor(prompt, prompt.length));
+  const promptEnd = () => collapseExpandedComposerCursor(prompt, prompt.length);
+  const [cursor, setCursor] = useState(promptEnd);
+  // A queued message that opens for editing, or closes, puts another draft in the same editor.
+  const [cursorDraftKey, setCursorDraftKey] = useState(draftTargetKey);
+  if (cursorDraftKey !== draftTargetKey) {
+    setCursorDraftKey(draftTargetKey);
+    setCursor(promptEnd());
+  }
 
   const [dragOver, setDragOver] = useState(false);
   const [pendingModel, setPendingModel] = useState<ModelSelection | null>(null);
@@ -362,6 +380,14 @@ export function FloatingBotComposer({
     inlineFileIds,
   );
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
+  const queuedAttachments = queuedEdit.editingAttachments ?? NO_QUEUED_ATTACHMENTS;
+  // A voice message plays in its chip, so it gets no tile.
+  const queuedTiles = queuedAttachments.filter(
+    ({ attachment, contextIds }) =>
+      contextIds.length === 0 ||
+      !isQueuedFileAttachment(attachment) ||
+      voiceMessageDuration(attachment) === null,
+  );
   const contextRecords = composerContextRecordsFromDraft({
     terminalContexts: draft.terminalContexts,
     reviewComments: draft.reviewComments,
@@ -370,12 +396,18 @@ export function FloatingBotComposer({
     environmentContexts: draft.environmentContexts,
     images: composerImages,
     files: composerFiles,
+    existingAttachments: queuedAttachments,
     environmentId,
     uploadsByImageId,
   });
   const retainedContextPayloads = useRetainedContextPayloads(draftTargetKey);
 
-  const activeModelSelection = pendingModel ?? shell?.modelSelection ?? null;
+  const activeModelSelection =
+    (isEditingQueued
+      ? draft.activeProvider && draft.modelSelectionByProvider[draft.activeProvider]
+      : pendingModel) ??
+    shell?.modelSelection ??
+    null;
   const allInstanceEntries = providerInstanceEntriesFor(
     providers,
     settings,
@@ -455,8 +487,12 @@ export function FloatingBotComposer({
       ? undefined
       : skillItems.find((item) => item.id === activeSkillItemId(skillItems, skillTrigger));
   // No match shows nothing: the empty text of the main composer points at a `/` list the dock lacks.
+  // Nor does a trigger whose text went away with its draft.
   const skillMenuShown =
-    !suggestionsHidden && skillTrigger !== null && (skillItems.length > 0 || skillsScanning);
+    !suggestionsHidden &&
+    skillTrigger !== null &&
+    prompt.startsWith(`$${skillTrigger.query}`, skillTrigger.rangeStart) &&
+    (skillItems.length > 0 || skillsScanning);
   // A highlight ends with its list, so the next list opens on its first row.
   if (!skillMenuShown && (skillHighlight.itemId !== null || skillHighlight.searchKey !== null)) {
     setSkillHighlight(NO_SKILL_HIGHLIGHT);
@@ -513,8 +549,12 @@ export function FloatingBotComposer({
   const hasInterruptibleRun =
     sendState.running || status === "waiting" || sendState.activeRunId !== null;
   const hasPayload =
-    prompt.trim().length > 0 || composerImages.length > 0 || composerFiles.length > 0;
-  const showStopButton = hasInterruptibleRun && !hasPayload && allPreparingImages.length === 0;
+    prompt.trim().length > 0 ||
+    composerImages.length > 0 ||
+    composerFiles.length > 0 ||
+    queuedAttachments.length > 0;
+  const showStopButton =
+    hasInterruptibleRun && !hasPayload && !isEditingQueued && allPreparingImages.length === 0;
   const sendBlockReason =
     fileAttachmentCapabilityBlockReason(
       {
@@ -572,6 +612,7 @@ export function FloatingBotComposer({
     return (
       (live?.images.length ?? 0) +
       (live?.files.length ?? 0) +
+      queuedAttachments.length +
       countPreparingComposerImages(draftTargetKey)
     );
   };
@@ -590,6 +631,7 @@ export function FloatingBotComposer({
       attachmentDraftTarget: draftTarget,
       fileStagingLimit,
       indirectUploadRoute: indirectRoute,
+      existingAttachmentNames: queuedAttachments.map(({ attachment }) => attachment.name),
       promptRef,
       composerImagesRef,
       composerFilesRef,
@@ -628,6 +670,8 @@ export function FloatingBotComposer({
     const changes = reconcileAttachmentContextReferences({
       referencedContextIds: new Set(contextIds),
       files: composerFiles,
+      queuedAttachments,
+      removedQueuedAttachments: queuedEdit.removedEditingAttachments,
       fromHistory,
       images: composerImages,
       previewAnnotations: draft.previewAnnotations,
@@ -646,6 +690,12 @@ export function FloatingBotComposer({
     if (changes.filesToRestore.length > 0) {
       addDraftFiles(draftTarget, changes.filesToRestore);
     }
+    for (const attachmentId of changes.queuedAttachmentIdsToRemove) {
+      queuedEdit.removeEditingAttachment(attachmentId);
+    }
+    for (const attachment of changes.queuedAttachmentsToRestore) {
+      queuedEdit.restoreEditingAttachment(attachment);
+    }
   };
 
   const handleSelectModel = async (instanceId: ProviderInstanceId, modelSlug: string) => {
@@ -660,6 +710,10 @@ export function FloatingBotComposer({
       targetEntry?.driverKind,
       targetModel?.capabilities,
     );
+    if (isEditingQueued) {
+      setDraftModelSelection(draftTarget, nextSelection, { explicit: true, replaceOptions: true });
+      return;
+    }
     const seq = ++modelSwitchSeqRef.current;
     setPendingModel(nextSelection);
     if (shell !== null && shell.modelSelection.instanceId === instanceId) {
@@ -692,10 +746,30 @@ export function FloatingBotComposer({
 
   const handleSend = () => {
     if (!canOperate || shell === null || allPreparingImages.length > 0) return;
-    const live = useComposerDraftStore.getState().getComposerDraft(draftTarget);
-    if (live === null) return;
+    const live = useComposerDraftStore.getState().getComposerDraft(draftTarget) ?? draft;
     if (sendBlockReason !== null) {
       onError(sendBlockReason);
+      return;
+    }
+    if (isEditingQueued) {
+      void queuedEdit
+        .saveEdit(
+          {
+            ...live,
+            modelSelection: activeModelSelection ?? shell.modelSelection,
+            prompt: withReplyReference(live.prompt, live.replyTo),
+          },
+          (_threadId, error) => {
+            if (error !== null) onError(error);
+          },
+        )
+        .then(() => {
+          // The composer was inert while it saved, which can take the caret out of it.
+          const document = islandRef.current?.ownerDocument;
+          document?.defaultView?.requestAnimationFrame(() => {
+            if (document.activeElement === document.body) editorRef.current?.focus();
+          });
+        });
       return;
     }
     const snapshot = snapshotComposerSend({
@@ -906,15 +980,35 @@ export function FloatingBotComposer({
     if (files.length > 0) void addComposerAttachments(files);
   };
 
+  const findQueuedFile = (fileId: string) =>
+    queuedAttachments
+      .map(({ attachment }) => attachment)
+      .filter(isQueuedFileAttachment)
+      .find((file) => file.id === fileId);
   const expandDraftImage = useStableCallback((imageId: string) => {
-    const preview = buildExpandedImagePreview(composerImages, imageId);
+    const queuedImages = queuedAttachments.flatMap(({ attachment, url }) =>
+      isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
+    );
+    const preview =
+      buildExpandedImagePreview(composerImages, imageId) ??
+      buildExpandedImagePreview(queuedImages, imageId);
     if (preview) onExpandImage(preview);
   });
   const expandDraftVideo = useStableCallback((fileId: string) => {
     const file = composerFiles.find((candidate) => candidate.id === fileId);
-    if (!file || !isVideoAttachment(file)) return;
-    const preview = buildExpandedImagePreview([file], file.id);
+    const queuedFile = findQueuedFile(fileId);
+    const preview =
+      file && isVideoAttachment(file)
+        ? buildExpandedImagePreview([file], file.id)
+        : queuedFile && isVideoAttachment(queuedFile)
+          ? buildAttachmentVideoPreview(environmentId, queuedFile)
+          : null;
     if (preview) onExpandImage(preview);
+  });
+  const openDraftFile = useStableCallback((fileId: string) => {
+    const queuedFile = findQueuedFile(fileId);
+    if (queuedFile) onOpenFile(queuedFile);
+    else setPreviewFileId(fileId);
   });
   const retryFileUpload = useStableCallback((fileId: string) => {
     const file = composerFiles.find((candidate) => candidate.id === fileId);
@@ -924,7 +1018,7 @@ export function FloatingBotComposer({
     environmentId,
     expandImage: expandDraftImage,
     expandVideo: expandDraftVideo,
-    openFile: setPreviewFileId,
+    openFile: openDraftFile,
     ...(canOperate ? { retryFileUpload } : {}),
     openPullRequest: ignoreContextAction,
   };
@@ -939,6 +1033,8 @@ export function FloatingBotComposer({
         data-slot="floating-bot-composer"
         data-floating-glass-rect="composer"
         data-floating-glass-radius="20"
+        inert={queuedEdit.isSaving}
+        aria-busy={queuedEdit.isSaving}
         {...dragHandlers}
         onDragOverCapture={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -965,6 +1061,16 @@ export function FloatingBotComposer({
             }}
           />
         )}
+        {queuedTiles.length > 0 ? (
+          <div className="-mb-2 max-h-38 min-h-0 shrink overflow-y-auto px-0.5 pt-0.5">
+            <ComposerQueuedAttachmentRow
+              attachments={queuedTiles}
+              environmentId={environmentId}
+              onOpen={onOpenFile}
+              onRemove={queuedEdit.removeEditingAttachment}
+            />
+          </div>
+        ) : null}
         {standaloneImages.length > 0 || preparingImages.length > 0 || composerVideos.length > 0 ? (
           // Two rows of tiles, then the strip scrolls: the feed above keeps its room.
           <div className="-mb-2 max-h-38 min-h-0 shrink overflow-y-auto px-0.5 pt-0.5">
@@ -1031,8 +1137,10 @@ export function FloatingBotComposer({
           </div>
         </DeferredComposerCommandMenuLayer>
 
-        {/* No draftKey: the main window's composer keeps this draft's undo history under it. */}
+        {/* The key keeps the undo history of a queued message apart from the thread's draft, which has
+            none here: the main window's composer keeps that draft's history under its key. */}
         <ComposerPromptEditorTiptap
+          {...(isEditingQueued ? { draftKey: `floating:${draftTargetKey}` } : {})}
           editorRef={editorRef}
           value={prompt}
           cursor={cursor}
@@ -1140,13 +1248,19 @@ export function FloatingBotComposer({
           ) : (
             <button
               type="button"
-              disabled={!canOperate || !hasPayload || allPreparingImages.length > 0}
-              aria-label={gt`Send message`}
+              disabled={
+                !canOperate || !hasPayload || allPreparingImages.length > 0 || queuedEdit.isSaving
+              }
+              aria-label={isEditingQueued ? gt`Update queued message` : gt`Send message`}
               onMouseDown={(event) => event.preventDefault()}
               onClick={handleSend}
               className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
             >
-              <ArrowUpIcon aria-hidden className="size-3.5 stroke-2" />
+              {isEditingQueued ? (
+                <CheckIcon aria-hidden className="size-3.5 stroke-2" />
+              ) : (
+                <ArrowUpIcon aria-hidden className="size-3.5 stroke-2" />
+              )}
             </button>
           )}
         </div>
