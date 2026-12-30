@@ -306,6 +306,58 @@ it("keeps unrelated projects filtered out when a thread outside the filter opens
   await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
 });
 
+it("hides agent-started threads in Projects until one of them opens", async () => {
+  using stack = new DisposableStack();
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  useUiStateStore.setState({
+    sidebarThreadTab: "projects",
+    sidebarProjectScopeKeys: [],
+    sidebarExcludedEnvironmentIds: [],
+  });
+  const web = project("web");
+  const userThread = { ...threadShell(web.id, 0), hasPendingUserInput: true };
+  const agentThread: EnvironmentThreadShell = {
+    ...threadShell(web.id, 1),
+    hasPendingUserInput: true,
+    source: { ...threadShell(web.id, 1).source, createdBy: "agent" },
+  };
+  vi.mocked(useProjectThreadListTab).mockImplementation((ref) => (ref ? "projects" : null));
+  vi.mocked(useProjects).mockReturnValue([web]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([userThread, agentThread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  stack.defer(() => vi.mocked(useProjectThreadListTab).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  stack.defer(() => vi.mocked(useThreadRouteTarget).mockRestore());
+  const routeReveal = { observedKey: null, pendingKey: null };
+  const tabMemory = createSidebarThreadTabMemory();
+  const sidebar = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={routeReveal} tabMemory={tabMemory} />
+    </SidebarProvider>
+  );
+
+  await using screen = await render(sidebar());
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  await expect.element(screen.getByLabelText("2 waiting on you")).toBeInTheDocument();
+
+  await screen.getByRole("button", { name: "Hide threads agents started" }).click();
+  await expect.element(screen.getByText("Thread 1")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(screen.getByLabelText("1 waiting on you")).toBeInTheDocument();
+
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(agentThread.environmentId, agentThread.id),
+  });
+  await screen.rerender(sidebar());
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Hide threads agents started" }))
+    .toBeInTheDocument();
+});
+
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {
