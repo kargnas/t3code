@@ -264,8 +264,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       readonly before: string;
       readonly key: string;
       readonly excludeAgentCreated: boolean;
+      readonly isFirst: boolean;
     }) {
-      yield* Effect.sleep(COUNT_REREAD_DELAY);
+      if (!input.isFirst) yield* Effect.sleep(COUNT_REREAD_DELAY);
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: { settledAt: input.before },
         ...(input.excludeAgentCreated ? { excludeAgentCreated: true } : {}),
@@ -301,12 +302,14 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     readonly counts: OrchestrationV2OlderSettledThreadsPage["counts"];
   }) => new Map(source.counts.map(({ projectId, count }) => [projectId, count] as const));
 
-  // Agent-excluding counts are never in the snapshot, so that variant always reads them.
+  // Agent-excluding counts are never in the snapshot, so that variant always reads them, the first
+  // time at once: until then the shelf counts only its loaded rows.
   const olderSettledFamily = Atom.family((familyKey: string) => {
     const [environmentId, excludeAgentCreated] = JSON.parse(familyKey) as [EnvironmentId, boolean];
     let generation = -1;
     // The key of the first state seen this generation, when that state is the snapshot itself.
     let snapshotKey: string | null = null;
+    let firstReadKey: string | null = null;
     // What `key` was built from. A single-row patch that keeps the row's part advances `threads`.
     let keyInputs: {
       threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -346,6 +349,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       if (state.generation !== generation) {
         generation = state.generation;
         snapshotKey = snapshot.snapshotSequence === cut.asOfSequence ? key : null;
+        firstReadKey = excludeAgentCreated ? key : null;
         lastRead = null;
       }
       // Generation 0 is a cached shell: no reads until this session's first snapshot.
@@ -356,7 +360,13 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         get(
           countReadAtom({
             environmentId,
-            input: { generation: state.generation, before: cut.before, key, excludeAgentCreated },
+            input: {
+              generation: state.generation,
+              before: cut.before,
+              key,
+              excludeAgentCreated,
+              isFirst: key === firstReadKey,
+            },
           }),
         ),
       );
