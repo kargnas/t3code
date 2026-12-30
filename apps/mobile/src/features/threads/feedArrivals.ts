@@ -15,6 +15,7 @@ function staysLast(row: FeedRow): boolean {
     row.type === "thinking" ||
     row.type === "pending-fold" ||
     row.type === "guest-pending" ||
+    row.type === "queued-message" ||
     (row.type === "run-fold" && row.agentsOnly === true)
   );
 }

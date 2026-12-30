@@ -7,6 +7,7 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import type { QueuedThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { mSource, msg } from "gt-react-native";
@@ -27,6 +28,17 @@ export interface GuestPendingFeedEntry {
   readonly createdAt: string;
   readonly guestName: string;
   readonly message: ThreadGuestMessage;
+}
+
+/**
+ * A message that waits for its turn. The row has the message's id, so the sent message takes its
+ * place when the run starts.
+ */
+export interface QueuedMessageFeedEntry {
+  readonly type: "queued-message";
+  readonly id: string;
+  readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
+  readonly index: number;
 }
 
 export type PendingThreadFeedEntry = ThreadFeedEntry & {
@@ -68,7 +80,11 @@ export interface PendingFoldFeedEntry {
 }
 
 /** A row of the thread feed's list. */
-export type ThreadFeedRow = PendingThreadFeedEntry | GuestPendingFeedEntry | PendingFoldFeedEntry;
+export type ThreadFeedRow =
+  | PendingThreadFeedEntry
+  | GuestPendingFeedEntry
+  | PendingFoldFeedEntry
+  | QueuedMessageFeedEntry;
 
 export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly terminalAssistant: boolean;
@@ -153,6 +169,22 @@ export function appendGuestPendingMessages(
       message,
     })),
   ];
+}
+
+/** Waiting messages go last. One this device is still sending keeps the row it has. */
+export function appendQueuedMessages(
+  presentedFeed: ReadonlyArray<ThreadFeedRow>,
+  queuedRuns: ReadonlyArray<QueuedThreadRun>,
+): ReadonlyArray<ThreadFeedRow> {
+  if (queuedRuns.length === 0) return presentedFeed;
+  const shownIds = new Set(presentedFeed.map((entry) => entry.id));
+  const waiting = queuedRuns.map(({ messageId }, index): QueuedMessageFeedEntry => ({
+    type: "queued-message",
+    id: messageId,
+    queuedRuns,
+    index,
+  }));
+  return [...presentedFeed, ...waiting.filter(({ id }) => !shownIds.has(id))];
 }
 
 export function appendPendingThreadMessages(

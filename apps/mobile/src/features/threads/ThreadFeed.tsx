@@ -93,6 +93,7 @@ import {
 } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
+import { QueuedMessageRow, useQueuedRuns } from "./ThreadQueueControl";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
@@ -384,6 +385,7 @@ import { ThreadSubagentGroup } from "./thread-subagent-group";
 import {
   appendGuestPendingMessages,
   appendPendingThreadMessages,
+  appendQueuedMessages,
   createPendingTurnAppender,
   createThreadFeedGrouping,
   isCompactionCommandFeedEntry,
@@ -2855,6 +2857,19 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "queued-message") {
+    return (
+      <QueuedMessageRow
+        target={{ environmentId: props.environmentId, threadId: props.threadId }}
+        queuedRuns={entry.queuedRuns}
+        index={entry.index}
+        bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+        formatMessageTime={props.formatMessageTime}
+        onPressPreview={props.onPressPreview}
+      />
+    );
+  }
+
   if (entry.type === "pending-fold") {
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
@@ -4440,6 +4455,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
+  const botConversation = isBotThreadId(props.threadId);
+  const queuedRuns = useQueuedRuns(botConversation ? props.detailRef : null);
   const deviceType = useDeviceType();
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
   const openPullRequest = useOpenPullRequest();
@@ -5442,17 +5459,28 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
   const presentedFeed = useMemo(() => {
-    const rawPresentedFeed = appendGuestPendingMessages(
-      appendPendingTurn(
-        basePresentedFeed,
-        { zen: messagesOnly || props.toolCallVisibility === "zen" },
+    const rawPresentedFeed = appendQueuedMessages(
+      appendGuestPendingMessages(
+        appendPendingTurn(
+          basePresentedFeed,
+          { zen: messagesOnly || props.toolCallVisibility === "zen" },
+          m,
+        ),
+        guestShare,
         m,
       ),
-      guestShare,
-      m,
+      queuedRuns,
     );
     return messagesOnly ? filterBotCleanFeedEntries(rawPresentedFeed) : rawPresentedFeed;
-  }, [appendPendingTurn, basePresentedFeed, messagesOnly, props.toolCallVisibility, m, guestShare]);
+  }, [
+    appendPendingTurn,
+    basePresentedFeed,
+    messagesOnly,
+    props.toolCallVisibility,
+    m,
+    guestShare,
+    queuedRuns,
+  ]);
   const botTimestampSeparators = useMemo(
     () => (messagesOnly ? computeBotTimestampSeparators(presentedFeed) : null),
     [messagesOnly, presentedFeed],
@@ -5524,7 +5552,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
   useScreenClose(hideActionRow);
   const [observeFeedArrivals] = useState(createFeedArrivalObserver);
-  const botConversation = isBotThreadId(props.threadId);
   const isArriving = botConversation ? observeFeedArrivals(groupedFeed) : noFeedArrivals;
   const bubbleMaxWidth = messagesOnly ? contentWidth * BOT_BUBBLE_WIDTH_RATIO : undefined;
   // The steps of a run come too fast to rise one by one, so outside the messages-only view only
@@ -5542,7 +5569,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         props.historyControls?.gaps,
         groupedFeed,
         (row) =>
-          row.type === "guest-pending" || row.type === "pending-fold"
+          row.type === "guest-pending" ||
+          row.type === "pending-fold" ||
+          row.type === "queued-message"
             ? undefined
             : feedEntryHistoryEndOrdinal(row),
         (row) => (row.type === "run-fold" && !row.expanded ? row.runId : undefined),
@@ -6131,7 +6160,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // corrects each row's height as it mounts — the feed visibly jumps.
   const getFixedItemSize = (entry: ThreadFeedRow) => {
     if (gapSeamsByRow.has(entry.id)) return undefined;
-    if (entry.type === "guest-pending") return undefined;
+    if (entry.type === "guest-pending" || entry.type === "queued-message") return undefined;
     if (entry.type === "pending-fold") {
       return workRowSizing.fixedRowHeight === undefined
         ? undefined
@@ -6264,6 +6293,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         props.syncing === true &&
         info.item.type !== "guest-pending" &&
         info.item.type !== "pending-fold" &&
+        info.item.type !== "queued-message" &&
         info.item.pendingMessage === undefined
       }
     >
@@ -6297,7 +6327,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             {renderFeedEntry(info, {
               m,
               detailRef: props.detailRef,
-              arriving: rowArrives(info.item),
+              arriving: botConversation || rowArrives(info.item),
               bubbleMaxWidth,
               // A long press is out of reach with a screen reader, so it always finds the actions.
               actionRowRevealed: screenReaderEnabled || revealedActionRowId === info.item.id,
@@ -6445,6 +6475,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             getItemType={(entry) => {
               // Same container as the live fold that replaces it.
               if (entry.type === "pending-fold") return "run-fold";
+              if (entry.type === "queued-message") return "message:user";
               if (entry.type !== "message") return entry.type;
               if (isCompactionCommandFeedEntry(entry)) return "message:compaction";
               if (entry.message.role === "assistant" && !entry.terminalAssistant) {
