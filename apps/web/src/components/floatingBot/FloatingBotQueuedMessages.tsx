@@ -111,10 +111,12 @@ function QueuedMessages({
         onFocusComposer();
       }}
       timestampFormat={timestampFormat}
-      onOpenThread={(threadId, environmentId = threadRef.environmentId) =>
+      onOpenThread={(threadId, environmentId) =>
         void router.navigate({
           to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+          params: buildThreadRouteParams(
+            scopeThreadRef(environmentId ?? threadRef.environmentId, threadId),
+          ),
         })
       }
       onImageExpand={onExpandImage}
