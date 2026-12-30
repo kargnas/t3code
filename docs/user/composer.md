@@ -158,7 +158,7 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 
 ## Queued messages
 
-Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
+Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). In the bot's conversation, they appear at the end on mobile too. From a queued message you can:
 
 - **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
 - **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
