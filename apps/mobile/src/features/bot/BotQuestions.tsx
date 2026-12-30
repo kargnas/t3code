@@ -73,7 +73,8 @@ import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
 import { KeptScreenContext } from "../layout/useKeptScreen";
 import { THREAD_DISCLOSURE_TRANSITION_MS } from "../threads/thread-work-log";
 import {
-  BotQuestionInlineText,
+  BotQuestionText,
+  botQuestionInlineText,
   botQuestionPlainText,
   useBotQuestionLinks,
   useBotQuestionTextParts,
@@ -462,10 +463,12 @@ function QuestionOption(props: {
   const gt = useGT();
   const parts = useBotQuestionTextParts(option, links.environmentId);
   const optionLinks = parts.flatMap(({ link }) => (link === null ? [] : [link]));
+  const label = botQuestionPlainText(parts);
   return (
     <ListChoiceRow
-      label={botQuestionPlainText(parts)}
-      labelContent={<BotQuestionInlineText text={option} links={links} />}
+      key={label}
+      label={label}
+      labelContent={botQuestionInlineText(parts, links)}
       selected={props.selected}
       separated={props.separated}
       disabled={props.disabled}
@@ -597,38 +600,33 @@ export function BotQuestionRow(props: {
             onPress={toggle}
             className="min-w-0 flex-1 gap-1"
           >
-            <Text
-              numberOfLines={open ? undefined : 1}
+            <BotQuestionText
+              text={question.text}
+              links={links}
+              struck={struck}
+              folded={!open}
               className={cn(
                 "text-sm",
                 outcome === null ? "text-foreground" : "text-foreground-muted",
                 struck && "line-through",
               )}
-            >
-              {/* The bot's number for a question, which its messages cite. */}
-              <Text className={cn("tabular-nums text-foreground-muted", struck && "line-through")}>
-                {`#${key} `}
-              </Text>
-              <BotQuestionInlineText
-                text={question.text}
-                links={links}
-                struck={struck}
-                folded={!open}
-              />
-            </Text>
+              prefix={
+                <Text
+                  className={cn("tabular-nums text-foreground-muted", struck && "line-through")}
+                >
+                  {`#${key} `}
+                </Text>
+              }
+            />
             {outcome === null ? null : (
               <View className="flex-row items-start justify-between gap-2">
-                <Text
+                <BotQuestionText
+                  text={botQuestionOutcomeText(outcome, messages)}
+                  links={links}
+                  folded={!open}
                   textRole="label"
-                  numberOfLines={open ? undefined : 1}
                   className="min-w-0 flex-1 text-foreground-muted"
-                >
-                  <BotQuestionInlineText
-                    text={botQuestionOutcomeText(outcome, messages)}
-                    links={links}
-                    folded={!open}
-                  />
-                </Text>
+                />
                 {open && question.status !== "pending" ? (
                   <Text textRole="label" className="shrink-0 tabular-nums text-foreground-muted">
                     <RelativeTime timestamp={question.resolvedAt ?? question.askedAt} />
@@ -663,9 +661,12 @@ export function BotQuestionRow(props: {
         </View>
         {props.messageLink?.missing ? <MessageMissing /> : null}
         {!open || question.reason === null ? null : (
-          <Text textRole="label" className="text-foreground-muted">
-            <BotQuestionInlineText text={question.reason} links={links} />
-          </Text>
+          <BotQuestionText
+            text={question.reason}
+            links={links}
+            textRole="label"
+            className="text-foreground-muted"
+          />
         )}
         {!open ? null : editable ? (
           <>
@@ -731,9 +732,11 @@ export function BotQuestionRow(props: {
                 >
                   •
                 </Text>
-                <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
-                  <BotQuestionInlineText text={option} links={links} />
-                </Text>
+                <BotQuestionText
+                  text={option}
+                  links={links}
+                  className="min-w-0 flex-1 text-sm text-foreground-muted"
+                />
               </View>
             ))}
             {kind === "sent" ? (
