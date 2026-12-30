@@ -277,6 +277,7 @@ const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
+const ICON_LABEL_LAYOUT = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
@@ -393,6 +394,7 @@ export interface ThreadRowContext {
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
+  readonly completionMuteSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
@@ -555,6 +557,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
     { name: "exclamationmark.triangle", size: 11, color: attention },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
     { name: "pin", size: 11, color: tone.muted },
+    { name: "bell.slash", size: 11, color: tone.muted },
     ...[theme.muted, theme.online, theme.closed, theme.merged].map((color) => ({
       name: "square.3.layers.3d",
       size: 12,
@@ -634,6 +637,30 @@ function Duration(props: {
     <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
       {formatWorkingDurationLabel(shownMs, m)}
     </Text>
+  );
+}
+
+function CompletionsMutedIcon(props: { readonly color: string; readonly opacity?: number }) {
+  const m = useMessages();
+  return (
+    <View>
+      <Icon
+        name="bell.slash"
+        size={11}
+        color={props.color}
+        {...(props.opacity === undefined ? {} : { opacity: props.opacity })}
+      />
+      {/* A Nitro Image takes no accessibility label, so clear text over the icon carries it. */}
+      <Text
+        fontSize={12}
+        numberOfLines={1}
+        iosRenderer="label"
+        color="#00000000"
+        layout={ICON_LABEL_LAYOUT}
+      >
+        {m(msg("Completion notifications muted"))}
+      </Text>
+    </View>
   );
 }
 
@@ -839,6 +866,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const hostPressure = live?.hostPressure ?? null;
+  const completionsMuted = thread.completionNotifications?.muted === true;
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
@@ -929,13 +957,16 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         ) : undefined
       }
       topTrailing={
-        props.hasQueuedMessages || props.pinned || hostPressure !== null ? (
+        props.hasQueuedMessages || props.pinned || completionsMuted || hostPressure !== null ? (
           <>
             {props.hasQueuedMessages ? (
               <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
             ) : null}
             {props.pinned ? (
               <Icon name="pin" size={11} color={tone.muted} opacity={fadeOpacity} />
+            ) : null}
+            {completionsMuted ? (
+              <CompletionsMutedIcon color={tone.muted} opacity={fadeOpacity} />
             ) : null}
             {hostPressure === null ? null : (
               <ThreadHostPressureIcon
@@ -1094,6 +1125,9 @@ function defaultThreadCard(
           ) : null}
           {props.pinned ? (
             <Icon name="pin" size={11} color={tone.muted} opacity={fadeOpacity} />
+          ) : null}
+          {thread.completionNotifications?.muted === true ? (
+            <CompletionsMutedIcon color={tone.muted} opacity={fadeOpacity} />
           ) : null}
           {live.hostPressure === null ? null : (
             <ThreadHostPressureIcon
@@ -1388,6 +1422,12 @@ function ThreadListRowView(props: ThreadRowData) {
         return;
       case "unpin":
         void Actions.unpinThread(thread);
+        return;
+      case "mute-completions":
+        void Actions.setThreadCompletionsMuted(thread, true);
+        return;
+      case "unmute-completions":
+        void Actions.setThreadCompletionsMuted(thread, false);
         return;
       case "auto-settle:enabled":
         void Actions.setThreadAutoSettle(thread, true);
@@ -1827,6 +1867,9 @@ function ThreadListRowView(props: ThreadRowData) {
             />
           )}
         </View>
+        {thread.completionNotifications?.muted === true ? (
+          <CompletionsMutedIcon color={tone.muted} />
+        ) : null}
         {hostPressure === null ? null : (
           <ThreadHostPressureIcon
             note={hostPressure}
@@ -2132,6 +2175,21 @@ function threadRowMenu(input: {
         },
       ]
     : [];
+  const completionMute: RowMenuAction[] = context.completionMuteSupported
+    ? [
+        thread.completionNotifications?.muted === true
+          ? {
+              id: "unmute-completions",
+              title: m(msg("Unmute completion notifications")),
+              image: "bell",
+            }
+          : {
+              id: "mute-completions",
+              title: m(msg("Mute completion notifications")),
+              image: "bell.slash",
+            },
+      ]
+    : [];
   const secondaryMeta: RowMenuAction[] = [
     ...(canMarkThreadUnread(thread)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
@@ -2242,7 +2300,7 @@ function threadRowMenu(input: {
     handOff,
     destructive: [DELETE],
   };
-  const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
+  const trailingWithArchive = [...copy, ...completionMute, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   if (input.snoozed) {

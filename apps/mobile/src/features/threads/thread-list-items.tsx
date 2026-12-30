@@ -155,6 +155,7 @@ import {
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 
 import { threadCanArchive } from "../home/threadArchive";
+import { setThreadCompletionsMuted } from "../home/useThreadListActions";
 import {
   threadCanChangeProject,
   threadCanStartHandoff,
@@ -1505,6 +1506,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
+  readonly completionMuteSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly canOperateThread: boolean;
   readonly triageOnly: boolean;
@@ -1669,10 +1671,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const completionsMuted = thread.completionNotifications?.muted === true;
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    ...(completionsMuted ? [gt`Completion notifications muted`] : []),
+    ...(hostPressure === null ? [] : [hostPressure.title]),
+  ].join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1888,6 +1892,25 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : [],
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
+  const completionMuteMenuItems = useMemo<MenuAction[]>(
+    () =>
+      props.completionMuteSupported
+        ? [
+            completionsMuted
+              ? {
+                  id: "unmute-completions",
+                  title: gt`Unmute completion notifications`,
+                  image: "bell",
+                }
+              : {
+                  id: "mute-completions",
+                  title: gt`Mute completion notifications`,
+                  image: "bell.slash",
+                },
+          ]
+        : [],
+    [completionsMuted, gt, props.completionMuteSupported],
+  );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const newThreadProject =
     canOperateThread &&
@@ -2039,7 +2062,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const trailingWithArchive = [
+      ...copyActions,
+      ...completionMuteMenuItems,
+      ...autoSettleMenuItems,
+      archiveAction,
+    ];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -2107,6 +2135,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     );
   }, [
     autoSettleMenuItems,
+    completionMuteMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -2151,6 +2180,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
+      if (nativeEvent.event === "mute-completions") void setThreadCompletionsMuted(thread, true, m);
+      if (nativeEvent.event === "unmute-completions") {
+        void setThreadCompletionsMuted(thread, false, m);
+      }
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
@@ -2424,7 +2457,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const hasTopTrailing = Boolean(
+    props.hasQueuedMessages || pinnedRow || completionsMuted || hostPressure,
+  );
+  const completionsMutedIcon = completionsMuted ? (
+    <SymbolView
+      name="bell.slash"
+      size={11}
+      tintColorClassName={
+        selected
+          ? selectedThreadRowColors.mutedIconTintClassName
+          : rowAppearance.mutedIconTintClassName
+      }
+      type="monochrome"
+    />
+  ) : null;
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2528,6 +2575,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 type="monochrome"
               />
             ) : null}
+            {completionsMutedIcon}
             {hostPressure ? (
               <ThreadHostPressureIcon
                 note={hostPressure}
@@ -2807,6 +2855,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               type="monochrome"
             />
           ) : null}
+          {completionsMutedIcon}
           {hostPressure ? (
             <ThreadHostPressureIcon
               note={hostPressure}
