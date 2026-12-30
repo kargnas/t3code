@@ -49,7 +49,7 @@ import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useRemoteOpenState } from "../remoteOpen";
 import { botTargetAtom, botWorkspaceRootAtom } from "../state/bot";
-import { useQuietThreadShell } from "../state/entities";
+import { useQuietThreadShell, useQuietThreadShellSelector } from "../state/entities";
 import {
   useEnvironmentIdentities,
   useEnvironmentMachines,
@@ -65,6 +65,7 @@ import { BotMachineMenuItems } from "./botWork/BotMachineMenuItems";
 import { BotSyncControl } from "./botWork/BotSyncControl";
 import { BotTokenStrip } from "./botWork/BotTokenStrip";
 import ChatView from "./ChatView";
+import { CompletionMuteIndicator } from "./CompletionMuteIndicator";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
@@ -82,7 +83,6 @@ import { useSidebar } from "./ui/sidebar";
 import { Spinner } from "./ui/spinner";
 import { Toggle } from "./ui/toggle";
 import type { EditorId } from "@t3tools/contracts/editor";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 // Open layers that take Escape before the bot pane, even when focus is outside them
@@ -370,7 +370,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
                     stays. */}
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   <BackgroundThreadContext value={!inUse}>
-                    <BotPaneHeader environmentId={target.environmentId} titleId={titleId} />
+                    <BotPaneHeader target={target} titleId={titleId} />
                   </BackgroundThreadContext>
                   <div className="relative flex min-h-0 flex-1">
                     {/* Not in an Activity: hidden, TipTap destroys the composer's editor, and the
@@ -423,12 +423,18 @@ function BotPaneBody({ target, inUse }: { readonly target: BotTarget; readonly i
 const EMPTY_EDITORS: ReadonlyArray<EditorId> = [];
 
 function BotPaneHeader({
-  environmentId,
+  target,
   titleId,
 }: {
-  readonly environmentId: EnvironmentId;
+  readonly target: BotTarget;
   readonly titleId: string;
 }) {
+  const { environmentId } = target;
+  const threadRef = scopeThreadRef(environmentId, target.threadId);
+  const completionsMuted = useQuietThreadShellSelector(
+    threadRef,
+    (shell) => shell?.completionNotifications?.muted === true,
+  );
   const gt = useGT();
   const navigate = useNavigate();
   const identities = useEnvironmentIdentities();
@@ -528,6 +534,7 @@ function BotPaneHeader({
           <span className="text-sm">{gt`Bot folder`}</span>
         </SharedTooltipTrigger>
       )}
+      {completionsMuted ? <CompletionMuteIndicator threadRef={threadRef} inHeader /> : null}
       <Button
         size="icon-sm"
         variant="ghost"

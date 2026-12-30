@@ -1,5 +1,6 @@
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import { completionMuted } from "@t3tools/shared/agentAwareness";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
@@ -45,12 +46,16 @@ export function resolveBackgroundThreadRequest(
   return { request: null, requestId: null };
 }
 
-/** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
+/** Suppresses Done announcements for stopped, quiet or muted runs, awaited background work, and monitor wakes. */
 export function resolveBackgroundThreadRunStatus(thread: {
-  readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
+  readonly latestRun: Pick<
+    NonNullable<SidebarThreadSummary["latestRun"]>,
+    "status" | "completedAt"
+  > | null;
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly source: Pick<
     SidebarThreadSummary["source"],
+    | "completionNotifications"
     | "latestRunBackgroundWake"
     | "latestRunQuiet"
     | "latestRunStopRequested"
@@ -58,10 +63,12 @@ export function resolveBackgroundThreadRunStatus(thread: {
   >;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
+  const completedAt = thread.latestRun?.completedAt;
   if (
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
+      completionMuted(thread.source, completedAt == null ? null : Date.parse(completedAt)) ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
       monitorHoldsWakeCompletion(thread.source))
   ) {

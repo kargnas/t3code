@@ -16,6 +16,7 @@ const baseState: ThreadActionMenuState = {
   autoSettleEnabled: true,
   isSnoozed: false,
   canSnoozeNow: true,
+  completionsMuted: false,
   isRegeneratingTitle: false,
   isRunning: false,
   hasCompletedRun: true,
@@ -24,6 +25,7 @@ const baseState: ThreadActionMenuState = {
     autoSettleOptOut: true,
     snooze: true,
     pinning: true,
+    completionMute: true,
     titleRegeneration: true,
   },
   snoozePresets: [
@@ -41,12 +43,14 @@ describe("buildThreadActionMenuItems", () => {
         isPinned: reversed,
         isSettled: reversed,
         isSnoozed: reversed,
+        completionsMuted: reversed,
       });
       const expected = reversed
         ? [
             "unpin",
             "unsettle",
             "unsnooze",
+            "unmute-completions",
             "rename",
             "regenerate-title",
             "auto-settle",
@@ -57,6 +61,7 @@ describe("buildThreadActionMenuItems", () => {
             "pin",
             "settle",
             "snooze",
+            "mute-completions",
             "rename",
             "regenerate-title",
             "auto-settle",
@@ -105,6 +110,7 @@ describe("buildSidebarThreadMenuItems", () => {
       ]);
     expect(disabled(items)).toEqual([
       "pin",
+      "mute-completions",
       "rename",
       "regenerate-title",
       "organize",
