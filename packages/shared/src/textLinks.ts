@@ -11,7 +11,7 @@ import { parseThreadLinkHref } from "./threadLinks.ts";
 import { isWebUrl } from "./url.ts";
 
 export interface LinkedTextPart {
-  /** As written in the text: a link's whole Markdown, or its bare URL. */
+  /** As written in the text, but a bare T3 thread URL is in the angle brackets that link it. */
   readonly source: string;
   readonly link: { readonly url: string; readonly label: string } | null;
 }
@@ -42,7 +42,24 @@ const linksIn = (node: Root | RootContent): { node: Link; next: RootContent | un
 const nodeText = (node: RootContent): string =>
   "children" in node ? node.children.map(nodeText).join("") : "value" in node ? node.value : "";
 
-/** Splits out the web and T3 thread links of `text`; the sources of all parts join back to it. */
+// Thread ids hold no other characters, so a particle or a mark after one ends it.
+const BARE_THREAD_URL = /(?<![\w%/?#=&@+-])t3-thread:\/\/v[12]\/[\w%:./-]*[\w%-]/g;
+
+/** GFM makes links of bare web URLs only. */
+function splitBareThreadUrls(text: string): ReadonlyArray<LinkedTextPart> {
+  const parts: LinkedTextPart[] = [];
+  let end = 0;
+  for (const { 0: url, index } of text.matchAll(BARE_THREAD_URL)) {
+    if (parseThreadLinkHref(url) === null) continue;
+    if (index > end) parts.push({ source: text.slice(end, index), link: null });
+    parts.push({ source: `<${url}>`, link: { url, label: url } });
+    end = index + url.length;
+  }
+  if (end < text.length) parts.push({ source: text.slice(end), link: null });
+  return parts;
+}
+
+/** Splits out the web and T3 thread links of `text`. */
 export function splitTextLinks(text: string): ReadonlyArray<LinkedTextPart> {
   const parts: LinkedTextPart[] = [];
   let end = 0;
@@ -65,11 +82,13 @@ export function splitTextLinks(text: string): ReadonlyArray<LinkedTextPart> {
       if (start < 0) continue;
       cursor = start + source.length;
       if (label.trim() === "" || !(isWebUrl(url) || parseThreadLinkHref(url) !== null)) continue;
-      if (start > end) parts.push({ source: text.slice(end, start), link: null });
-      parts.push({ source, link: { url, label } });
+      parts.push(...splitBareThreadUrls(text.slice(end, start)), {
+        source,
+        link: { url, label },
+      });
       end = cursor;
     }
   }
-  if (end < text.length || parts.length === 0) parts.push({ source: text.slice(end), link: null });
+  parts.push(...splitBareThreadUrls(text.slice(end)));
   return parts;
 }

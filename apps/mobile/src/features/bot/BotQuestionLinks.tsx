@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { splitTextLinks } from "@t3tools/shared/textLinks";
 import * as Haptics from "expo-haptics";
-import { useState } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -78,7 +78,16 @@ export function useBotQuestionLinks(botRef: ScopedThreadRef) {
 export type BotQuestionLinks = ReturnType<typeof useBotQuestionLinks>;
 
 export function useBotQuestionTextParts(text: string, environmentId: EnvironmentId) {
-  return splitTextLinks(useMessageThreadLinkLabels(text, environmentId));
+  const parts = splitTextLinks(text);
+  // Apart from the text around them, where a link in backticks counts as code and gets no title.
+  const titled = useMessageThreadLinkLabels(
+    parts.map(({ source, link }) => (link === null ? "" : source)).join("\n\n"),
+    environmentId,
+  ).split("\n\n");
+  return parts.flatMap((part, index) => {
+    const source = titled[index]!;
+    return part.link === null || source === part.source ? part : splitTextLinks(source);
+  });
 }
 
 export const botQuestionPlainText = (parts: ReturnType<typeof splitTextLinks>) =>
@@ -87,29 +96,58 @@ export const botQuestionPlainText = (parts: ReturnType<typeof splitTextLinks>) =
 /** A nested text's own underline replaces the line through the text around it. */
 const STRUCK_LINK_STYLE = { textDecorationLine: "underline line-through" } as const;
 
-export function BotQuestionInlineText(props: {
-  readonly text: string;
-  readonly links: BotQuestionLinks;
+interface BotQuestionTextStyle {
   readonly struck?: boolean;
   readonly folded?: boolean;
-}) {
-  const { environmentId, open } = props.links;
-  const parts = useBotQuestionTextParts(props.text, environmentId);
-  if (props.folded) return botQuestionPlainText(parts).replace(/\s+/g, " ");
+}
+
+export function botQuestionInlineText(
+  parts: ReturnType<typeof splitTextLinks>,
+  { open }: BotQuestionLinks,
+  { struck, folded }: BotQuestionTextStyle = {},
+) {
+  const shown = (text: string) => (folded ? text.replace(/\s+/g, " ") : text);
   return parts.map(({ source, link }, index) =>
     link === null ? (
-      source
+      shown(source)
     ) : (
       <Text
         // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
         key={index}
         accessibilityRole="link"
         className="text-md-link underline"
-        style={props.struck ? STRUCK_LINK_STYLE : undefined}
+        style={struck ? STRUCK_LINK_STYLE : undefined}
         onPress={() => open(link.url)}
       >
-        {link.label}
+        {shown(link.label)}
       </Text>
     ),
+  );
+}
+
+export function BotQuestionText({
+  text,
+  links,
+  struck,
+  folded,
+  prefix,
+  ...props
+}: Omit<ComponentProps<typeof Text>, "children"> &
+  BotQuestionTextStyle & {
+    readonly text: string;
+    readonly links: BotQuestionLinks;
+    readonly prefix?: ReactNode;
+  }) {
+  const parts = useBotQuestionTextParts(text, links.environmentId);
+  return (
+    <Text
+      // Android loses the lines under and through a text that changes in place, as when a link gets its title.
+      key={botQuestionPlainText(parts)}
+      numberOfLines={folded ? 1 : undefined}
+      {...props}
+    >
+      {prefix}
+      {botQuestionInlineText(parts, links, { struck, folded })}
+    </Text>
   );
 }

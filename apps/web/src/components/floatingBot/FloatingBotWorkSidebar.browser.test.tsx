@@ -1011,8 +1011,12 @@ it("opens the links of a question without answering it", async () => {
   await expectNothingPicked();
 
   await userEvent.click(screen.getByText(/사용$/));
-  await expect.element(screen.getByText("Answer: 초안 사용")).toBeVisible();
+  const answer = screen.getByText("Answer: 초안 사용");
+  await expect.element(answer).toBeVisible();
   const question = screen.getByRole("button", { name: /^#1/ });
+  await userEvent.click(answer.getByRole("link", { name: "초안" }));
+  expect(opened.slice(2)).toEqual(["https://example.com/draft"]);
+  await expect.element(question).toHaveAttribute("aria-expanded", "false");
   await userEvent.click(question);
   await expect.element(draftRadio).toBeChecked();
   await userEvent.click(publishedLink);

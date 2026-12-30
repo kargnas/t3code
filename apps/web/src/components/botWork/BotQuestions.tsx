@@ -521,18 +521,10 @@ function QuestionAction({
   );
 }
 
-function LinkedText({
-  text,
-  botRef,
-}: {
-  readonly text: string;
-  readonly botRef: ScopedThreadRef | null;
-}) {
+function LinkedText({ text, botRef }: { readonly text: string; readonly botRef: ScopedThreadRef }) {
   return splitTextLinks(text).map((part, index) =>
     part.link === null ? (
       part.source
-    ) : botRef === null ? (
-      part.link.label
     ) : (
       <ChatMarkdown
         // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
@@ -633,6 +625,10 @@ function pressLabel(event: ReactMouseEvent, onPress: (press: MouseEvent) => void
   onPress(event.nativeEvent);
 }
 
+/** As a box, a chip too wide for the rest of a folded line would wrap to the hidden next one. */
+const CHIPS_AS_TEXT =
+  "[&_p>[data-slot]]:inline **:data-[slot=context-chip-label]:ms-[0.2em] **:data-[slot=context-chip-label]:inline **:data-[slot=context-chip-label]:whitespace-normal [&_p>[data-slot]>:is(svg,[data-markdown-copy]>:first-child)]:inline-flex [&_p>[data-slot]>:is(svg,[data-markdown-copy]>:first-child)]:align-[-0.125em]";
+
 /** A label, because an unfocused floating bot moves on a press outside its controls. */
 function FoldingText({
   id,
@@ -661,7 +657,7 @@ function FoldingText({
       "block wrap-anywhere",
       toggleId !== undefined && "cursor-pointer",
       textClassName,
-      folded && "line-clamp-1",
+      folded && cn("line-clamp-1 has-focus-visible:line-clamp-none", CHIPS_AS_TEXT),
       // Clamped at once, the text would be one line high before the fold has begun.
       folded && moves && "animate-unclamped motion-reduce:animate-none",
     ),
@@ -673,7 +669,7 @@ function FoldingText({
         "block overflow-clip [interpolate-size:allow-keywords] [overflow-clip-margin:2px]",
         moves && "transition-[height] duration-200 motion-reduce:transition-none",
         className,
-        folded && line,
+        folded && cn(line, "has-focus-visible:h-auto"),
       )}
     >
       {toggleId === undefined ? (
@@ -836,7 +832,7 @@ export function BotQuestionRow({
             )}
           >
             <span className="me-1.5 text-muted-foreground tabular-nums">#{key}</span>
-            <LinkedText text={question.text} botRef={open ? botRef : null} />
+            <LinkedText text={question.text} botRef={botRef} />
           </FoldingText>
           <span
             className={cn(
@@ -903,7 +899,7 @@ export function BotQuestionRow({
             className={cn("mt-1", moves && "starting:h-0")}
             textClassName="text-2xs text-muted-foreground"
           >
-            <LinkedText text={botQuestionOutcomeText(outcome, m)} botRef={open ? botRef : null} />
+            <LinkedText text={botQuestionOutcomeText(outcome, m)} botRef={botRef} />
           </FoldingText>
         )}
         <CollapsiblePanel animate={!still} inert={!open}>
