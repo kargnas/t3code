@@ -29,10 +29,11 @@ export const ARCHIVE_OLDER_BATCH_SIZE = 100;
 
 export type ArchiveOlderSection = "settled" | "active";
 
-export type ArchiveOlderScopeSummary =
+export type ArchiveOlderScopeSummary = { readonly excludeAgentCreated: boolean } & (
   | { readonly kind: "all-projects" }
   | { readonly kind: "projects"; readonly names: ReadonlyArray<string> }
-  | { readonly kind: "no-project"; readonly excludeAgentCreated: boolean };
+  | { readonly kind: "no-project" }
+);
 
 export type ArchiveOlderExcludedEnvironmentReason = "unsupported" | "read-only" | "offline";
 
@@ -227,6 +228,7 @@ export function buildArchiveOlderThreadsPlanRequest(
   input: BuildArchiveOlderPlanInput,
 ): ArchiveOlderThreadsPlanRequest | null {
   if (isBotThreadId(input.anchor.id)) return null;
+  const { excludeAgentCreated } = input;
 
   if (input.section === "settled") {
     const cutoffIso = resolveSettledThreadTimestamp(input.anchor);
@@ -237,7 +239,6 @@ export function buildArchiveOlderThreadsPlanRequest(
     let scopeEnvironmentIds: EnvironmentId[];
     let projectIdsByEnv: Map<EnvironmentId, ProjectId[]> | null = null;
     let excludedProjectIdsByEnv: Map<EnvironmentId, ProjectId[]> | null = null;
-    const excludeAgentCreated = input.threadTab === "no-project" && input.excludeAgentCreated;
 
     if (input.threadTab === "no-project") {
       scope = { kind: "no-project", excludeAgentCreated };
@@ -257,6 +258,7 @@ export function buildArchiveOlderThreadsPlanRequest(
       scope = {
         kind: "projects",
         names: input.scopedProjectGroups.map((group) => group.displayName),
+        excludeAgentCreated,
       };
       projectIdsByEnv = new Map<EnvironmentId, ProjectId[]>();
       for (const group of input.scopedProjectGroups) {
@@ -274,7 +276,7 @@ export function buildArchiveOlderThreadsPlanRequest(
         ...projectIdsByEnv.keys(),
       ]);
     } else {
-      scope = { kind: "all-projects" };
+      scope = { kind: "all-projects", excludeAgentCreated };
       excludedProjectIdsByEnv = scratchByEnv;
       scopeEnvironmentIds = uniqueEnvironmentIds([
         input.anchor.environmentId,
@@ -347,15 +349,16 @@ export function buildArchiveOlderThreadsPlanRequest(
   ]);
   const scope: ArchiveOlderScopeSummary =
     input.boringFolder !== null
-      ? { kind: "projects", names: [input.boringFolder.displayName] }
+      ? { kind: "projects", names: [input.boringFolder.displayName], excludeAgentCreated }
       : input.threadTab === "no-project"
-        ? { kind: "no-project", excludeAgentCreated: input.excludeAgentCreated }
+        ? { kind: "no-project", excludeAgentCreated }
         : input.scopedProjectGroups.length > 0
           ? {
               kind: "projects",
               names: input.scopedProjectGroups.map((group) => group.displayName),
+              excludeAgentCreated,
             }
-          : { kind: "all-projects" };
+          : { kind: "all-projects", excludeAgentCreated };
 
   const { environments, excludedEnvironments } = partitionEnvironments({
     scopeEnvironmentIds,

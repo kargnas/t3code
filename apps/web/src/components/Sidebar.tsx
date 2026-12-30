@@ -1350,7 +1350,7 @@ export default function Sidebar({
     scopedProjectKeys:
       persistedThreadTab === "no-project" ? noProjectTabKeys : chosenProjectScope.scopedProjectKeys,
     excludedProjectKeys: persistedThreadTab === "no-project" ? EMPTY_KEYS : noProjectTabKeys,
-    excludeAgentCreated: persistedThreadTab === "no-project" && !persistedShowAgentStartedThreads,
+    excludeAgentCreated: !persistedShowAgentStartedThreads[persistedThreadTab],
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) =>
@@ -1367,9 +1367,10 @@ export default function Sidebar({
         },
   );
   const revealShowsAgentThread =
-    revealTab === "no-project" && revealHiddenThread?.source?.createdBy === "agent";
+    revealTab !== null && revealHiddenThread?.source?.createdBy === "agent";
   const threadTab = revealTab ?? persistedThreadTab;
-  const showAgentStartedThreads = persistedShowAgentStartedThreads || revealShowsAgentThread;
+  const showAgentStartedThreads =
+    persistedShowAgentStartedThreads[threadTab] || revealShowsAgentThread;
   const inNoProjectTab = threadTab === "no-project";
   const revealProjectGroup =
     revealHiddenThread === null
@@ -1437,7 +1438,7 @@ export default function Sidebar({
     clearSelection();
     setPersistedThreadTab(revealTab);
     if (widenedProjectScopeKeys !== null) setPersistedProjectScopeKeys(widenedProjectScopeKeys);
-    if (revealShowsAgentThread) setPersistedShowAgentStartedThreads(true);
+    if (revealShowsAgentThread) setPersistedShowAgentStartedThreads(revealTab, true);
   }, [
     clearSelection,
     revealTab,
@@ -1468,7 +1469,7 @@ export default function Sidebar({
   const excludedProjectKeys = inNoProjectTab ? EMPTY_KEYS : noProjectTabKeys;
   // Older settled rows load per project, so Projects asks for every known project but scratch.
   const settledScopeProjectKeys = scopedProjectKeys ?? projectsTabKeys;
-  const excludeAgentCreated = inNoProjectTab && !showAgentStartedThreads;
+  const excludeAgentCreated = !showAgentStartedThreads;
   const viewedThread = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
   // Rows the open thread keeps listed, such as its parked Settled row, can shift the list once
   // the tab's page lands, so the anchor goes back once more then.
@@ -1543,7 +1544,8 @@ export default function Sidebar({
     countThreadsAwaitingUser(threads, {
       scopedProjectKeys: tab === "no-project" ? noProjectTabKeys : null,
       excludedProjectKeys: tab === "no-project" ? EMPTY_KEYS : noProjectTabKeys,
-      excludeAgentCreated: tab === "no-project" && !showAgentStartedThreads,
+      excludeAgentCreated:
+        tab === threadTab ? excludeAgentCreated : !persistedShowAgentStartedThreads[tab],
       delegatedUnderParent,
     });
   const searchEnvironmentLabels =
@@ -4116,6 +4118,7 @@ export default function Sidebar({
       )
     : null;
 
+  const agentThreadsHiddenInProjects = excludeAgentCreated && !inNoProjectTab;
   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
   const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
   const canReuseCurrentProject = shouldCreateNewThreadInCurrentProject(
@@ -4204,33 +4207,34 @@ export default function Sidebar({
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
-                inNoProjectTab ? (
+                <>
+                  {inNoProjectTab ? null : (
+                    <>
+                      <SidebarBoringSidebarToggle />
+                      <SidebarProjectScopeMenu
+                        triggerRef={projectScopeTriggerRef}
+                        environments={environments}
+                        excludedEnvironmentIds={excludedEnvironmentIds}
+                        onChangeEnvironmentFilter={changeEnvironmentFilter}
+                        scopeGroups={scopeGroups}
+                        scopedProjectGroups={scopedProjectGroups}
+                        projectScopeKeys={projectScopeKeys}
+                        showProjectEnvironments={showProjectEnvironments}
+                        primaryEnvironmentId={primaryEnvironmentId}
+                        environmentMachineById={environmentMachineById}
+                        keybindings={keybindings}
+                        onSetProjectScopeKeys={setProjectScopeKeys}
+                        onToggleProjectScopeKey={toggleProjectScopeKey}
+                        onOpenProjectSettings={openProjectSettings}
+                        onOpenAddProject={openAddProjectCommandPalette}
+                      />
+                    </>
+                  )}
                   <SidebarAgentThreadsToggle
                     shown={showAgentStartedThreads}
-                    onShownChange={setPersistedShowAgentStartedThreads}
+                    onShownChange={(shown) => setPersistedShowAgentStartedThreads(threadTab, shown)}
                   />
-                ) : (
-                  <>
-                    <SidebarBoringSidebarToggle />
-                    <SidebarProjectScopeMenu
-                      triggerRef={projectScopeTriggerRef}
-                      environments={environments}
-                      excludedEnvironmentIds={excludedEnvironmentIds}
-                      onChangeEnvironmentFilter={changeEnvironmentFilter}
-                      scopeGroups={scopeGroups}
-                      scopedProjectGroups={scopedProjectGroups}
-                      projectScopeKeys={projectScopeKeys}
-                      showProjectEnvironments={showProjectEnvironments}
-                      primaryEnvironmentId={primaryEnvironmentId}
-                      environmentMachineById={environmentMachineById}
-                      keybindings={keybindings}
-                      onSetProjectScopeKeys={setProjectScopeKeys}
-                      onToggleProjectScopeKey={toggleProjectScopeKey}
-                      onOpenProjectSettings={openProjectSettings}
-                      onOpenAddProject={openAddProjectCommandPalette}
-                    />
-                  </>
-                )
+                </>
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
@@ -4388,9 +4392,11 @@ export default function Sidebar({
                       ? scopedProjectGroups.length > 1
                         ? gt`No active threads in these projects`
                         : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
-                      : scopedProjectGroups.length > 1
-                        ? gt`No threads in these projects yet`
-                        : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
+                      : agentThreadsHiddenInProjects
+                        ? gt`No threads you started`
+                        : scopedProjectGroups.length > 1
+                          ? gt`No threads in these projects yet`
+                          : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
                   </span>
                   {inNoProjectTab ? null : (
                     <button
@@ -4415,9 +4421,20 @@ export default function Sidebar({
                     <T>Show all environments</T>
                   </button>
                 </>
+              ) : agentThreadsHiddenInProjects ? (
+                gt`No threads you started`
               ) : (
                 <T>No threads yet</T>
               )}
+              {projects.length > 0 && agentThreadsHiddenInProjects ? (
+                <button
+                  type="button"
+                  onClick={() => setPersistedShowAgentStartedThreads("projects", true)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                >
+                  {gt`Show threads agents started`}
+                </button>
+              ) : null}
             </div>
           ) : null}
           {showThreadList ? (

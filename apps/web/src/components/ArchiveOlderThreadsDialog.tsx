@@ -117,14 +117,12 @@ function ScopeLabel({
   readonly environmentCount: number;
 }) {
   const gt = useGT();
-  const baseLabel = (() => {
+  const listLabel = (() => {
     switch (scope.kind) {
       case "all-projects":
         return gt`All projects`;
       case "no-project":
-        return scope.excludeAgentCreated
-          ? gt`No project (excluding agent-started)`
-          : gt`No project`;
+        return gt`No project`;
       case "projects": {
         if (scope.names.length === 1) return scope.names[0]!;
         if (scope.names.length === 2) {
@@ -138,6 +136,9 @@ function ScopeLabel({
       }
     }
   })();
+  const baseLabel = scope.excludeAgentCreated
+    ? gt`${{ scope: listLabel }} (excluding agent-started)`
+    : listLabel;
 
   if (environmentCount <= 1) return <>{baseLabel}</>;
   return (
