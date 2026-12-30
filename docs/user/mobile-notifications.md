@@ -16,6 +16,7 @@ Get push alerts, Live Activities, and home-screen widgets on iOS and Android whe
 
 ## Notes
 
+- To stop alerts for finished turns in one thread, [mute its completion notifications](./thread-sidebar.md#sidebar-layout-and-organization).
 - Ordinary alerts are muted while the mobile app is in the foreground, though viewing a thread on another device does not silence your phone.
 - Force-stopping T3 Code in Android system Settings pauses push delivery until you reopen the app.
 

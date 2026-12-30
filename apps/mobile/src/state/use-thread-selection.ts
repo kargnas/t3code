@@ -113,6 +113,7 @@ function threadDetailToShell(projection: ThreadStructure | null) {
     autoSettleDisabledAt: thread.autoSettleDisabledAt,
     pinnedAt: thread.pinnedAt,
     pinOrderKey: thread.pinOrderKey,
+    completionNotifications: thread.completionNotifications,
     snoozedUntil: thread.snoozedUntil ?? null,
     snoozedAt: thread.snoozedAt ?? null,
     deletedAt: thread.deletedAt,

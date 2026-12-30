@@ -513,6 +513,37 @@ it("stays quiet for finished turns but still alerts approvals when only notifyin
   expect(state.sound).toHaveBeenCalledWith("input", expect.any(Function));
 });
 
+it("keeps a muted thread's completions quiet, also after the unmute, but alerts its approvals", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  const muted = { muted: true, changedAt: "2026-09-13T07:00:00.000Z" };
+  const unmuted = { muted: false, changedAt: "2026-09-13T07:10:00.000Z" };
+  const show = (completionNotifications: typeof muted, overrides: Partial<typeof thread> = {}) =>
+    state.shells.set("one", {
+      status: "live",
+      snapshot: Option.some({
+        threads: [{ ...toV2ThreadShell({ ...thread, ...overrides }), completionNotifications }],
+      }),
+    });
+  const completed = (turnId: string, completedAt: string) => ({
+    latestTurn: { turnId, state: "completed", completedAt },
+  });
+  show(muted);
+  app.start();
+  show(muted, { hasPendingApprovals: true });
+  show(muted, completed("turn", "2026-09-13T07:05:00.000Z"));
+  show(unmuted, completed("turn", "2026-09-13T07:05:00.000Z"));
+  show(unmuted, { latestTurn: { turnId: "next", state: "running", completedAt: null } });
+  show(unmuted, completed("next", "2026-09-13T07:15:00.000Z"));
+  await vi.waitFor(() =>
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual([
+      "Approval needed",
+      "Thread completed",
+    ]),
+  );
+  expect(state.sound.mock.calls.map(([kind]) => kind)).toEqual(["input", "completion"]);
+});
+
 it("clears the macOS badge on focus without withdrawing the clickable banner", async () => {
   await using app = setup();
   const onNotificationBadgeClear = vi.fn<(_listener: () => void) => () => void>(() => () => {});

@@ -153,6 +153,7 @@ import {
   useAssistantMessageText,
   useTimelineVisibleTurnItemsWithLiveReasoning,
 } from "../../state/use-thread-detail";
+import { setThreadCompletionsMuted } from "../home/useThreadListActions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotDeviceTimestampPartsFormatter, WorkingDots } from "../threads/BotFeedBubbles";
 import { ComposerContextWindowMeter } from "../threads/ComposerContextWindowMeter";
@@ -2867,6 +2868,8 @@ function BotControlsHeader(props: {
       ? gt`Compacting is unavailable right now`
       : null;
 
+  const completionsMuted = props.botShell?.completionNotifications?.muted === true;
+
   const compactContext = () => {
     if (props.botShell === null || !canOperate) return;
     void startTurn({
@@ -2945,6 +2948,17 @@ function BotControlsHeader(props: {
             title: gt`Messages only`,
             state: cleanView ? "on" : "off",
           },
+          ...(props.botShell !== null &&
+          config?.environment.capabilities.threadCompletionMute === true
+            ? [
+                {
+                  ...(completionsMuted
+                    ? { id: "unmute-completions", title: gt`Unmute completion notifications` }
+                    : { id: "mute-completions", title: gt`Mute completion notifications` }),
+                  ...(canOperate ? {} : { attributes: { disabled: true } }),
+                },
+              ]
+            : []),
           {
             id: "close-bot",
             title: gt`Close bot`,
@@ -2955,6 +2969,15 @@ function BotControlsHeader(props: {
             editFolder();
           } else if (nativeEvent.event === "messages-only") {
             void savePreferences({ botCleanView: !cleanView });
+          } else if (
+            props.botShell !== null &&
+            (nativeEvent.event === "mute-completions" || nativeEvent.event === "unmute-completions")
+          ) {
+            void setThreadCompletionsMuted(
+              props.botShell,
+              nativeEvent.event === "mute-completions",
+              messages,
+            );
           } else if (nativeEvent.event === "close-bot") {
             props.onCloseSheet();
           }

@@ -157,6 +157,7 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { useSetCompletionNotifications } from "../hooks/useSetCompletionNotifications";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -173,6 +174,7 @@ import {
   useProjects,
   useServerConfigEnvironmentIds,
   useQuietThreadShells,
+  readEnvironmentSupportsCompletionMute,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
@@ -1730,6 +1732,7 @@ export default function Sidebar({
   });
 
   const setThreadGroups = useSetThreadGroups();
+  const setCompletionNotifications = useSetCompletionNotifications();
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
@@ -3814,6 +3817,7 @@ export default function Sidebar({
                 isSettled,
                 isSnoozed,
                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+                completionsMuted: thread.completionNotifications?.muted === true,
                 isRegeneratingTitle,
                 isRunning: !threadRuntimeCanArchive(thread.runtime),
                 hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
@@ -3836,6 +3840,7 @@ export default function Sidebar({
                   settlement: configLoaded,
                   snooze: configLoaded,
                   pinning: configLoaded,
+                  completionMute: readEnvironmentSupportsCompletionMute(thread.environmentId),
                   titleRegeneration: configLoaded,
                 },
                 snoozePresets,
@@ -3894,6 +3899,10 @@ export default function Sidebar({
             return;
           case "unpin":
             attemptUnpin(threadRef);
+            return;
+          case "mute-completions":
+          case "unmute-completions":
+            void setCompletionNotifications(threadRef, clicked.value === "mute-completions");
             return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);

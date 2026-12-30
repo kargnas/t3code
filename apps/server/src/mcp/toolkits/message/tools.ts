@@ -46,9 +46,7 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   // Claude Code defers MCP tools behind ToolSearch; Anthropic says to declare this from the first request.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
-const SentEmotion = Schema.Struct({
-  label: BotEmotionLabel.annotate({ description: "The feeling the message shows." }),
-});
+const SentEmotion = Schema.Struct({ label: BotEmotionLabel });
 
 const SendMessageTool = Tool.make(SEND_MESSAGE_TOOL_NAME, {
   description: `Send the user a message in this bot conversation, with the emotion it shows. Use it for what you say to the user: an update while you keep working (\`final: false\`), and your reply as the turn's last call (\`final: true\`). After a final call succeeds, end your turn with exactly the same text; T3 Code shows it once. When a call fails, send the message again or write it as your reply. Messages longer than ${SEND_TO_USER_MAX_LENGTH.toLocaleString("en-US")} characters fail.`,
@@ -85,7 +83,7 @@ const SendMessageTool = Tool.make(SEND_MESSAGE_TOOL_NAME, {
 
 const SendReactionTool = Tool.make(SEND_REACTION_TOOL_NAME, {
   description:
-    "Put one emoji on a message the user wrote in this bot conversation. They see it under their message. Use it where an emoji says it all, such as 👌 for a task you have taken on or ✅ for one you finished. A turn may end with a reaction alone: after the call succeeds, end your turn without `send_message` unless you also have something to tell the user. The same emoji on the same message stays one.",
+    "Put one emoji on a message the user wrote in this bot conversation. Use it where an emoji says it all, such as 👌 for a task you have taken on or ✅ for one you finished. A turn may end with a reaction alone: after the call succeeds, end your turn without `send_message` unless you also have something to tell the user. The same emoji on the same message stays one.",
   parameters: Schema.Struct({
     emoji: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32)).annotate({
       description: "One emoji, such as 👌, 👍, ✅, 👀, 🙏 or ❤️.",

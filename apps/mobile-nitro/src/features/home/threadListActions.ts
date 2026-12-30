@@ -638,6 +638,24 @@ export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
   return true;
 }
 
+export async function setThreadCompletionsMuted(thread: Thread, muted: boolean) {
+  const title = m(msg("Could not update notifications"));
+  if (!checkPermission(thread, title)) return;
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setCompletionNotifications,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, muted } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    alert(
+      title,
+      failureText(result.cause, m(msg("The completion notifications could not be changed."))),
+    );
+  }
+}
+
 const titleRegenerationsInFlight = new Set<string>();
 
 export async function regenerateThreadTitle(input: Thread) {

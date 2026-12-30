@@ -41,6 +41,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -4444,6 +4445,105 @@ it.effect("a send to a thread with an unused fork does not read its finished run
         'old-provider-thread', 'completed', '{"obsolete":true}')`;
     const exit = yield* Effect.exit(send("after-fork"));
     assert.isTrue(Exit.isSuccess(exit), String(exit));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a mute outlives new messages and an unmute, and a fork starts without it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:muted-completions");
+    const forkId = ThreadId.make("thread:muted-completions-fork");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-muted-completions"),
+      threadId,
+      projectId: ProjectId.make("project:muted-completions"),
+      title: "Status feed",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const read = Effect.fnUntraced(function* (id: ThreadId) {
+      const shell = (yield* projections.getShellSnapshot()).threads.find((row) => row.id === id);
+      const [awareness] = (yield* projections.getAgentAwarenessSnapshot(id)).threads;
+      assert.ok(shell && awareness);
+      assert.deepEqual(awareness.completionNotifications, shell.completionNotifications);
+      return {
+        notifications: shell.completionNotifications,
+        updatedAt: shell.updatedAt,
+        phase: projectThreadAwarenessV2({
+          environmentId: EnvironmentId.make("environment:muted-completions"),
+          project: { title: "Muted" },
+          thread: awareness,
+        })?.phase,
+      };
+    });
+    const setMuted = Effect.fnUntraced(function* (step: string, muted: boolean) {
+      yield* TestClock.adjust("1 minute");
+      yield* orchestrator.dispatch({
+        type: "thread.completion-notifications.set",
+        commandId: CommandId.make(`muted-completions-${step}`),
+        threadId,
+        muted,
+      });
+      return DateTime.formatIso(yield* DateTime.now);
+    });
+
+    const created = yield* read(threadId);
+    yield* setMuted("unmute-unmuted", false);
+    assert.deepEqual(yield* read(threadId), created);
+    const mutedAt = yield* setMuted("mute", true);
+    yield* setMuted("mute-again", true);
+    const muted = yield* read(threadId);
+    assert.deepEqual(muted.notifications, { muted: true, changedAt: mutedAt });
+    assert.deepEqual(muted.updatedAt, created.updatedAt);
+
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-muted-completions"),
+      threadId,
+      messageId: MessageId.make("message:muted-completions"),
+      text: "Status update",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    const completedAt = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("muted-completions:completed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: completedAt,
+      payload: { ...run, status: "completed", startedAt: completedAt, completedAt },
+    });
+    const finished = yield* read(threadId);
+    assert.deepEqual(finished.notifications, { muted: true, changedAt: mutedAt });
+    assert.isUndefined(finished.phase);
+
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("fork-muted-completions"),
+      sourceThreadId: threadId,
+      targetThreadId: forkId,
+      sourcePoint: { type: "run", runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.isUndefined((yield* read(forkId)).notifications);
+
+    const unmutedAt = yield* setMuted("unmute", false);
+    yield* setMuted("unmute-again", false);
+    const unmuted = yield* read(threadId);
+    assert.deepEqual(unmuted.notifications, { muted: false, changedAt: unmutedAt });
+    assert.isUndefined(unmuted.phase);
   }).pipe(Effect.provide(layerTest)),
 );
 

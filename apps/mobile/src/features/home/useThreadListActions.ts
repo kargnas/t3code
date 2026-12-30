@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -115,6 +116,28 @@ function causeErrorText(cause: Cause.Cause<unknown>, fallback: string, m: M): st
   return error instanceof Error
     ? (errorDisplayMessage(error, m) ?? (error.message.trim() || fallback))
     : fallback;
+}
+
+export async function setThreadCompletionsMuted(
+  thread: EnvironmentThreadShell,
+  muted: boolean,
+  m: M,
+): Promise<void> {
+  const title = m(msg("Could not update notifications"));
+  if (!checkThreadOperationPermission(m, thread, title)) return;
+  selectionHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setCompletionNotifications,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, muted } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    Dialog.alert(
+      title,
+      causeErrorText(result.cause, m(msg("The completion notifications could not be changed.")), m),
+    );
+  }
 }
 
 function deduplicateLiveThreads(

@@ -25,7 +25,9 @@ describe("projectThreadAwarenessV2", () => {
       Pick<
         OrchestrationV2ThreadShell,
         | "activityRunStatus"
+        | "completionNotifications"
         | "latestRunBackgroundWake"
+        | "latestRunCompletedAt"
         | "latestRunStopRequested"
         | "status"
         | "pendingBackgroundTasks"
@@ -67,6 +69,39 @@ describe("projectThreadAwarenessV2", () => {
           status: "completed",
           latestRunBackgroundWake,
           pendingBackgroundTasks: [...tasks],
+        }),
+      })?.phase,
+    ).toBe(phase);
+  });
+
+  it.each([
+    ["a completion while muted", { muted: true }, 60_000, {}, undefined],
+    ["a failure while muted", { muted: true }, 60_000, { status: "failed" }, "failed"],
+    [
+      "an approval while muted",
+      { muted: true },
+      60_000,
+      {
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("request-muted"),
+          kind: "command",
+          createdAt: updatedAt,
+        },
+      },
+      "waiting_for_approval",
+    ],
+    ["a completion from before the unmute", { muted: false }, 0, {}, undefined],
+    ["a completion after the unmute", { muted: false }, 1, {}, "completed"],
+  ] as const)("projects %s", (_, { muted }, completedAfterChangeMs, overrides, phase) => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status: "completed",
+          completionNotifications: { muted, changedAt: NOW },
+          latestRunCompletedAt: DateTime.add(updatedAt, { milliseconds: completedAfterChangeMs }),
+          ...overrides,
         }),
       })?.phase,
     ).toBe(phase);

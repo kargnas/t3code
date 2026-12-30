@@ -22,6 +22,8 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "mute-completions"
+  | "unmute-completions"
   | GroupMenuId
   | "rename"
   | "regenerate-title"
@@ -123,6 +125,7 @@ export interface ThreadActionMenuState {
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
+  readonly completionsMuted: boolean;
   readonly isRegeneratingTitle: boolean;
   /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
@@ -133,6 +136,7 @@ export interface ThreadActionMenuState {
     readonly autoSettleOptOut: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
+    readonly completionMute: boolean;
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
@@ -419,6 +423,19 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
+    ...(state.supports.completionMute
+      ? [
+          state.completionsMuted
+            ? {
+                id: "unmute-completions" as const,
+                label: resolve(msg("Unmute completion notifications")),
+              }
+            : {
+                id: "mute-completions" as const,
+                label: resolve(msg("Mute completion notifications")),
+              },
+        ]
+      : []),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
@@ -612,6 +629,21 @@ export function buildThreadActionMenuItems(
                 icon: "clock",
                 disabled: !state.canSnoozeNow,
                 children: snoozeChildren(state.snoozePresets, resolve),
+              },
+        ]
+      : []),
+    ...(state.supports.completionMute
+      ? [
+          state.completionsMuted
+            ? {
+                id: "unmute-completions" as const,
+                label: resolve(msg("Unmute completion notifications")),
+                icon: "bell",
+              }
+            : {
+                id: "mute-completions" as const,
+                label: resolve(msg("Mute completion notifications")),
+                icon: "bell-off",
               },
         ]
       : []),
