@@ -77,7 +77,7 @@ describe("archiveOlderThreads.logic", () => {
       canOperateEnvironment: (id) => id !== envRemote,
     });
 
-    expect(allProjectsPlan?.scope).toEqual({ kind: "all-projects" });
+    expect(allProjectsPlan?.scope).toEqual({ kind: "all-projects", excludeAgentCreated: false });
     expect(allProjectsPlan?.environments).toEqual([
       {
         environmentId: envLocal,
@@ -101,7 +101,7 @@ describe("archiveOlderThreads.logic", () => {
       section: "settled",
       anchor,
       threadTab: "projects",
-      excludeAgentCreated: false,
+      excludeAgentCreated: true,
       scopedProjectGroups: [
         {
           displayName: "T3 Code",
@@ -119,18 +119,24 @@ describe("archiveOlderThreads.logic", () => {
       environmentLabelOf: (id) => id,
       canOperateEnvironment: () => true,
     });
-    expect(filteredPlan?.scope).toEqual({ kind: "projects", names: ["T3 Code"] });
+    expect(filteredPlan?.scope).toEqual({
+      kind: "projects",
+      names: ["T3 Code"],
+      excludeAgentCreated: true,
+    });
     expect(filteredPlan?.environments.map((env) => env.target)).toEqual([
       {
         type: "settled_before",
         before: { settledAt: "2026-06-01T12:00:00.000Z", threadId: ThreadId.make("anchor") },
         anchorThreadId: ThreadId.make("anchor"),
         projectIds: [projectA],
+        excludeAgentCreated: true,
       },
       {
         type: "settled_before",
         before: { settledAt: "2026-06-01T12:00:00.000Z", threadId: ThreadId.make("anchor") },
         projectIds: [projectB],
+        excludeAgentCreated: true,
       },
     ]);
 
@@ -181,7 +187,11 @@ describe("archiveOlderThreads.logic", () => {
       canOperateEnvironment: () => true,
     });
 
-    expect(plan?.scope).toEqual({ kind: "projects", names: ["Project A"] });
+    expect(plan?.scope).toEqual({
+      kind: "projects",
+      names: ["Project A"],
+      excludeAgentCreated: false,
+    });
     expect(plan?.environments).toEqual([
       {
         environmentId: envLocal,

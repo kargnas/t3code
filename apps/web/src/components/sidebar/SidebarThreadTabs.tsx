@@ -94,7 +94,7 @@ export function SidebarThreadTabs(props: {
   );
 }
 
-/** Shows or hides, in the No project tab, the threads an agent started (for example over MCP). */
+/** Shows or hides, in the open tab, the threads an agent started (for example over MCP). */
 export function SidebarAgentThreadsToggle(props: {
   readonly shown: boolean;
   readonly onShownChange: (shown: boolean) => void;

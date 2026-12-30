@@ -34,6 +34,7 @@ export interface PersistedUiState {
   sidebarProjectScopeKeys?: string[];
   sidebarThreadTab?: string;
   sidebarShowAgentStartedThreads?: boolean;
+  sidebarShowAgentStartedProjectThreads?: boolean;
   sidebarExcludedEnvironmentIds?: string[];
   pullRequestMergeMethod?: string;
 }
@@ -43,7 +44,7 @@ export interface UiProjectState {
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
   sidebarThreadTab: ThreadListTab;
-  sidebarShowAgentStartedThreads: boolean;
+  sidebarShowAgentStartedThreads: Record<ThreadListTab, boolean>;
   sidebarExcludedEnvironmentIds: EnvironmentId[];
 }
 
@@ -67,7 +68,7 @@ const initialState: UiState = {
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   sidebarThreadTab: "projects",
-  sidebarShowAgentStartedThreads: false,
+  sidebarShowAgentStartedThreads: { projects: true, "no-project": false },
   sidebarExcludedEnvironmentIds: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
@@ -161,7 +162,10 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),
     sidebarThreadTab: parsed.sidebarThreadTab === "no-project" ? "no-project" : "projects",
-    sidebarShowAgentStartedThreads: parsed.sidebarShowAgentStartedThreads === true,
+    sidebarShowAgentStartedThreads: {
+      projects: parsed.sidebarShowAgentStartedProjectThreads !== false,
+      "no-project": parsed.sidebarShowAgentStartedThreads === true,
+    },
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
@@ -238,7 +242,8 @@ export function persistState(state: UiState): boolean {
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
         sidebarThreadTab: state.sidebarThreadTab,
-        sidebarShowAgentStartedThreads: state.sidebarShowAgentStartedThreads,
+        sidebarShowAgentStartedThreads: state.sidebarShowAgentStartedThreads["no-project"],
+        sidebarShowAgentStartedProjectThreads: state.sidebarShowAgentStartedThreads.projects,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
       } satisfies PersistedUiState),
     );
@@ -404,7 +409,7 @@ interface UiStateStore extends UiState {
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setSidebarThreadTab: (tab: ThreadListTab) => void;
-  setSidebarShowAgentStartedThreads: (show: boolean) => void;
+  setSidebarShowAgentStartedThreads: (tab: ThreadListTab, show: boolean) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
@@ -463,11 +468,17 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
   setSidebarThreadTab: (tab) =>
     set((state) => (state.sidebarThreadTab === tab ? state : { ...state, sidebarThreadTab: tab })),
-  setSidebarShowAgentStartedThreads: (show) =>
+  setSidebarShowAgentStartedThreads: (tab, show) =>
     set((state) =>
-      state.sidebarShowAgentStartedThreads === show
+      state.sidebarShowAgentStartedThreads[tab] === show
         ? state
-        : { ...state, sidebarShowAgentStartedThreads: show },
+        : {
+            ...state,
+            sidebarShowAgentStartedThreads: {
+              ...state.sidebarShowAgentStartedThreads,
+              [tab]: show,
+            },
+          },
     ),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
@@ -491,6 +502,9 @@ useUiStateStore.subscribe((state, previous) => {
   if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) {
     pendingPreferences.sidebarProjectScopeKeys = state.sidebarProjectScopeKeys;
     writeTabProjectScope(state.sidebarProjectScopeKeys);
+  }
+  if (state.sidebarShowAgentStartedThreads !== previous.sidebarShowAgentStartedThreads) {
+    pendingPreferences.sidebarShowAgentStartedThreads = state.sidebarShowAgentStartedThreads;
   }
   if (state.defaultAdvertisedEndpointKey !== previous.defaultAdvertisedEndpointKey) {
     pendingPreferences.defaultAdvertisedEndpointKey = state.defaultAdvertisedEndpointKey;

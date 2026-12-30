@@ -18,7 +18,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     sidebarThreadTab: "projects",
-    sidebarShowAgentStartedThreads: false,
+    sidebarShowAgentStartedThreads: { projects: true, "no-project": false },
     sidebarExcludedEnvironmentIds: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
@@ -94,7 +94,7 @@ describe("parsePersistedState", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarThreadTab: "projects",
-      sidebarShowAgentStartedThreads: false,
+      sidebarShowAgentStartedThreads: { projects: true, "no-project": false },
       sidebarExcludedEnvironmentIds: ["studio", "offline-host"],
       pullRequestMergeMethod: "merge",
     });
@@ -192,6 +192,29 @@ describe("uiStateStore persistence", () => {
     expect((await load(tabA)).getState().sidebarProjectScopeKeys).toEqual(["project-a"]);
   });
 
+  it("keeps each list's choice to show agent-started threads after a reload", async () => {
+    const tab = Object.assign(new EventTarget(), { localStorage: localStorageStub });
+    vi.stubGlobal("window", tab);
+    const reload = async () => {
+      tab.dispatchEvent(new Event("beforeunload"));
+      vi.resetModules();
+      return (await import("./uiStateStore")).useUiStateStore.getState();
+    };
+
+    (await reload()).setSidebarShowAgentStartedThreads("projects", false);
+    const reloaded = await reload();
+    expect(reloaded.sidebarShowAgentStartedThreads).toEqual({
+      projects: false,
+      "no-project": false,
+    });
+
+    reloaded.setSidebarShowAgentStartedThreads("no-project", true);
+    expect((await reload()).sidebarShowAgentStartedThreads).toEqual({
+      projects: false,
+      "no-project": true,
+    });
+  });
+
   it("persists raw UI preferences including thread visit markers", () => {
     const state = makeUiState({
       sidebarExcludedEnvironmentIds: [EnvironmentId.make("studio")],
@@ -223,6 +246,7 @@ describe("uiStateStore persistence", () => {
       sidebarProjectScopeKey: null,
       sidebarThreadTab: "projects",
       sidebarShowAgentStartedThreads: false,
+      sidebarShowAgentStartedProjectThreads: true,
       sidebarExcludedEnvironmentIds: ["studio"],
       pullRequestMergeMethod: "merge",
     });
