@@ -908,7 +908,7 @@ export function BotWorkContent(props: {
               : undefined
           }
           canMention={canOperateTodos}
-          onMention={closeable ? () => handleMentionTodo(todo) : undefined}
+          onMention={isBotTodoClosed(todo.status) ? undefined : () => handleMentionTodo(todo)}
           canClose={canCloseTodos}
           onClose={closeable ? () => void closeNow(todo) : undefined}
           messages={messageLinks}

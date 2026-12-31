@@ -589,7 +589,7 @@ function BotWorkBoard({
           rawTodos,
           canDelete: canOperateTodos,
           canMention: canOperateTodos,
-          onMention: canCloseBotTodo(targetTodo) ? handleMentionTodo : undefined,
+          onMention: isBotTodoClosed(targetTodo.status) ? undefined : handleMentionTodo,
           messageLinks,
           canClose: canCloseTodos,
           onClose: canCloseBotTodo(targetTodo) ? closeNow : undefined,

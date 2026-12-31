@@ -865,6 +865,18 @@ it("switches across Coding, Questions, To-dos, and Tokens tabs modeled on mobile
   expect(onFocusComposer).toHaveBeenCalledTimes(2);
   expect(fixture.startTurnSpy).not.toHaveBeenCalled();
 
+  // A to-do that is still open is mentioned the same way.
+  screen
+    .getByText("Verify Windows glass fallback")
+    .element()
+    .dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }),
+    );
+  await userEvent.click(page.getByRole("menuitem", { name: "Mention this" }));
+  expect(useComposerDraftStore.getState().getComposerDraft(fixture.botRef)?.prompt).toContain(
+    "[Verify Windows glass fallback](t3-context://v1/todo/todo_todo-open-1) ",
+  );
+
   // Closing keeps the row's place for ten seconds, in which one click brings it back. Only then does
   // bot.closeTodos run, without a chat message.
   {
