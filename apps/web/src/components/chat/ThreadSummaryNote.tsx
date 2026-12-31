@@ -66,7 +66,7 @@ export function ThreadSummaryNote({ threadRef }: { readonly threadRef: ScopedThr
               <p className="flex gap-2">
                 <UserRoundIcon aria-hidden className="mt-1 size-3.5 shrink-0" />
                 <span className="min-w-0">
-                  <strong className="font-semibold">
+                  <strong className="me-1 font-semibold">
                     <T context="thread summary label, before what the user has to do next">
                       Your turn
                     </T>
