@@ -253,7 +253,7 @@ export function FloatingBotWorkTodosTab({
         rawTodos,
         canDelete: canOperateTodos,
         canMention: canOperateTodos,
-        onMention: closeable ? handleMentionTodo : undefined,
+        onMention: isBotTodoClosed(todo.status) ? undefined : handleMentionTodo,
         messageLinks,
         canClose: canCloseTodos,
         onClose: closeable ? closeNow : undefined,

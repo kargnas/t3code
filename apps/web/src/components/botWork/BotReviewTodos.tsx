@@ -457,7 +457,6 @@ function ReviewNode({
 /** The menu a row opens on right-click and from the keyboard. */
 function useRowMenu({ key, todo, closeIds }: TodoNode, onShowMessage?: () => void) {
   const { botRef, canClose, canOperate, hold, messageLinks, onMention, rawTodos } = useReview();
-  if (todo.contextOnly) return { onContextMenu: undefined, onKeyDown: undefined };
   return {
     onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
       if (event.defaultPrevented) return;
@@ -469,16 +468,21 @@ function useRowMenu({ key, todo, closeIds }: TodoNode, onShowMessage?: () => voi
         canDelete: canOperate,
         canMention: canOperate,
         onMention,
-        messageLinks: messageLinks && {
-          ...messageLinks,
-          show: (target, opener) => {
-            onShowMessage?.();
-            messageLinks.show(target, opener);
-          },
-        },
+        messageLinks:
+          messageLinks === null || todo.contextOnly
+            ? null
+            : {
+                ...messageLinks,
+                show: (target, opener) => {
+                  onShowMessage?.();
+                  messageLinks.show(target, opener);
+                },
+              },
         canClose: canClose && closeIds.length > 0,
         closeCount: closeIds.length,
-        onClose: () => hold({ rowKey: key, title: todo.title, todoIds: closeIds }),
+        onClose: todo.contextOnly
+          ? undefined
+          : () => hold({ rowKey: key, title: todo.title, todoIds: closeIds }),
         position: { x: event.clientX, y: event.clientY },
         source: contextMenuSourceOf(event),
       });

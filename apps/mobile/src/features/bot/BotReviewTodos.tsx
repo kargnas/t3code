@@ -430,7 +430,7 @@ function useRowActions(node: TodoNode) {
       enabled: canOperate,
       run: () => onMention(todo),
     },
-    ...(messages === null
+    ...(messages === null || todo.contextOnly
       ? []
       : [
           {
@@ -445,18 +445,22 @@ function useRowActions(node: TodoNode) {
             },
           },
         ]),
-    {
-      id: "close",
-      title:
-        count > 1
-          ? gt({
-              context: "button, close every to-do of a group or section",
-            })`Close all ${{ count }}`
-          : gt({ context: "verb, close a reviewed to-do as done" })`Close`,
-      image: "checkmark",
-      enabled: canClose && count > 0,
-      run: () => onHold({ rowKey: node.key, title: todo.title, todoIds: closeIds }),
-    },
+    ...(todo.contextOnly
+      ? []
+      : [
+          {
+            id: "close",
+            title:
+              count > 1
+                ? gt({
+                    context: "button, close every to-do of a group or section",
+                  })`Close all ${{ count }}`
+                : gt({ context: "verb, close a reviewed to-do as done" })`Close`,
+            image: "checkmark",
+            enabled: canClose && count > 0,
+            run: () => onHold({ rowKey: node.key, title: todo.title, todoIds: closeIds }),
+          },
+        ]),
     ...(canDeleteBotTodo(todo)
       ? [
           {
@@ -519,7 +523,7 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
       accessibilityRole="button"
       accessibilityState={{ expanded, busy: locating }}
       accessibilityLabel={todo.title}
-      {...(contextOnly ? {} : accessibility)}
+      {...accessibility}
       onPress={toggle}
       className="active:opacity-60"
       style={{ paddingTop: ROW_TOP + 3, paddingBottom: 6 }}
@@ -547,7 +551,7 @@ function BranchHeader({ node }: { readonly node: TodoNode }) {
       </Pressable>
       {contextOnly ? null : <CloseCheck node={node} />}
       <View className="min-w-0 flex-1">
-        {contextOnly ? title : menu(title)}
+        {menu(title)}
         {node.under === null ? null : <Under title={node.under} />}
         {contextOnly || textIsTitle ? null : (
           <Pressable

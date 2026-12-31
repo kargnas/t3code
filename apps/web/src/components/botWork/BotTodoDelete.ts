@@ -51,7 +51,7 @@ function ensurePageHideFlush() {
 
 type BotTodoContextMenuAction = "mention" | "show-message" | "close" | "delete";
 
-/** Shows the context menu for a bot to-do: its message, mention and close (review items), delete (unclosed items). */
+/** Shows the context menu for a bot to-do: its message, mention and delete (unclosed items), close (review items). */
 export async function openBotTodoContextMenu(input: {
   readonly botRef: ScopedThreadRef;
   readonly todo: BotTodo;
