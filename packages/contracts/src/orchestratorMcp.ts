@@ -46,6 +46,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
   OrchestrationV2LinkedSender,
+  OrchestrationV2ThreadReference,
   OrchestrationV2RunStatus,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
@@ -935,6 +936,7 @@ export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
+  launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
   /** Set when the thread was pinned, with its place among the pins. */
   pin: Schema.optional(
     Schema.Struct({

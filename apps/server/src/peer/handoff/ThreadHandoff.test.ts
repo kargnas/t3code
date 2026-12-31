@@ -484,6 +484,7 @@ const makeLaptop = (
   });
 
 const threadId = ThreadId.make("thread:laptop-login");
+const launcherId = ThreadId.make("thread:laptop-launcher");
 
 /** The laptop's thread: one finished turn about the bug, on the laptop's checkout. */
 const createThread = (
@@ -504,6 +505,7 @@ const createThread = (
     interactionMode: "default",
     branch: null,
     worktreePath: laptopRepo,
+    launchedFrom: { threadId: launcherId },
   });
 
 const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, laptopRepo: string) =>
@@ -760,6 +762,10 @@ it.live.each([
         expect(there.thread.historyOrigin).toBe("v1_import");
         expect(pinnedAt).toBeDefined();
         expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
+        expect(there.thread.launchedFrom).toEqual({
+          environmentId: laptop.environmentId,
+          threadId: launcherId,
+        });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           lost > 0,
         );
@@ -888,6 +894,36 @@ it.live("a move to an older machine leaves the context behind, not the messages"
       expect(messages.filter(({ text }) => !arrived.has(text))).toEqual([]);
       const [firstTurn] = yield* Ref.get(boxTurns);
       expect(firstTurn?.text).toContain("T3 Code on this machine is older");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a launched thread moves to an older environment that does not know its launcher", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "launchedFrom",
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("the thread did not move");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.launchedFrom).toBeUndefined();
+      expect(there.messages.some(({ text }) => text.includes("LAPTOP_QUESTION"))).toBe(true);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

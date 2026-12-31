@@ -290,7 +290,7 @@ export const exportLocalBotWorkSnapshot = Effect.fn("BotWorkSync.exportLocal")(f
   const { launchedRows, subagentRows } = yield* sql
     .withTransaction(
       Effect.gen(function* () {
-        // The rows `isBotLaunchedThread` lists on a client.
+        // As `isBotLaunchedThread` finds them on a client, for this machine's own bot.
         const launchedRows = yield* sql<CandidateThreadRow>`
           SELECT t.thread_id, p.title AS project_title
           FROM orchestration_v2_projection_threads t

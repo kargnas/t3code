@@ -2485,8 +2485,8 @@ export function partitionBotSettledAgents<
 }
 
 /**
- * A thread any paired bot started with `t3_thread_launch`, on its machine or a linked one. Servers
- * that send no `launchedFrom` put such a thread in the bot's group, so the group counts as well.
+ * A thread any paired bot started with `t3_thread_launch`, on its machine or a linked one. An older
+ * thread or server names no launcher, and an older bot put its threads in its group, so that counts.
  * Delegated tasks are left out: subagent records and `isBotRemoteDelegatedThread` list them.
  */
 export function isBotLaunchedThread(
