@@ -6209,6 +6209,8 @@
     { "i": 1, "v": "v" },
     { "t": "Text", "i": 2, "c": [" ", "von ", { "i": 3, "v": "v" }] }
   ],
+  "a7a7048a518bd4f4": "Keine von dir gestarteten Threads",
+  "16c1594fa68c82f5": "Von Agenten gestartete Threads sind ausgeblendet.",
   "da26d922c7e1895b": ["Stopp für ", ["name"], " erzwingen"],
   "c4664e872a13bbbb": "Threads nach Umgebung filtern",
   "52df2c66071357de": "Threads nach Projekt filtern",

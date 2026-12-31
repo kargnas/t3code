@@ -188,6 +188,14 @@ describe("mobile connection storage", () => {
     }).pipe(Effect.provide(PreferencesLayer)),
   );
 
+  it.effect("restores each thread list tab's choice to hide agent-started threads", () =>
+    Effect.gen(function* () {
+      const saved = { showAgentStartedProjectThreads: false, showAgentStartedThreads: true };
+      mocks.setPreferencesJson(JSON.stringify(saved), 10);
+      expect(yield* loadPreferences).toEqual(saved);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
   it.effect("falls back to secure storage when SQLite cannot save preferences", () =>
     Effect.gen(function* () {
       mocks.setDatabaseFailures(true, true);

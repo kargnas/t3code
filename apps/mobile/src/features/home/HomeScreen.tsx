@@ -179,9 +179,6 @@ interface HomeScreenProps {
   readonly onOpenSettings: () => void;
   readonly onStartNoProjectTask: () => void;
   readonly listTab: ThreadListTabState;
-  readonly agentStartedThreads:
-    | { readonly shown: boolean; readonly onToggle: () => void }
-    | undefined;
   readonly projectFilterOptions: ReadonlyArray<HomeListFilterMenuProject>;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
@@ -699,6 +696,7 @@ export function HomeScreen(props: HomeScreenProps) {
       shelfPreferencesLoaded,
     props.selectedEnvironmentId,
     listScopeKey,
+    listTab.showsAgentThreads,
     () => listRef.current?.getState(),
   );
   const jumpHintByKey = useThreadJumpShortcuts(
@@ -1018,6 +1016,11 @@ export function HomeScreen(props: HomeScreenProps) {
     <ThreadListTabSwitch
       tab={listTab.tab}
       awaitingUser={listTab.awaitingUser}
+      showsAgentThreads={listTab.showsAgentThreads}
+      onShowsAgentThreadsChange={(shown) => {
+        if (!shown) tabPositions.holdBeforeAgentThreadsHide();
+        listTab.setShowsAgentThreads(shown);
+      }}
       onTabChange={(next) => {
         tabPositions.leave(listTab.tab);
         listTab.setTab(next);
@@ -1131,7 +1134,6 @@ export function HomeScreen(props: HomeScreenProps) {
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
           onOpenProjectFilter={props.onOpenProjectFilter}
-          agentStartedThreads={props.agentStartedThreads}
           selectionActive={selectionMode}
           onToggleSelectionMode={
             visibleThreads.length > 0 || selectionMode
@@ -1160,6 +1162,14 @@ export function HomeScreen(props: HomeScreenProps) {
       <EmptyState
         title={gt`No results`}
         detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : listTab.tab === "projects" && listTab.excludeAgentCreated ? (
+      <EmptyState
+        title={gt`No threads you started`}
+        detail={gt`Threads that agents started are hidden.`}
+        actionLabel={gt`Show threads agents started`}
+        onAction={() => listTab.setShowsAgentThreads(true)}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : scopedProjectGroup !== null ? (

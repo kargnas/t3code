@@ -5843,6 +5843,8 @@
     { "i": 1, "v": "v" },
     { "t": "Text", "i": 2, "c": [" ", "av ", { "i": 3, "v": "v" }] }
   ],
+  "a7a7048a518bd4f4": "Inga trådar som du har startat",
+  "16c1594fa68c82f5": "Trådar som agenter har startat är dolda.",
   "da26d922c7e1895b": ["Tvångsstoppa ", ["name"]],
   "c4664e872a13bbbb": "Filtrera trådar efter miljö",
   "52df2c66071357de": "Filtrera trådar efter projekt",

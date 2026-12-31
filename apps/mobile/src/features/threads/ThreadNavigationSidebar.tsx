@@ -314,13 +314,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   });
   const selectedProjectKey = selectedProjectScope?.key ?? null;
   const listScopeKey = `${listTab.tab}:${selectedProjectKey ?? "all"}`;
-  const agentStartedThreads =
-    listTab.tab === "no-project"
-      ? {
-          shown: listTab.showAgentStartedThreads,
-          onToggle: listTab.toggleShowAgentStartedThreads,
-        }
-      : undefined;
   const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
     for (const project of projects) {
@@ -525,6 +518,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       shelfPreferencesLoaded,
     options.selectedEnvironmentId,
     listScopeKey,
+    listTab.showsAgentThreads,
     () => listRef.current?.getState(),
   );
 
@@ -859,10 +853,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         accessibilityLabel: gt`Search threads`,
       }}
       filter={{
-        customized:
-          options.selectedEnvironmentId !== null ||
-          selectedProjectKey !== null ||
-          agentStartedThreads?.shown === true,
+        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
         items: buildHomeListFilterMenuItems(
           {
             environments,
@@ -874,7 +865,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             ...(visibleThreads.length > 0 && !selectionMode
               ? { onSelectThreads: () => startSelection() }
               : {}),
-            ...(agentStartedThreads ? { agentStartedThreads } : {}),
           },
           messages,
         ),
@@ -886,6 +876,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
     />
   );
+  const hidesProjectAgentThreads = listTab.tab === "projects" && listTab.excludeAgentCreated;
   const showAddEnvironment =
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
@@ -909,9 +900,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 : threadSearch.failed
                   ? gt`Couldn't search thread messages`
                   : gt`No matching threads`
-              : selectedProjectScope !== null
-                ? gt`No threads in ${{ project: selectedProjectScope.title }}`
-                : gt`No threads yet`}
+              : hidesProjectAgentThreads
+                ? gt`No threads you started`
+                : selectedProjectScope !== null
+                  ? gt`No threads in ${{ project: selectedProjectScope.title }}`
+                  : gt`No threads yet`}
       </Text>
       {showAddEnvironment ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
@@ -923,6 +916,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onPress={props.onOpenEnvironmentSettings}
           />
         </View>
+      ) : hidesProjectAgentThreads && !searching && !catalogState.isLoadingConnections ? (
+        <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
+          <Button
+            tone="primary"
+            size="compact"
+            label={gt`Show threads agents started`}
+            onPress={() => listTab.setShowsAgentThreads(true)}
+          />
+        </View>
       ) : null}
     </View>
   );
@@ -931,6 +933,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     <ThreadListTabSwitch
       tab={listTab.tab}
       awaitingUser={listTab.awaitingUser}
+      showsAgentThreads={listTab.showsAgentThreads}
+      onShowsAgentThreadsChange={(shown) => {
+        if (!shown) tabPositions.holdBeforeAgentThreadsHide();
+        listTab.setShowsAgentThreads(shown);
+      }}
       onTabChange={(next) => {
         tabPositions.leave(listTab.tab);
         listTab.setTab(next);
