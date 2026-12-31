@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  botThreadId,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -754,6 +755,98 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       // Off again: the threads keep their group, and no result shows it.
       assert.isFalse("group" in (yield* listed(agent(false))));
       assert.deepEqual(yield* groupOf(parent), shared);
+    }),
+  );
+
+  it.effect("keeps the threads the bot launches, here and on a linked machine, out of groups", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const bot = botThreadId(boxEnvironmentId);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:bot"),
+        threadId: bot,
+        projectId,
+        title: "Bot",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const agentOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`start:${threadId}`),
+          threadId,
+          messageId: MessageId.make(`message:${threadId}`),
+          text: "Split the work.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const scope: McpInvocationContext.McpInvocationScope = {
+          environmentId: boxEnvironmentId,
+          requestNamespace: `session:${threadId}`,
+          thread: { threadId, providerSessionId: "session", providerInstanceId: instanceId },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+          threadGroups: true,
+        };
+        return scope;
+      });
+      const agent = yield* agentOf(bot);
+      const groupOf = (threadId: ThreadId) =>
+        projections.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.group ?? null));
+      const joined: Array<ThreadGroup> = [];
+      const launchEverywhere = Effect.fnUntraced(function* (name: string) {
+        const here = yield* launch(agent, `${name} here`);
+        yield* SpawnGroup.groupSpawnedThread(
+          agent,
+          threads,
+          bot,
+          (group) => Effect.sync(() => void joined.push(group)),
+          `environment:laptop:thread:${name}`,
+        );
+        return here;
+      });
+
+      const ungrouped = yield* launchEverywhere("ungrouped");
+      assert.equal(yield* groupOf(ungrouped), null);
+      assert.deepEqual(joined, []);
+      assert.equal(yield* groupOf(bot), null);
+      // Clients list the bot's threads by this, since no group names them.
+      assert.deepEqual((yield* projections.getThreadShell(ungrouped))?.launchedFrom, {
+        threadId: bot,
+      });
+
+      const cumora = { id: "cumora", name: "Cumora" };
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("group:bot"),
+        threadId: bot,
+        group: cumora,
+      });
+      const grouped = yield* launchEverywhere("grouped");
+      assert.equal(yield* groupOf(grouped), null);
+      assert.deepEqual(joined, []);
+      assert.deepEqual(yield* groupOf(bot), cumora);
+
+      // The user still groups such a thread, and what it launches joins it there.
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("group:bot-worker"),
+        threadId: grouped,
+        group: cumora,
+      });
+      const worker = yield* launch(yield* agentOf(grouped), "Launched by the bot's thread");
+      assert.deepEqual(yield* groupOf(worker), cumora);
     }),
   );
 

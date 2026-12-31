@@ -170,7 +170,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group, pin or message context, but must not silently lose the branches.
+// An older peer can omit the group, launcher, pin or message context, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -983,8 +983,14 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const optional: Pick<OrchestratorMcpThreadImportInput, "group" | "pin" | "messageContext"> = {
+      const optional: Pick<
+        OrchestratorMcpThreadImportInput,
+        "group" | "launchedFrom" | "pin" | "messageContext"
+      > = {
         ...(thread.group ? { group: thread.group } : {}),
+        ...(thread.launchedFrom
+          ? { launchedFrom: { environmentId: hereId, ...thread.launchedFrom } }
+          : {}),
         ...(thread.pinnedAt
           ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
           : {}),
@@ -1003,14 +1009,16 @@ const make = Effect.gen(function* () {
         Effect.catchIf(
           (error) =>
             (refusesArgument(error, "group") ||
+              refusesArgument(error, "launchedFrom") ||
               refusesArgument(error, "pin") ||
               refusesArgument(error, "messageContext")) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin, messageContext } = optional;
+            const { group, launchedFrom, pin, messageContext } = optional;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
+              ...(launchedFrom && !refusesArgument(error, "launchedFrom") ? { launchedFrom } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
               ...(refusesArgument(error, "messageContext")
                 ? {

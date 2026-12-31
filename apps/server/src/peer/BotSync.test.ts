@@ -3519,12 +3519,9 @@ it.live(
         }),
       })}`;
 
-      // Give bot B one launched thread and one finished main turn.
+      // Give bot B, which has no group, one launched thread and one finished main turn.
       const botBThreadId = botThreadId(b.environmentId);
       const launchedBThreadId = ThreadId.make("thread:launched-b");
-      yield* sqlB`UPDATE orchestration_v2_projection_threads
-        SET payload_json = json_set(payload_json, '$.group', json(${encodePolicy({ id: "group-b", name: "Bot B" })}))
-        WHERE thread_id = ${botBThreadId}`;
       yield* sinkB.write({
         events: [
           {
@@ -3538,7 +3535,7 @@ it.live(
               title: "Standby coding session",
               createdBy: "agent" as const,
               creationSource: "mcp" as const,
-              group: { id: "group-b", name: "Bot B" },
+              launchedFrom: { threadId: botBThreadId },
               updatedAt: now,
             },
           },

@@ -96,18 +96,16 @@ export function useFloatingBotWorkAgents(botRef: ScopedThreadRef) {
     pairedWork,
     resolve: messages,
   });
-  return { agents, botGroupIds: pairedWork.botGroupIds, peers: pairedWork.peers };
+  return { agents, peers: pairedWork.peers };
 }
 
 export function FloatingBotWorkCodingTab({
   botShell,
   agents,
-  botGroupIds,
   peers,
 }: {
   readonly botShell: EnvironmentThreadShell | null;
   readonly agents: ReadonlyArray<Agent>;
-  readonly botGroupIds: ReadonlySet<string>;
   readonly peers: ReadonlyArray<PairedBotPeer>;
 }) {
   const gt = useGT();
@@ -365,11 +363,7 @@ export function FloatingBotWorkCodingTab({
         </>
       ) : null}
 
-      {botShell !== null && botGroupIds.size === 0 && agents.length === 0 ? (
-        <FloatingBotWorkNote>
-          {gt`Threads the bot starts are listed here once it has a thread group. Turn on Thread groups to get one.`}
-        </FloatingBotWorkNote>
-      ) : botShell !== null && agents.length === 0 ? (
+      {botShell !== null && agents.length === 0 ? (
         <FloatingBotWorkNote>{gt`The bot has started no agents yet.`}</FloatingBotWorkNote>
       ) : null}
     </div>

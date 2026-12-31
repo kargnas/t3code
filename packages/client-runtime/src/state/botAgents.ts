@@ -240,7 +240,12 @@ export function deriveBotWorkAgents(input: {
     ) {
       continue;
     }
-    const isLaunched = isBotLaunchedThread(shell.source, botGroupIds);
+    const isLaunched = isBotLaunchedThread(
+      shell.source,
+      shell.environmentId,
+      pairedBotKeys,
+      botGroupIds,
+    );
     const isRemoteDelegated =
       !isLaunched && isBotRemoteDelegatedThread(shell.source, pairedBotKeys);
     if (!isLaunched && !isRemoteDelegated) continue;
