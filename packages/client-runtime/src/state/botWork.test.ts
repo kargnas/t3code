@@ -2546,8 +2546,13 @@ describe("paired bot thread matching", () => {
   const mbp3 = EnvironmentId.make("environment-mbp3");
   const other = EnvironmentId.make("environment-other");
 
-  it("matches launched threads belonging to any paired bot group and excludes delegations", () => {
+  it("matches launched threads by their launcher or a paired bot's group and excludes delegations", () => {
     const groups = new Set(["group-mbp4", "group-mbp3"]);
+    const bots = new Set(
+      [mbp4, mbp3].map((id) => threadKey({ environmentId: id, threadId: botThreadId(id) })),
+    );
+    const launched = (thread: Parameters<typeof isBotLaunchedThread>[0]) =>
+      isBotLaunchedThread(thread, mbp4, bots, groups);
     const base = {
       createdBy: "agent" as const,
       creationSource: "mcp" as const,
@@ -2558,24 +2563,35 @@ describe("paired bot thread matching", () => {
       },
       delegatedFrom: undefined,
     };
+    const here = { threadId: botThreadId(mbp4) };
+    const linked = { environmentId: mbp3, threadId: botThreadId(mbp3), title: "Bot" };
+    expect(launched({ ...base, launchedFrom: here })).toBe(true);
+    expect(launched({ ...base, launchedFrom: linked })).toBe(true);
+    expect(launched({ ...base, launchedFrom: { threadId: ThreadId.make("thread-other") } })).toBe(
+      false,
+    );
     expect(
-      isBotLaunchedThread({ ...base, group: { id: "group-mbp4", name: "Bot 4" } }, groups),
-    ).toBe(true);
+      launched({
+        ...base,
+        launchedFrom: { environmentId: other, threadId: botThreadId(other) },
+      }),
+    ).toBe(false);
+    expect(launched({ ...base, group: { id: "group-mbp4", name: "Bot 4" } })).toBe(true);
+    expect(launched({ ...base, group: { id: "group-mbp3", name: "Bot 3" } })).toBe(true);
+    expect(launched({ ...base, group: { id: "group-other", name: "Other" } })).toBe(false);
     expect(
-      isBotLaunchedThread({ ...base, group: { id: "group-mbp3", name: "Bot 3" } }, groups),
-    ).toBe(true);
-    expect(
-      isBotLaunchedThread({ ...base, group: { id: "group-other", name: "Other" } }, groups),
+      launched({
+        ...base,
+        launchedFrom: here,
+        delegatedFrom: { environmentId: mbp4, threadId: botThreadId(mbp4), title: "Bot" },
+      }),
     ).toBe(false);
     expect(
-      isBotLaunchedThread(
-        {
-          ...base,
-          group: { id: "group-mbp4", name: "Bot 4" },
-          delegatedFrom: { environmentId: mbp4, threadId: botThreadId(mbp4), title: "Bot" },
-        },
-        groups,
-      ),
+      launched({
+        ...base,
+        launchedFrom: linked,
+        workflowRun: { environmentId: mbp3, runId: "run", workflow: "review", step: "check" },
+      }),
     ).toBe(false);
   });
 

@@ -10,7 +10,7 @@ This personal fork of [T3 Code](https://github.com/pingdotgg/t3code) adds a pers
 
 Open **Bot** from the sidebar. On desktop, press <kbd>Alt</kbd> + <kbd>&#96;</kbd> from another app to open the floating window. When you switch back to work, the composer stays on top and the conversation moves behind other windows. Click the composer or a visible part of the conversation to bring it back to the front. Hovering makes it easier to read but leaves it where it is.
 
-The **Coding** tab shows what the bot started, grouped by repository and status. Here, the bot is testing an offline map while you discuss which trail to feature.
+The **Coding** tab shows what the bot started, grouped by repository and status. Threads the bot launches join no thread group in the sidebar. Here, the bot is testing an offline map while you discuss which trail to feature.
 
 <p align="center">
   <img src="./docs/fork-readme/floating-bot.webp" width="388" alt="Floating bot discussing offline maps and recommending a trail to feature" /><img src="./docs/fork-readme/coding.webp" width="342" alt="Coding tab with one map test running and four finished threads grouped under Trail Atlas and Field Notes" />
