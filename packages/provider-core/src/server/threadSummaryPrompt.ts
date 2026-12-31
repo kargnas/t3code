@@ -42,6 +42,13 @@ function fairShare(lengths: ReadonlyArray<number>, room: number): number {
   return room;
 }
 
+/** From the first one on, so no stretch of the thread goes missing as a whole. */
+function evenlySpaced<A>(values: ReadonlyArray<A>, count: number): ReadonlyArray<A> {
+  return values.length <= count
+    ? values
+    : Array.from({ length: count }, (_, i) => values[Math.floor((i * values.length) / count)]!);
+}
+
 function conversationSection(messages: ReadonlyArray<ThreadSummaryMessage>): string {
   const recent: Array<ThreadSummaryMessage> = [];
   let recentChars = 0;
@@ -54,14 +61,17 @@ function conversationSection(messages: ReadonlyArray<ThreadSummaryMessage>): str
   const earlier = messages.slice(0, messages.length - recent.length);
   const room = CONVERSATION_CHARS - recentChars;
   const fitting = Math.floor(room / MIN_MESSAGE_CHARS);
-  // Evenly spaced from the first message on, so no stretch of the thread goes missing as a whole.
-  const kept =
-    earlier.length <= fitting
-      ? earlier
-      : Array.from(
-          { length: fitting },
-          (_, index) => earlier[Math.floor((index * earlier.length) / fitting)]!,
-        );
+  // What was asked says more about a thread than what each turn answered.
+  const asked = evenlySpaced(
+    earlier.filter((message) => message.speaker !== "agent"),
+    fitting,
+  );
+  const answered = evenlySpaced(
+    earlier.filter((message) => message.speaker === "agent"),
+    fitting - asked.length,
+  );
+  const chosen = new Set([...asked, ...answered]);
+  const kept = earlier.filter((message) => chosen.has(message));
   const share = fairShare(
     kept.map((message) => message.text.length),
     room,
@@ -79,7 +89,7 @@ export function buildThreadSummaryPrompt(input: ThreadSummaryGenerationInput) {
   const prompt = [
     "Write the note shown under the last message of a coding thread. Someone who comes back to the thread after days must learn from it what the thread is about, how far the work got, and whether something waits on them, without reading the thread again.",
     "Return only a JSON object with the keys text and userAction.",
-    "- text: one or two short sentences, at most 200 characters in all. Say what the thread is about, then where the work stands now.",
+    "- text: one or two short sentences, at most 200 characters in all. Say what the thread is about, then where the work stands now. Open with the subject itself, never with words such as 'this thread'.",
     "- userAction: the one thing the work now waits on the user for, such as an answer, a decision, a review, a merge, or an install, as a short instruction to them of at most 100 characters. Use an empty string when nothing waits on them. Offers of extra work and steps the agent will take itself are not user actions.",
     "- Write in the language the user's own messages are in.",
     "- Cover the whole thread, not only its last message. Where messages disagree, the later one and the live pull request states are right.",
