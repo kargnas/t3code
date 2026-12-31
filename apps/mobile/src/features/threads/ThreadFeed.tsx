@@ -547,6 +547,7 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly summary?: ReactNode;
   readonly mergeBackPending?: boolean;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
@@ -6584,12 +6585,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </>
             }
             ListFooterComponent={
+              props.summary ||
               props.mergeBackPending ||
               props.statusLines?.length ||
               gapSeamsByRow.has(null) ||
               props.footer ? (
                 <>
                   {gapControls(null)}
+                  {props.summary}
                   {props.mergeBackPending ? (
                     <ThreadContextDivider
                       icon={PullRequestGlyph.merged}

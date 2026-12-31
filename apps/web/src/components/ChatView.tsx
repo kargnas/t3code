@@ -486,6 +486,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadDeliveryStatusRefreshOnOpen } from "./chat/ThreadDeliveryStatusRefresh";
+import { ThreadSummaryNote } from "./chat/ThreadSummaryNote";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
@@ -4018,14 +4019,20 @@ export default function ChatView(props: ChatViewProps) {
     ]
       .filter((part) => part !== null)
       .join(" · ") || null;
-  // The end of the timeline holds a pending merge back, guest messages awaiting you, queued turns,
-  // and workspace warnings; status lines live in the bottom status bar.
+  const showsThreadSummary =
+    isServerThread && !isWorking && timelineEntries.length > 0 && activeThreadRef !== null;
+  // The end of the timeline holds the thread's summary, a pending merge back, guest messages
+  // awaiting you, queued turns, and workspace warnings; status lines live in the bottom status bar.
   const timelineFooter =
+    !showsThreadSummary &&
     !mergeBackPending &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
     missingWorkspace === null ? null : (
       <>
+        {showsThreadSummary ? (
+          <ThreadSummaryNote key={activeThreadKey} threadRef={activeThreadRef} />
+        ) : null}
         {mergeBackPending ? (
           <div className="chat-content-lane">
             <PendingMergeBackRow />

@@ -1,6 +1,6 @@
 export const THREAD_FEED_MAINTAIN_SCROLL_AT_END = {
   animated: false,
-  on: { dataChange: true, itemLayout: true, layout: true },
+  on: { dataChange: true, footerLayout: true, itemLayout: true, layout: true },
 } as const;
 
 // Re-arm end following only at the end itself: a release short of it, such as pulling to

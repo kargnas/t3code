@@ -237,6 +237,15 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         tag: ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
         idleTtlMs: 0,
       }),
+      // Leaving a thread ends its subscription, so a thread the user only passes never starts a
+      // model call. The answer stays for an hour, so coming back shows it at once.
+      threadSummary: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+        label: "environment-data:orchestration-v2:thread-summary",
+        tag: ORCHESTRATION_V2_WS_METHODS.subscribeThreadSummary,
+        idleTtlMs: 0,
+        completeWhen: (state) => state.type !== "writing",
+        completedTtlMs: 60 * 60_000,
+      }),
     },
     turnDiff: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:turn-diff",

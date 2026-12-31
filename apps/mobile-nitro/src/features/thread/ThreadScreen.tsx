@@ -212,6 +212,7 @@ import {
   useThreadLifecycle,
 } from "./ThreadLifecycleRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { ThreadSummaryNote } from "./ThreadSummaryNote.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -291,6 +292,7 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
+  summary: ScopedThreadRef;
   mergeBack: null;
   lifecycle: { readonly threadRef: ScopedThreadRef; readonly lifecycle: ThreadLifecycle };
 };
@@ -350,6 +352,9 @@ const renderers = {
     ),
   pendingGuest: ({ item }: { readonly item: { readonly data: Rows["pendingGuest"] } }) => (
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
+  ),
+  summary: ({ item }: { readonly item: { readonly data: Rows["summary"] } }) => (
+    <ThreadSummaryNote threadRef={item.data} />
   ),
   mergeBack: () => <PendingMergeBackRow />,
   lifecycle: ({ item }: { readonly item: { readonly data: Rows["lifecycle"] } }) => (
@@ -1705,6 +1710,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           history: sameHistoryRow,
           worktreeSetup: sameWorktreeSetupRow,
           pendingGuest: samePendingGuestRow,
+          summary: () => true,
           mergeBack: () => true,
           lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
         },
@@ -1713,13 +1719,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(threadRef));
-  // A message on its way is already taking the merged context along.
   const sendsInFlight = useAtomValue(threadSendsInFlightAtom(scopedThreadKey(threadRef)));
+  const messageOnItsWay = queuedCount > 0 || pendingMessage !== null || sendsInFlight > 0;
+  // A message on its way is already taking the merged context along.
   const mergeBackPending =
-    queuedCount === 0 &&
-    pendingMessage === null &&
-    sendsInFlight === 0 &&
-    hasPendingMergeBack(threadId, projection?.contextTransfers);
+    !messageOnItsWay && hasPendingMergeBack(threadId, projection?.contextTransfers);
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
     [pendingMessage],
@@ -1941,6 +1945,14 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         },
       });
     }
+    if (
+      presented.length > 0 &&
+      activeWorkStartedAt === null &&
+      !runlessWorkActive &&
+      !messageOnItsWay
+    ) {
+      listed.push({ type: "summary", key: `summary:${threadId}`, data: threadRef });
+    }
     if (mergeBackPending) {
       listed.push({ type: "mergeBack", key: `merge-back:${threadId}`, data: null });
     }
@@ -2101,6 +2113,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             !samePendingGuestRow(previous, item)
           );
         }
+        if (previous.type === "summary" || item.type === "summary") return false;
         if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
         if (previous.type === "lifecycle" || item.type === "lifecycle") {
           return (
@@ -2159,6 +2172,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     locale,
     m,
     mergeBackPending,
+    messageOnItsWay,
     pendingEntry,
     pendingGuestMessages,
     preparingWorktree,

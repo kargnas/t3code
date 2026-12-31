@@ -359,7 +359,8 @@
     "./state/bot-agents": "./src/state/botAgents.ts",
     "./state/bot-work": "./src/state/botWork.ts",
     "./state/bot-token-usage": "./src/state/botTokenUsage.ts",
-    "./state/thread-delivery-status-refresh": "./src/state/threadDeliveryStatusRefresh.ts"
+    "./state/thread-delivery-status-refresh": "./src/state/threadDeliveryStatusRefresh.ts",
+    "./state/thread-summary": "./src/state/threadSummary.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

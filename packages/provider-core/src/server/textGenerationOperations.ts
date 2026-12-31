@@ -15,9 +15,11 @@ import {
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadDeliveryStatusPrompt,
+  buildThreadSummaryPrompt,
   normalizeMatchedDeliveryStatusRuleIds,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
+import { normalizeThreadSummary } from "./threadSummaryPrompt.ts";
 import {
   sanitizeCommitSubject,
   sanitizePrTitle,
@@ -120,6 +122,18 @@ export const generatedThreadTitle = (raw: string) => {
         }),
       )
     : Effect.succeed(title);
+};
+
+export const generatedThreadSummary = (output: Parameters<typeof normalizeThreadSummary>[0]) => {
+  const summary = normalizeThreadSummary(output);
+  return summary === null
+    ? Effect.fail(
+        new TextGenerationError({
+          operation: "generateThreadSummary",
+          detail: "The model returned an empty summary.",
+        }),
+      )
+    : Effect.succeed(summary);
 };
 
 export function fromRunner(
@@ -274,6 +288,19 @@ export function fromRunner(
       };
     });
 
+  const generateThreadSummary: ProviderTextGeneration["generateThreadSummary"] = Effect.fn(
+    `${name}.generateThreadSummary`,
+  )(function* (input) {
+    const generated = yield* run({
+      operation: "generateThreadSummary",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      responseTimeout: input.responseTimeout,
+      ...buildThreadSummaryPrompt(input),
+    });
+    return yield* generatedThreadSummary(generated);
+  });
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -282,5 +309,6 @@ export function fromRunner(
     generateReviewGuide,
     generateTranscriptionPostProcessing,
     classifyThreadDeliveryStatus,
+    generateThreadSummary,
   } satisfies ProviderTextGeneration;
 }

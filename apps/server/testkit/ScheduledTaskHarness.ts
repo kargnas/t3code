@@ -353,7 +353,9 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
                 ? JSON.stringify({ title: "Scheduled task" })
                 : request.operation === "classifyThreadDeliveryStatus"
                   ? JSON.stringify({ matchedRuleIds: [] })
-                  : JSON.stringify({ branch: "scheduled-branch" }),
+                  : request.operation === "generateThreadSummary"
+                    ? JSON.stringify({ text: "Scheduled task", userAction: "" })
+                    : JSON.stringify({ branch: "scheduled-branch" }),
             ),
           ),
         ),

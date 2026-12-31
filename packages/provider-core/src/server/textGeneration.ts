@@ -4,6 +4,7 @@ import type { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { BranchNamingOptions } from "@t3tools/contracts/settings";
+import type { ThreadSummary } from "@t3tools/contracts/threadSummary";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 
@@ -161,6 +162,25 @@ export interface ThreadDeliveryStatusClassificationResult {
   matchedRuleIds: ReadonlyArray<string>;
 }
 
+export interface ThreadSummaryMessage {
+  /** `automation` prompted the agent without the user, such as a scheduled task or another agent. */
+  readonly speaker: "user" | "automation" | "agent";
+  readonly text: string;
+}
+
+export interface ThreadSummaryGenerationInput {
+  cwd: string;
+  title: string;
+  /** How the latest turn ended, such as `completed` or `failed`. */
+  latestTurn: string;
+  /** Oldest first and as long as the thread is; the prompt bounds what it sends. */
+  messages: ReadonlyArray<ThreadSummaryMessage>;
+  linkedPullRequests: ReadonlyArray<ThreadDeliveryStatusLinkedPullRequest>;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+  responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -189,4 +209,8 @@ export interface ProviderTextGeneration {
   readonly classifyThreadDeliveryStatus: (
     input: ThreadDeliveryStatusClassificationInput,
   ) => Effect.Effect<ThreadDeliveryStatusClassificationResult, TextGenerationError>;
+
+  readonly generateThreadSummary: (
+    input: ThreadSummaryGenerationInput,
+  ) => Effect.Effect<ThreadSummary, TextGenerationError>;
 }

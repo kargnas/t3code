@@ -45,6 +45,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadDeliveryStatusService from "./ThreadDeliveryStatusService.ts";
+import * as ThreadSummaryService from "./ThreadSummaryService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -367,6 +368,9 @@ const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.laye
 const layerThreadDeliveryStatusProvided = ThreadDeliveryStatusService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
 );
+const layerThreadSummaryProvided = ThreadSummaryService.layer.pipe(
+  Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
+);
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -377,6 +381,7 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerProviderTurnStartServiceProvided,
       layerRuntimeRequestServiceProvided,
       layerThreadDeliveryStatusProvided,
+      layerThreadSummaryProvided,
       layerThreadTitleRegenerationProvided,
       layerThreadManagementProvided,
       layerProjectionMaintenanceProvided,
@@ -442,6 +447,7 @@ export const layerCore = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
   layerProviderContinuationWorkerProvided,
   layerThreadDeliveryStatusProvided,
+  layerThreadSummaryProvided,
   layerThreadTitleRegenerationProvided,
 );
 

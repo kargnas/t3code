@@ -304,6 +304,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   botQuestionIgnore: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.refreshThreadDeliveryStatus`, which classifies a thread's status labels again. */
   threadDeliveryStatusRefresh: Schema.optionalKey(Schema.Boolean),
+  /** Serves `orchestration.subscribeThreadSummary`, the short summary under an open thread. */
+  threadSummary: Schema.optionalKey(Schema.Boolean),
   /** The GitHub repository whose releases update this server; absent when it is upstream's. */
   cliReleaseRepository: Schema.optionalKey(TrimmedNonEmptyString),
   /** Follows the relay's signed mint key manifests; older servers trust only the key pinned at link. */
