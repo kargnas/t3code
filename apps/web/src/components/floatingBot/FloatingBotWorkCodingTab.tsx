@@ -37,10 +37,10 @@ import { cn } from "../../lib/utils";
 import { pairedBotWorkSourcesAtom } from "../../state/bot";
 import {
   useDescendantSubagentShells,
+  useExcludedSubagentIds,
   useProjects,
   useQuietThreadShells,
   useReopenedRemoteTasks,
-  useSubagentChildShellsComplete,
 } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -79,7 +79,7 @@ export function useFloatingBotWorkAgents(botRef: ScopedThreadRef) {
   const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
   const subagentShells = useDescendantSubagentShells(botRef);
   const reopenedRemoteTasks = useReopenedRemoteTasks(botRef);
-  const childShellsComplete = useSubagentChildShellsComplete(botRef);
+  const excludedChildIds = useExcludedSubagentIds(botRef);
   const pairedWork = useAtomValue(
     pairedBotWorkSourcesAtom({
       environmentId: botRef.environmentId,
@@ -92,7 +92,7 @@ export function useFloatingBotWorkAgents(botRef: ScopedThreadRef) {
     projection,
     subagentShells,
     reopenedRemoteTasks,
-    childShellsComplete,
+    excludedChildIds,
     pairedWork,
     resolve: messages,
   });
@@ -388,7 +388,10 @@ function AgentTime({ agent }: { readonly agent: Agent }) {
   }
   if (agent.kind === "thread") {
     return agent.group === "running" ? (
-      <FloatingBotElapsedDuration startedAt={resolveThreadWorkingStartedAt(agent.shell)} />
+      <FloatingBotElapsedDuration
+        environmentId={agent.shell.environmentId}
+        startedAt={resolveThreadWorkingStartedAt(agent.shell)}
+      />
     ) : (
       <CompactRelativeTime
         timestamp={agent.shell.latestRun?.completedAt ?? agent.shell.updatedAt}
@@ -398,6 +401,7 @@ function AgentTime({ agent }: { readonly agent: Agent }) {
   if (agent.row.active) {
     return (
       <FloatingBotElapsedDuration
+        environmentId={agent.sourceBotRef.environmentId}
         startedAt={agent.workingStartedAt ?? isoOf(agent.row.startedAt)}
       />
     );
@@ -698,7 +702,10 @@ function ThreadAgentRow({
       ]}
       time={
         agent.group === "running" ? (
-          <FloatingBotElapsedDuration startedAt={resolveThreadWorkingStartedAt(shell)} />
+          <FloatingBotElapsedDuration
+            environmentId={shell.environmentId}
+            startedAt={resolveThreadWorkingStartedAt(shell)}
+          />
         ) : (
           <CompactRelativeTime timestamp={shell.latestRun?.completedAt ?? shell.updatedAt} />
         )
@@ -806,10 +813,17 @@ function TaskAgentRow({
         row.active ? (
           elapsedInput.startedAt !== null ? (
             <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
-              <AgentElapsed agent={elapsedInput} compact />
+              <AgentElapsed
+                environmentId={sourceBotRef.environmentId}
+                agent={elapsedInput}
+                compact
+              />
             </span>
           ) : (
-            <FloatingBotElapsedDuration startedAt={workingStartedAt} />
+            <FloatingBotElapsedDuration
+              environmentId={sourceBotRef.environmentId}
+              startedAt={workingStartedAt}
+            />
           )
         ) : (
           <CompactRelativeTime timestamp={isoOf(row.completedAt ?? row.updatedAt)} />

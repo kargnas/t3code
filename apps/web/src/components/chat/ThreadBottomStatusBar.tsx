@@ -1,4 +1,4 @@
-import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
+import type { ThreadSyncError, ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
 import { part, plural, useGT } from "gt-react";
 import { Clock3Icon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -14,6 +14,7 @@ export interface ThreadBottomStatusBarProps {
   readonly goal: ThreadNowItem | null;
   readonly threadStatusLine: ReactNode;
   readonly syncPhase: ThreadSyncPhase | null;
+  readonly loadError: ThreadSyncError | null;
   readonly queuedMessageCount: number;
   readonly onJumpToQueuedMessages: () => void;
   readonly embedded: boolean;
@@ -31,6 +32,7 @@ export function ThreadBottomStatusBar({
   goal,
   threadStatusLine,
   syncPhase,
+  loadError,
   queuedMessageCount,
   onJumpToQueuedMessages,
   embedded,
@@ -67,7 +69,9 @@ export function ThreadBottomStatusBar({
               <ThreadNow key={threadKey} attention={attention} work={work} goal={goal} />
             ) : null}
             {threadStatusLine}
-            {syncPhase === null ? null : <ThreadSyncStatus phase={syncPhase} />}
+            {syncPhase === null ? null : (
+              <ThreadSyncStatus phase={syncPhase} loadError={loadError} />
+            )}
           </div>
         ) : null}
         {queuedMessageCount > 0 ? (

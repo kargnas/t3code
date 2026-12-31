@@ -94,7 +94,11 @@ vi.mock("react-native", () => ({
   Platform: { OS: "android", Version: 35 },
   View: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaProvider: (props: { children?: ReactNode }) => props.children,
+  SafeAreaView: (props: { children?: ReactNode }) => props.children,
+  useSafeAreaInsets: () => ({ top: 0 }),
+}));
 vi.mock("react-native-image-viewing", () => ({
   default: function ImageViewing(props: {
     images: readonly { uri?: string }[];

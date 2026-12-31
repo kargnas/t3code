@@ -922,7 +922,7 @@ function RunningRow({
   const locale = useFormattingLocale();
   const itemTitle = useItemTitle();
   const startedAtMs = entry.startedAt === null ? null : Date.parse(entry.startedAt);
-  const nowMs = useVisibleElapsedClock(startedAtMs);
+  const nowMs = useVisibleElapsedClock(entry.environmentId, startedAtMs);
   const sofar = entry.totals === null ? null : tokenTotal(entry.totals);
   const meta = [
     showMachine ? entry.machineLabel : null,

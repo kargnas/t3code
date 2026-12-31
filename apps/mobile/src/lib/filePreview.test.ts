@@ -70,6 +70,7 @@ vi.mock("../features/read-aloud/playback", () => ({
     subscribe: () => () => {},
     isReading: () => false,
     stop: vi.fn(),
+    stopMatching: vi.fn(),
   },
 }));
 vi.mock("expo-audio", () => ({
@@ -94,6 +95,7 @@ vi.mock("react-native", () => ({
   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   AccessibilityInfo: {
+    isScreenReaderEnabled: async () => false,
     isReduceMotionEnabled: async () => true,
     addEventListener: () => ({ remove() {} }),
   },
@@ -198,11 +200,28 @@ vi.mock("../state/session", () => ({
   readEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://example.com" } }),
 }));
+vi.mock("../state/composer-attachment-uploads", () => ({
+  useComposerAttachmentUploadState: () => null,
+}));
+vi.mock("../features/threads/ThreadQueueControl", () => ({
+  QueuedMessageRow: () => null,
+  useQueuedRuns: () => [],
+}));
+vi.mock("../features/threads/thread-feed-position-memory", () => ({
+  useThreadFeedPositionMemory: () => ({
+    closedAtEnd: false,
+    remember: () => {},
+    restored: false,
+    restoring: false,
+  }),
+}));
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 vi.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
 vi.mock("../features/threads/useThreadChipIcons", () => ({ useThreadChipIcons: () => new Map() }));
-vi.mock("../state/entities", () => ({
+vi.mock("../features/threads/useLiveThreadLinkLabels", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
+}));
+vi.mock("../state/entities", () => ({
   useEnvironmentPreviewTunnelOff: () => false,
 }));
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
@@ -232,6 +251,7 @@ vi.mock("../native/SelectableMarkdownText", () => ({
       embeds.map(([, alt, href], index) =>
         createElement(
           Fragment,
+          // oxlint-disable-next-line react/no-array-index-key -- the mock's embeds never reorder
           { key: index },
           props.renderImage?.({ href: href!, alt: alt!, title: null }),
         ),
@@ -265,8 +285,15 @@ vi.mock("react-native-reanimated", () => {
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
+    css: { keyframes: () => "" },
+    cubicBezier: () => "",
+    useAnimatedStyle: () => ({}),
+    useSharedValue: (value: unknown) => ({ value }),
   };
 });
+vi.mock("react-native-gesture-handler", () => ({
+  GestureDetector: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));

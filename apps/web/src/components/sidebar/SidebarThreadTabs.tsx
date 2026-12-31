@@ -115,10 +115,7 @@ export function SidebarAgentThreadsToggle(props: {
 /** Turns the Labs boring sidebar (project folders) on and off, once Labs is accepted. */
 export function SidebarBoringSidebarToggle() {
   const gt = useGT();
-  const enabled = useClientSettings((settings) =>
-    settings.labsWarningAccepted ? settings.boringSidebarEnabled : null,
-  );
-  if (enabled === null) return null;
+  const enabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   return (
     <SidebarHeaderIconButton
       label={enabled ? gt`Turn off boring sidebar` : gt`Turn on boring sidebar`}

@@ -10,7 +10,11 @@ import { createWidthBreakpoints } from "./lib/widthBreakpoints";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
-import { setFocusedFloatingWindow, type FloatingWindow } from "./threadPopoutStore";
+import {
+  setFocusedFloatingWindow,
+  trackInputWindow,
+  type FloatingWindow,
+} from "./threadPopoutStore";
 import {
   FLOATING_BOT_DEFAULT_CONTENT_SIZE,
   FLOATING_BOT_MIN_CONTENT_SIZE,
@@ -301,6 +305,7 @@ async function openFloatingBotLayer(name: string): Promise<FloatingBotLayer | nu
   child.document.write("<!doctype html>");
   child.document.close();
   makeNodesWithMainDocument(child.document);
+  trackInputWindow(child);
   const { setBreakpointWidths, stopMirroringStyles } = mirrorFloatingBotStyles(child.document);
   const closed = new Promise<"closed">((resolve) => {
     child.addEventListener("pagehide", () => resolve("closed"), { once: true });

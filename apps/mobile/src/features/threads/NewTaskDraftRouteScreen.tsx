@@ -253,6 +253,7 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
           incomingShareId={incomingShareId}
           draftId={draftId}
           focusComposer={focusComposer}
+          group={params.group}
         />
       )}
     </>

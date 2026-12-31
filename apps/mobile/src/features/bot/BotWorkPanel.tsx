@@ -72,9 +72,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   effectiveSnoozed,
-  isIndefiniteSnooze,
   isThreadWokeUnseen,
-  snoozeWakeLabel,
+  snoozeRemainingLabel,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -87,7 +86,7 @@ import {
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
@@ -500,9 +499,7 @@ function useBotAgents(environmentId: EnvironmentId, threadId: ThreadId) {
   const botRef = scopeThreadRef(environmentId, threadId);
   const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
   useAtomMount(threadFamilies.mountAtom(environmentId, threadId, "sheet"));
-  const familyRead = threadFamilyRead(
-    useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
-  );
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(botRef));
   const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
   const subagentShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(botRef));
   const reopenedRemoteTasks = useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(botRef)));
@@ -513,7 +510,7 @@ function useBotAgents(environmentId: EnvironmentId, threadId: ThreadId) {
     projection,
     subagentShells,
     reopenedRemoteTasks,
-    childShellsComplete: familyRead === "settled",
+    excludedChildIds,
     pairedWork,
     resolve: messages,
   });
@@ -2014,13 +2011,21 @@ function AgentTime(props: { readonly agent: Agent }) {
   }
   if (agent.kind === "thread") {
     return agent.group === "running" ? (
-      <WorkingFor startedAt={resolveThreadWorkingStartedAt(agent.shell)} />
+      <WorkingFor
+        environmentId={agent.shell.environmentId}
+        startedAt={resolveThreadWorkingStartedAt(agent.shell)}
+      />
     ) : (
       <RelativeTimeLabel timestamp={agent.shell.latestRun?.completedAt ?? agent.shell.updatedAt} />
     );
   }
   if (agent.row.active) {
-    return <WorkingFor startedAt={agent.workingStartedAt ?? isoOf(agent.row.startedAt)} />;
+    return (
+      <WorkingFor
+        environmentId={agent.sourceBotRef.environmentId}
+        startedAt={agent.workingStartedAt ?? isoOf(agent.row.startedAt)}
+      />
+    );
   }
   return <RelativeTimeLabel timestamp={isoOf(agent.row.completedAt ?? agent.row.updatedAt)} />;
 }
@@ -2475,7 +2480,10 @@ function ThreadAgentRow(props: {
       ]}
       time={
         agent.group === "running" ? (
-          <WorkingFor startedAt={resolveThreadWorkingStartedAt(shell)} />
+          <WorkingFor
+            environmentId={shell.environmentId}
+            startedAt={resolveThreadWorkingStartedAt(shell)}
+          />
         ) : (
           <RelativeTimeLabel timestamp={shell.latestRun?.completedAt ?? shell.updatedAt} />
         )
@@ -2503,11 +2511,14 @@ function ThreadAgentRow(props: {
   );
 }
 
-function WorkingFor(props: { readonly startedAt: string | null }) {
+function WorkingFor(props: {
+  readonly environmentId: EnvironmentId;
+  readonly startedAt: string | null;
+}) {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const startedAtMs = props.startedAt === null ? null : Date.parse(props.startedAt);
-  const nowMs = useVisibleElapsedClock(startedAtMs);
+  const nowMs = useVisibleElapsedClock(props.environmentId, startedAtMs);
   if (startedAtMs === null) return null;
   return (
     <ElapsedLabel>
@@ -2533,7 +2544,7 @@ function TaskAgentRow(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const openLinkedRead = useOpenLinkedThreadRead();
-  const elapsed = useSubagentElapsed(row, row.active);
+  const elapsed = useSubagentElapsed(props.environmentId, row, row.active);
   const request = childShell === null ? null : subagentRequest(childShell);
   const title = childShell?.title.trim() || subagent?.title?.trim() || gt`Subagent`;
   const target: SubagentThreadTarget | null =
@@ -2589,7 +2600,7 @@ function TaskAgentRow(props: {
           elapsed !== null ? (
             <ElapsedLabel>{elapsed}</ElapsedLabel>
           ) : (
-            <WorkingFor startedAt={props.workingStartedAt} />
+            <WorkingFor environmentId={props.environmentId} startedAt={props.workingStartedAt} />
           )
         ) : (
           <RelativeTimeLabel timestamp={isoOf(row.completedAt ?? row.updatedAt)} />
@@ -3064,13 +3075,6 @@ function BotLiveStatusSection(props: {
   }
 
   const snoozedUntil = botShell?.snoozedUntil ?? null;
-  const wakeLabel =
-    lifecycleSnoozed &&
-    snoozedUntil !== null &&
-    !isIndefiniteSnooze(snoozedUntil) &&
-    Date.parse(snoozedUntil) > Date.parse(nowIso)
-      ? snoozeWakeLabel(snoozedUntil, { now: nowIso }, messages)
-      : null;
 
   const runLifecycleAction = async () => {
     if (!canOperate || lifecyclePending) return;
@@ -3222,9 +3226,8 @@ function BotLiveStatusSection(props: {
           />
           <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
             {lifecycleSnoozed
-              ? wakeLabel === null
-                ? gt({ context: "thread state" })`Snoozed`
-                : gt`Snoozed, ${{ time: wakeLabel }} left`
+              ? (snoozeRemainingLabel(snoozedUntil, { now: nowIso }, messages) ??
+                gt({ context: "thread state" })`Snoozed`)
               : settled
                 ? gt({ context: "thread state" })`Settled`
                 : gt`Woke from snooze`}
@@ -3282,7 +3285,9 @@ function BotWorkingStatusRow(props: {
       <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
         {label}
       </Text>
-      {props.startedAt !== null ? <WorkingFor startedAt={props.startedAt} /> : null}
+      {props.startedAt !== null ? (
+        <WorkingFor environmentId={props.botRef.environmentId} startedAt={props.startedAt} />
+      ) : null}
     </View>
   );
 }

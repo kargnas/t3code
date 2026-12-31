@@ -7,6 +7,7 @@ import {
   showContextMenuFallback,
 } from "./contextMenuFallback";
 import { useFloatingBotStore, type FloatingBotLayer } from "./floatingBotStore";
+import { trackInputWindow } from "./threadPopoutStore";
 
 const items = [
   { id: "heading", label: "Thread actions", header: true },
@@ -73,6 +74,14 @@ it("activates the focused action with Space or Enter", async () => {
   const second = showContextMenuFallback(items);
   press("Enter");
   await expect(second).resolves.toBe("rename");
+  // Chromium sends mouseenter without a mousemove when a menu opens under a still pointer.
+  const third = showContextMenuFallback([...items, { id: "delete", label: "Delete" }]);
+  press("Home");
+  [...document.querySelectorAll("button")]
+    .find((button) => button.textContent === "Delete")!
+    .dispatchEvent(new MouseEvent("mouseenter"));
+  press("Enter");
+  await expect(third).resolves.toBe("rename");
 });
 
 function floatingLayer(stack: DisposableStack, name: string): FloatingBotLayer {
@@ -81,6 +90,7 @@ function floatingLayer(stack: DisposableStack, name: string): FloatingBotLayer {
   document.body.append(iframe);
   stack.defer(() => iframe.remove());
   const view = iframe.contentWindow!;
+  trackInputWindow(view);
   const baseStyle = document.createElement("style");
   baseStyle.textContent = "*{box-sizing:border-box}";
   view.document.head.append(baseStyle);
@@ -117,6 +127,7 @@ it("opens in the floating bot window that has the keys, with every action in sig
     useFloatingBotStore.setState({ surface: null });
   });
   history.window.focus();
+  history.window.dispatchEvent(new MouseEvent("contextmenu"));
 
   const actions = Array.from({ length: 4 }, (_, index) => ({
     id: `a${index}`,
@@ -150,4 +161,8 @@ it("opens in the floating bot window that has the keys, with every action in sig
   stack.defer(dialogs.subscribe(() => {}));
   void requestConfirmDialog("Delete the to-do?");
   expect(dialogs.read().status).toBe("confirming");
+
+  window.dispatchEvent(new MouseEvent("contextmenu"));
+  void showContextMenuFallback(actions, { x: 100, y: 200 });
+  expect(document.querySelector("[data-context-menu]")).not.toBeNull();
 });

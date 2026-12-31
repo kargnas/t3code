@@ -7,36 +7,17 @@ interface Subscription {
   active: boolean;
 }
 
-interface Owner {
-  readonly view: Window;
-  readonly observer: ResizeObserver;
-  targets: number;
-}
-
 interface Target {
-  readonly owner: Owner;
+  readonly observer: ResizeObserver;
   readonly subscriptions: Set<Subscription>;
   waiting: Set<Subscription> | null;
   last: ResizeObserverEntry | null;
 }
 
-const owners = new Map<Window, Owner>();
+// An observer reports when the window that made it draws. A pop-out resizes while the main window
+// is idle, so each window gets its own.
+const observers = new WeakMap<Window, ResizeObserver>();
 const targets = new Map<Element, Target>();
-
-/**
- * An observer reports when the window that made it draws a frame. An element in a pop-out is
- * observed from that pop-out, which draws when the element changes; the main window may not.
- */
-function ownerOf(element: Element): Owner {
-  const view = element.ownerDocument.defaultView ?? window;
-  let owner = owners.get(view);
-  if (!owner) {
-    const Observer = view === window ? ResizeObserver : view.ResizeObserver;
-    owner = { view, observer: new Observer(deliver), targets: 0 };
-    owners.set(view, owner);
-  }
-  return owner;
-}
 
 function deliver(entries: readonly ResizeObserverEntry[]) {
   const batches = new Map<Subscription, ResizeObserverEntry[]>();
@@ -77,6 +58,16 @@ function deliver(entries: readonly ResizeObserverEntry[]) {
   });
 }
 
+function observerFor(element: Element): ResizeObserver {
+  const view = element.ownerDocument.defaultView ?? window;
+  let observer = observers.get(view);
+  if (!observer) {
+    observer = new view.ResizeObserver(deliver);
+    observers.set(view, observer);
+  }
+  return observer;
+}
+
 /** Flushes callbacks together before paint; ordinary React updates would leave a stale frame. */
 export function observeResize(
   elements: Element | readonly Element[],
@@ -88,22 +79,21 @@ export function observeResize(
   for (const element of observed) {
     const target = targets.get(element);
     if (!target) {
-      const owner = ownerOf(element);
-      owner.targets += 1;
+      const observer = observerFor(element);
       targets.set(element, {
-        owner,
+        observer,
         subscriptions: new Set([subscription]),
         waiting: null,
         last: null,
       });
-      owner.observer.observe(element);
+      observer.observe(element);
       continue;
     }
     target.subscriptions.add(subscription);
     if (!target.last) continue;
     (target.waiting ??= new Set()).add(subscription);
-    target.owner.observer.unobserve(element);
-    target.owner.observer.observe(element);
+    target.observer.unobserve(element);
+    target.observer.observe(element);
   }
   return () => {
     if (!subscription.active) return;
@@ -114,14 +104,7 @@ export function observeResize(
       target.waiting?.delete(subscription);
       if (target.subscriptions.size > 0) continue;
       targets.delete(element);
-      const { owner } = target;
-      owner.targets -= 1;
-      if (owner.targets > 0) {
-        owner.observer.unobserve(element);
-      } else {
-        owner.observer.disconnect();
-        owners.delete(owner.view);
-      }
+      target.observer.unobserve(element);
     }
   };
 }

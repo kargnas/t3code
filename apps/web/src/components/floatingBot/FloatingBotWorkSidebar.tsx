@@ -32,9 +32,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   effectiveSnoozed,
-  isIndefiniteSnooze,
   isThreadWokeUnseen,
-  snoozeWakeLabel,
+  snoozeRemainingLabel,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
@@ -978,13 +977,6 @@ function FloatingBotLiveStatusSection({
   }
 
   const snoozedUntil = botShell?.snoozedUntil ?? null;
-  const wakeLabel =
-    lifecycleSnoozed &&
-    snoozedUntil !== null &&
-    !isIndefiniteSnooze(snoozedUntil) &&
-    Date.parse(snoozedUntil) > Date.parse(nowIso)
-      ? snoozeWakeLabel(snoozedUntil, { now: nowIso }, messages)
-      : null;
 
   const runLifecycleAction = async () => {
     if (!canOperate || lifecyclePending) return;
@@ -1102,9 +1094,8 @@ function FloatingBotLiveStatusSection({
           )}
           <span className="min-w-0 flex-1 truncate text-2xs font-medium text-foreground">
             {lifecycleSnoozed
-              ? wakeLabel === null
-                ? gt({ context: "thread state" })`Snoozed`
-                : gt`Snoozed, ${{ time: wakeLabel }} left`
+              ? (snoozeRemainingLabel(snoozedUntil, { now: nowIso }, messages) ??
+                gt({ context: "thread state" })`Snoozed`)
               : settled
                 ? gt({ context: "thread state" })`Settled`
                 : gt`Woke from snooze`}
@@ -1169,7 +1160,7 @@ function BotWorkingStatusRow({
         <span className="absolute top-0 left-0 size-1 rounded-full bg-foreground motion-safe:animate-floating-bot-working" />
       </span>
       <span className="min-w-0 flex-1 truncate text-2xs font-medium text-foreground">{label}</span>
-      <FloatingBotElapsedDuration startedAt={startedAt} />
+      <FloatingBotElapsedDuration environmentId={botRef.environmentId} startedAt={startedAt} />
     </div>
   );
 }

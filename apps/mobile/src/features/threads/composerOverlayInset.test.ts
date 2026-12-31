@@ -3,22 +3,22 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveComposerOverlayInset } from "./composerOverlayInset";
 
 describe("resolveComposerOverlayInset", () => {
-  it("ignores an uninitialized zero animated row height instead of subtracting the measured row", () => {
+  it("ignores an animated row height that is not published yet instead of subtracting the measured row", () => {
     expect(
       resolveComposerOverlayInset({
         overlayHeight: 71,
         rowHeight: 43.8,
-        animatedRowHeight: 0,
+        animatedRowHeight: null,
       }),
     ).toBe(71);
   });
 
-  it("preserves full multiline height when layout fires before the animated row height initializes", () => {
+  it("preserves full multiline height when layout fires before the animated row height is published", () => {
     expect(
       resolveComposerOverlayInset({
         overlayHeight: 147,
         rowHeight: 120,
-        animatedRowHeight: 0,
+        animatedRowHeight: null,
       }),
     ).toBe(147);
   });
@@ -66,7 +66,7 @@ describe("resolveComposerOverlayInset", () => {
         overlayHeight: 0,
         fallbackOverlayHeight: 71,
         rowHeight: null,
-        animatedRowHeight: 0,
+        animatedRowHeight: null,
       }),
     ).toBe(71);
 

@@ -14,10 +14,8 @@ import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
-import {
-  resolveMessageThreadLink,
-  useMessageThreadLinkLabels,
-} from "../threads/messageThreadLinks";
+import { resolveMessageThreadLink } from "../threads/messageThreadLinks";
+import { useLiveThreadLinkLabels } from "../threads/useLiveThreadLinkLabels";
 import { useOpenThreadLink } from "../threads/useOpenThreadLink";
 
 export function useBotQuestionLinks(botRef: ScopedThreadRef) {
@@ -80,7 +78,7 @@ export type BotQuestionLinks = ReturnType<typeof useBotQuestionLinks>;
 export function useBotQuestionTextParts(text: string, environmentId: EnvironmentId) {
   const parts = splitTextLinks(text);
   // Apart from the text around them, where a link in backticks counts as code and gets no title.
-  const titled = useMessageThreadLinkLabels(
+  const titled = useLiveThreadLinkLabels(
     parts.map(({ source, link }) => (link === null ? "" : source)).join("\n\n"),
     environmentId,
   ).split("\n\n");

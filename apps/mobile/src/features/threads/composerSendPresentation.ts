@@ -41,7 +41,8 @@ export function resolveComposerSendDispatchMode(input: {
 }): ActiveTurnComposerAction | null {
   const activeTurnDefault = input.redirectsApproval ? "steer" : input.followUpBehavior;
   const action = resolveComposerDispatchMode({
-    running: (input.running || input.setupRunning) && input.canSteer,
+    running: input.running || input.setupRunning,
+    canSteer: input.canSteer,
     alternateModifier: input.override !== undefined && input.override !== activeTurnDefault,
     activeTurnDefault,
     alwaysSteer: isBotThreadId(input.threadId),

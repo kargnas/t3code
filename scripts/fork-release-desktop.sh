@@ -12,7 +12,10 @@ repo=kargnas/t3code
 root=$(cd "$(dirname "$0")/.." && pwd)
 name="T3-Code-$version-arm64"
 
-expected_base=$(node "$root/scripts/resolve-nightly-release.ts" --date 20000101 --run-number 1 --sha 0000000 --root "$root" | awk -F= '$1 == "base_version" { print $2 }')
+expected_base=$(node -p '
+  const [helper, desktop] = process.argv.slice(1).map((file) => require(file));
+  helper.prereleaseVersion({ channel: "nightly", desktopVersion: desktop.version, date: 0, runNumber: 1, sha: "" }).version.split("-")[0]
+' "$root/.github/scripts/release-version.cjs" "$root/apps/desktop/package.json")
 [[ -n $expected_base ]] || { echo "could not resolve expected nightly base version from apps/desktop/package.json" >&2; exit 1; }
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]] || { echo "version must look like ${expected_base}-nightly.20261221.9001" >&2; exit 1; }
 [[ ${version%%-*} == "$expected_base" ]] || { echo "version base '${version%%-*}' must match expected nightly base '$expected_base' from apps/desktop/package.json" >&2; exit 1; }

@@ -47,6 +47,7 @@ export function useFloatingBotQueuedEdit(
     promptRef,
     composerRef,
     onLeftQueue: onError,
+    onSendError: onError,
   });
   return { ...edit, openQuestionCount };
 }

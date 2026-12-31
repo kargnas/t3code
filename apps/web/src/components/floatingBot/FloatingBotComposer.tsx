@@ -40,6 +40,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -143,7 +144,11 @@ import {
   composerSuggestionOptionId,
 } from "../chat/ComposerCommandMenu";
 import { DeferredComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
-import { resolveComposerMenuActiveItemId } from "../chat/composerMenuHighlight";
+import {
+  createComposerMenuHighlight,
+  resolveComposerMenuActiveItemId,
+  useComposerMenuActiveItemId,
+} from "../chat/composerMenuHighlight";
 import {
   buildAttachmentVideoPreview,
   buildExpandedImagePreview,
@@ -186,16 +191,13 @@ import type { ServerProviderSkill } from "@t3tools/contracts/server";
 const EMPTY_PROVIDERS: ReadonlyArray<never> = [];
 const NO_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const NO_SKILL_ITEMS: ComposerCommandItem[] = [];
-const NO_SKILL_HIGHLIGHT: { readonly itemId: string | null; readonly searchKey: string | null } = {
-  itemId: null,
-  searchKey: null,
-};
 const SKILL_MENU_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"]);
 const NO_PENDING_USER_INPUTS: ReadonlyArray<PendingUserInput> = [];
 const NO_IDS: ReadonlyArray<string> = [];
 const NO_QUEUED_ATTACHMENTS: ReadonlyArray<never> = [];
 const NO_SNAP_SHOT_ANIMATIONS: ReadonlyArray<never> = [];
 const NOT_REVERTING_CHECKPOINT: RefObject<boolean> = { current: false };
+const NO_PASTE_AS_TEXT_SHORTCUT = () => true;
 
 function ignoreContextAction(): void {}
 
@@ -468,24 +470,19 @@ export function FloatingBotComposer({
     resolveTrigger: resolveSkillTrigger,
     dismissTrigger: dismissSkillTrigger,
   } = useComposerTriggerState(() => null);
-  const [skillHighlight, setSkillHighlight] = useState(NO_SKILL_HIGHLIGHT);
+  const [skillHighlight] = useState(createComposerMenuHighlight);
   const skillListId = `${useId()}-skills`;
   const skillItemsFor = (trigger: ComposerTrigger | null) =>
     trigger === null || activeInstanceEntry === undefined
       ? NO_SKILL_ITEMS
       : skillMenuItems(gt, activeInstanceEntry.driverKind, skills, trigger.query);
-  const activeSkillItemId = (items: ReadonlyArray<ComposerCommandItem>, trigger: ComposerTrigger) =>
-    resolveComposerMenuActiveItemId({
-      items,
-      highlightedItemId: skillHighlight.itemId,
-      currentSearchKey: skillSearchKey(trigger),
-      highlightedSearchKey: skillHighlight.searchKey,
-    });
   const skillItems = skillItemsFor(skillTrigger);
-  const activeSkillItem =
-    skillTrigger === null
-      ? undefined
-      : skillItems.find((item) => item.id === activeSkillItemId(skillItems, skillTrigger));
+  const skillMenuSearchKey = skillTrigger === null ? null : skillSearchKey(skillTrigger);
+  const activeSkillItemId = useComposerMenuActiveItemId(
+    skillHighlight,
+    skillItems,
+    skillMenuSearchKey,
+  );
   // No match shows nothing: the empty text of the main composer points at a `/` list the dock lacks.
   // Nor does a trigger whose text went away with its draft.
   const skillMenuShown =
@@ -493,10 +490,10 @@ export function FloatingBotComposer({
     skillTrigger !== null &&
     prompt.startsWith(`$${skillTrigger.query}`, skillTrigger.rangeStart) &&
     (skillItems.length > 0 || skillsScanning);
-  // A highlight ends with its list, so the next list opens on its first row.
-  if (!skillMenuShown && (skillHighlight.itemId !== null || skillHighlight.searchKey !== null)) {
-    setSkillHighlight(NO_SKILL_HIGHLIGHT);
-  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a highlight ends with its list, so the next list opens on its first row
+  useLayoutEffect(() => {
+    if (!skillMenuShown) skillHighlight.clear();
+  }, [skillHighlight, skillMenuShown]);
 
   // The window grows as the list opens, and its new headroom then moves the box that holds the
   // tooltip of the highlighted row, but not the list. A list mounted again places it anew.
@@ -509,7 +506,7 @@ export function FloatingBotComposer({
   const readSkillMenu = () => {
     const snapshot = suggestionsHidden ? undefined : editorRef.current?.readSnapshot();
     if (snapshot === undefined) return null;
-    const trigger = resolveSkillTrigger(skillTriggerAt(snapshot.value, snapshot.expandedCursor));
+    const trigger = resolveSkillTrigger(snapshot.value, snapshot.expandedCursor);
     if (trigger === null) return null;
     const items = skillItemsFor(trigger);
     return items.length > 0 || skillsScanning ? { snapshot, trigger, items } : null;
@@ -531,12 +528,6 @@ export function FloatingBotComposer({
     setCursor(collapseExpandedComposerCursor(next.text, next.cursor));
     setSkillTrigger(skillTriggerAt(next.text, next.cursor));
     editorRef.current?.focus();
-  });
-  const highlightSkill = useStableCallback((itemId: string | null) => {
-    setSkillHighlight({
-      itemId,
-      searchKey: skillTrigger === null ? null : skillSearchKey(skillTrigger),
-    });
   });
   const dismissSkillMenu = useStableCallback(() => dismissSkillTrigger(skillTrigger));
 
@@ -589,20 +580,29 @@ export function FloatingBotComposer({
 
   const insertAttachmentReferences = (
     references: ReadonlyArray<ComposerContextReference>,
-    selection?: { start: number; end: number },
+    selection?: { start: number; end: number; keepsCaret?: boolean },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus = true,
   ): boolean => {
     if (references.length === 0) return false;
     if (pendingInsertion?.insert(references)) return true;
     const current = promptRef.current;
-    const range = selection ??
-      editorRef.current?.readSelectionRange() ?? { start: current.length, end: current.length };
-    const edit = inlineContextReferenceReplacement(current, range, references);
+    const live = editorRef.current?.readSelectionRange() ?? {
+      start: current.length,
+      end: current.length,
+    };
+    const edit = inlineContextReferenceReplacement(current, selection ?? live, references);
     const next = `${current.slice(0, edit.start)}${edit.text}${current.slice(edit.end)}`;
+    const keptCaret =
+      live.start < edit.end ? live.start : live.start + next.length - current.length;
     promptRef.current = next;
     setDraftPrompt(draftTarget, next);
-    setCursor(collapseExpandedComposerCursor(next, edit.start + edit.text.length));
+    setCursor(
+      collapseExpandedComposerCursor(
+        next,
+        selection?.keepsCaret ? keptCaret : edit.start + edit.text.length,
+      ),
+    );
     if (focus) editorRef.current?.focus();
     return true;
   };
@@ -619,6 +619,7 @@ export function FloatingBotComposer({
 
   const { addComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
+      isPasteAsTextShortcutTaken: NO_PASTE_AS_TEXT_SHORTCUT,
       activeThreadId: threadRef.threadId,
       activePendingProgress: null,
       activePendingIsResponding: false,
@@ -641,8 +642,10 @@ export function FloatingBotComposer({
         if (error !== null) onError(error);
       },
       countReservedAttachments,
-      addComposerImage: (image) => addDraftImages(draftTarget, [image]),
-      addComposerImagesToDraft: (images) => addDraftImages(draftTarget, images),
+      addComposerImage: (image, addition) =>
+        addDraftImages(draftTarget, [image], addition ? { addition } : undefined),
+      addComposerImagesToDraft: (images, addition) =>
+        addDraftImages(draftTarget, images, addition ? { addition } : undefined),
       addComposerFilesToDraft: (files, options) =>
         addDraftFiles(draftTarget, files, { ...options, appendReference: true }),
       removeComposerImageFromDraft: removeImageFromDraft,
@@ -662,9 +665,11 @@ export function FloatingBotComposer({
     promptRef.current = nextPrompt;
     setDraftPrompt(draftTarget, nextPrompt);
     setCursor(nextCursor);
-    (textChanged ? setSkillTrigger : followSkillCaret)(
-      cursorAdjacentToMention ? null : skillTriggerAt(nextPrompt, expandedCursor),
-    );
+    if (textChanged) {
+      setSkillTrigger(cursorAdjacentToMention ? null : skillTriggerAt(nextPrompt, expandedCursor));
+    } else {
+      followSkillCaret(nextPrompt, expandedCursor, cursorAdjacentToMention);
+    }
     if (contextIds.length === 0 && contextRecords.size === 0) return;
     // A file lives in its chip: deleting the chip removes the file, and undo brings both back.
     const changes = reconcileAttachmentContextReferences({
@@ -688,7 +693,7 @@ export function FloatingBotComposer({
       removeDraftFile(draftTarget, fileId);
     }
     if (changes.filesToRestore.length > 0) {
-      addDraftFiles(draftTarget, changes.filesToRestore);
+      addDraftFiles(draftTarget, changes.filesToRestore, { allowDuplicates: true });
     }
     for (const attachmentId of changes.queuedAttachmentIdsToRemove) {
       queuedEdit.removeEditingAttachment(attachmentId);
@@ -890,13 +895,18 @@ export function FloatingBotComposer({
         dismissSkillTrigger(open.trigger);
         return true;
       }
-      const activeId = activeSkillItemId(open.items, open.trigger);
+      const searchKey = skillSearchKey(open.trigger);
+      const activeId = resolveComposerMenuActiveItemId({
+        items: open.items,
+        currentSearchKey: searchKey,
+        ...skillHighlight.getState(),
+      });
       const index = open.items.findIndex((item) => item.id === activeId);
       if (key === "ArrowDown" || key === "ArrowUp") {
         const count = open.items.length;
         const next = open.items[(index + (key === "ArrowUp" ? count - 1 : 1)) % count];
         if (next === undefined) return false;
-        setSkillHighlight({ itemId: next.id, searchKey: skillSearchKey(open.trigger) });
+        skillHighlight.setState({ highlightedItemId: next.id, highlightedSearchKey: searchKey });
         return true;
       }
       const item = open.items[index];
@@ -1129,8 +1139,8 @@ export function FloatingBotComposer({
               isLoading={skillsScanning}
               triggerKind="skill"
               dense
-              activeItemId={activeSkillItem?.id ?? null}
-              onHighlightedItemChange={highlightSkill}
+              highlight={skillHighlight}
+              searchKey={skillMenuSearchKey}
               onSelect={selectSkill}
               onDismiss={dismissSkillMenu}
             />
@@ -1148,8 +1158,8 @@ export function FloatingBotComposer({
           skills={skills}
           suggestionListId={skillListId}
           activeSuggestionId={
-            skillMenuShown && activeSkillItem !== undefined
-              ? composerSuggestionOptionId(skillListId, activeSkillItem.id)
+            skillMenuShown && activeSkillItemId !== null
+              ? composerSuggestionOptionId(skillListId, activeSkillItemId)
               : undefined
           }
           disabled={!canOperate || shell === null}

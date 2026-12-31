@@ -61,7 +61,7 @@ Start it with `t3 serve`, or run `t3 up --lan` to keep it running in the backgro
 
 ## More in this fork
 
-- **Thread list** — Switch between **Projects** and **No project** without losing your place. On web and desktop, one button shows or hides the threads agents started, with its own setting on each side; on mobile it is in the **No project** filter. On web and desktop, archive a settled thread from its row, or several at once from the right-click menu. [Mute one thread’s completion notifications](./docs/user/thread-sidebar.md#sidebar-layout-and-organization) from its menu on any device; approvals, questions and failures still reach you.
+- **Thread list** — Switch between **Projects** and **No project** without losing your place. On web and desktop, one button shows or hides the threads agents started, with its own setting on each side; on mobile it is in the **No project** filter. On web and desktop, archive a settled thread from its row, or several at once from the right-click menu. [Mute one thread’s completion notifications](./docs/user/thread-sidebar.md#find-and-organize-work) from its menu on any device; approvals, questions and failures still reach you.
 - **Web and desktop** — Open the repository from the chat header, jump to queued messages and preview how many older threads a bulk archive will move. Click a skill in the composer to turn it into [plain text](./docs/user/composer.md#commands-and-skills).
 - **Bot chat** — React to a message with an emoji, and get a 👌 back from the bot in place of a written reply. Reply to any message with a quote that leads back to it, switch between messages and the full timeline, steer an active turn and tuck the desktop panel against a screen edge. In the floating panel and on mobile, [send follow-ups](./docs/user/thread-sidebar.md#talk-to-the-bot) while earlier messages upload and retry a failed message from its bubble. There you can also send, edit or remove the messages that wait their turn, right at the end of the conversation. In the floating panel, type `$` to pick one of the bot’s skills from a list.
 - **Mobile** — Search and pin projects, start another thread in the same project from a row’s menu, rewind a prompt into the composer and check the context meter and reasoning level as you type. In the bot’s work drawer, **To-dos** splits into **Review** and **Open**, and each section folds when you tap its title.
@@ -88,7 +88,7 @@ The original project's README and official download links follow below.
   <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
   <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
   <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
+  <a href="./docs/user/README.md">Docs</a> ·
   <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
 </p>
 
@@ -100,33 +100,13 @@ The original project's README and official download links follow below.
 
 T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
-
-## What you get
-
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+Use your existing agent subscription or API key. T3 Code is free and open source.
 
 ## Install
 
 ### Desktop app
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
-
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
+[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. See [package managers, WSL and AppImage](./docs/user/install.md#desktop-app).
 
 ### Command line
 
@@ -150,26 +130,11 @@ Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-cl
 
 ### Sign in to an agent
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+On the machine with your code, choose **Set up** on the Welcome page or open [Settings → Providers](./docs/user/install.md#providers). Sign in to one agent, open a folder and start a [new thread](./docs/user/thread-sidebar.md).
 
 ## Documentation
 
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
+[All user guides](./docs/user/README.md#documentation-index) · [Permissions](./docs/user/permission-modes.md) · [Source control](./docs/user/source-control.md) · [Outside agents](./docs/user/outside-agents.md) · [FAQ](./docs/user/faq.md) · [Contributor docs](./docs/README.md#working-on-t3-code)
 
 ## Contributing
 

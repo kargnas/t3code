@@ -1,23 +1,44 @@
 import { EventId, MessageId, TurnItemId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpImportedSender } from "@t3tools/contracts/orchestratorMcp";
 import * as DateTime from "effect/DateTime";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 
 /** One message of a conversation that happened before its thread ran here. */
 export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning" | "compaction";
   readonly text: string;
   readonly createdAt: string;
-  readonly context?: OrchestrationMessageContext;
-  /** Who sent a prompt that no person wrote. */
-  readonly sender?: Pick<
-    OrchestrationV2ConversationMessage,
-    "createdBy" | "creationSource" | "scheduledTaskId"
-  >;
+  readonly context?: OrchestrationMessageContext | undefined;
+  /** Set on a prompt the user did not type. */
+  readonly sender?: OrchestratorMcpImportedSender | undefined;
+}
+
+/**
+ * The context a message keeps in another environment. Its files do not move with it, and guest
+ * attribution names a share only the environment that opened it can vouch for.
+ */
+export function importableContext(
+  context: OrchestrationMessageContext | undefined,
+): OrchestrationMessageContext | undefined {
+  const records = context?.records
+    .filter(({ kind }) => kind !== "image" && kind !== "file")
+    .map((record) => {
+      if (
+        record.kind !== "preview-annotation" ||
+        !("screenshotContextId" in record) ||
+        record.screenshotContextId === undefined
+      ) {
+        return record;
+      }
+      const { screenshotContextId: _removed, ...annotation } = record;
+      return annotation;
+    });
+  return records?.length ? { version: 1, records } : undefined;
 }
 
 /**
@@ -69,10 +90,14 @@ export function importedMessageEvents(input: {
       turnItemEvent({ ...common, type: "compaction", driver: null, summary: input.message.text }),
     ];
   }
+  const context =
+    input.message.role === "user" ? importableContext(input.message.context) : undefined;
+  const sender =
+    input.message.role === "user"
+      ? (input.message.sender ?? { createdBy: "user" as const, creationSource: "server" as const })
+      : { createdBy: "agent" as const, creationSource: "server" as const };
   const message: OrchestrationV2ConversationMessage = {
-    createdBy: input.message.role === "user" ? "user" : "agent",
-    creationSource: "server",
-    ...input.message.sender,
+    ...sender,
     id: messageId,
     threadId: input.threadId,
     runId: null,
@@ -80,7 +105,7 @@ export function importedMessageEvents(input: {
     role: input.message.role,
     text: input.message.text,
     attachments: [],
-    ...(input.message.context === undefined ? {} : { context: input.message.context }),
+    ...(context ? { context } : {}),
     streaming: false,
     createdAt: at,
     updatedAt: at,
@@ -89,15 +114,13 @@ export function importedMessageEvents(input: {
     input.message.role === "user"
       ? {
           ...common,
-          createdBy: "user",
-          creationSource: "server",
-          ...input.message.sender,
+          ...sender,
           type: "user_message",
           messageId,
           inputIntent: "turn_start",
           text: input.message.text,
           attachments: [],
-          ...(input.message.context === undefined ? {} : { context: input.message.context }),
+          ...(context ? { context } : {}),
         }
       : {
           ...common,

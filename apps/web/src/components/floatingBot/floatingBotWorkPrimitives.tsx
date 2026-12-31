@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
@@ -153,14 +154,20 @@ export function FloatingBotSegmentedBar<T extends string>({
 }
 
 /** Zero-rerender live duration counter modeled on mobile's `WorkingFor`. */
-export function FloatingBotElapsedDuration({ startedAt }: { readonly startedAt: string | null }) {
+export function FloatingBotElapsedDuration({
+  environmentId,
+  startedAt,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly startedAt: string | null;
+}) {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const startedAtMs = startedAt === null ? null : Date.parse(startedAt);
   if (startedAtMs === null || Number.isNaN(startedAtMs)) return null;
   return (
     <span
-      ref={tickLiveDuration(startedAtMs, messages, locale)}
+      ref={tickLiveDuration(environmentId, startedAtMs, messages, locale)}
       className="shrink-0 text-3xs text-muted-foreground tabular-nums"
     />
   );

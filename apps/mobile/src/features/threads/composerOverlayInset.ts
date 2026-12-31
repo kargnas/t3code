@@ -2,14 +2,14 @@ export interface ComposerOverlayInsetInput {
   readonly overlayHeight: number | null;
   readonly fallbackOverlayHeight?: number;
   readonly rowHeight: number | null;
-  readonly animatedRowHeight: number;
+  readonly animatedRowHeight: number | null;
   readonly bottomOffset?: number;
 }
 
 /**
  * Computes the scroll-end inset needed to keep the last message clear of the floating composer.
  * Uses the UI-thread animated editor row height to lead layout by a frame once initialized, and
- * falls back to the measured overlay height alone before the editor reports a positive row height.
+ * falls back to the measured overlay height alone until the composer publishes a row height.
  */
 export function resolveComposerOverlayInset(input: ComposerOverlayInsetInput): number | null {
   "worklet";
@@ -26,7 +26,7 @@ export function resolveComposerOverlayInset(input: ComposerOverlayInsetInput): n
     measuredOverlay !== null &&
     input.rowHeight !== null &&
     input.rowHeight > 0 &&
-    input.animatedRowHeight > 0
+    input.animatedRowHeight !== null
       ? input.animatedRowHeight - input.rowHeight
       : 0;
   const bottomOffset =

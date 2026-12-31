@@ -41,7 +41,16 @@ export function makeTurnUsageCheckpoints() {
         turn.tokenUsage &&
         previous?.tokenUsage &&
         now < deadline &&
-        Equal.equals(withoutCounters(turn), withoutCounters(previous))
+        Equal.equals(
+          {
+            ...withoutCounters(turn),
+            // A weak ref can move with every reply. It waits with the counters.
+            ...(turn.nativeTurnRef?.strength === "weak"
+              ? { nativeTurnRef: previous.nativeTurnRef }
+              : {}),
+          },
+          withoutCounters(previous),
+        )
       ) {
         pending = event;
         return { hold: true };

@@ -21,7 +21,7 @@ import {
 } from "./threadSubagents.ts";
 import { subagentRequest } from "./threads.ts";
 import type { BotSyncedCodingAgent } from "@t3tools/contracts/botSync";
-import type { NodeId } from "@t3tools/contracts/baseSchemas";
+import type { NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
@@ -95,7 +95,7 @@ export function deriveBotWorkAgents(input: {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null;
   readonly subagentShells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly reopenedRemoteTasks: ReadonlySet<NodeId>;
-  readonly childShellsComplete?: boolean | undefined;
+  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
   readonly pairedWork: PairedBotWorkSources;
   readonly resolve?: M | undefined;
 }): DerivedBotWorkAgents {
@@ -208,9 +208,7 @@ export function deriveBotWorkAgents(input: {
     projection: input.projection,
     shells: input.subagentShells,
     reopenedRemoteTaskIds: input.reopenedRemoteTasks,
-    ...(input.childShellsComplete === undefined
-      ? {}
-      : { childShellsComplete: input.childShellsComplete }),
+    ...(input.excludedChildIds === undefined ? {} : { excludedChildIds: input.excludedChildIds }),
     ...(input.resolve === undefined ? {} : { resolve: input.resolve }),
   });
   addTaskRows(botRef, currentOverview.rows);

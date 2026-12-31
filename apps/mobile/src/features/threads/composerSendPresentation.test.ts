@@ -63,7 +63,7 @@ it("steers every bot send while it works, whatever the follow-up setting or the 
   for (const [overrides, dispatchMode] of [
     [{ threadId: BOT }, "steer"],
     [{ threadId: BOT, followUpBehavior: "steer", override: "queue" }, "steer"],
-    [{ threadId: BOT, canSteer: false }, null],
+    [{ threadId: BOT, canSteer: false }, "queue"],
     [{ threadId: BOT, setupRunning: true }, "steer"],
     [{ threadId: BOT, running: false, setupRunning: true }, "steer"],
     [{ threadId: BOT, canSteer: false, setupRunning: true }, "queue"],

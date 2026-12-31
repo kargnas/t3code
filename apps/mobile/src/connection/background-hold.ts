@@ -1,4 +1,4 @@
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { EnvironmentRegistry, setBackgroundUse } from "@t3tools/client-runtime/connection";
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,15 +22,18 @@ const native =
 // Long enough to answer a message elsewhere and come back, short enough that a
 // forgotten app stops keeping the radio awake for socket pings every 10 seconds.
 const HOLD_MS = 10 * 60_000;
+const HOLD = Symbol("connection-hold");
 
-let connectedLabel: string | null = null;
+let connectedLabels: ReadonlyMap<EnvironmentId, string> = new Map();
 let heldUntilMs: number | null = null;
+let holdEnd: ReturnType<typeof setTimeout> | undefined;
 let currentMessages: M = mSource;
 
 /** Android only: keeps the sockets alive after the app leaves the foreground. */
 export function holdConnection(nowMs: number): void {
+  const connectedLabel = connectedLabels.values().next().value;
   const held =
-    connectedLabel !== null &&
+    connectedLabel !== undefined &&
     native?.holdConnection?.(
       currentMessages(msg`Connected to ${{ environment: connectedLabel }}`),
       currentMessages(
@@ -39,6 +42,9 @@ export function holdConnection(nowMs: number): void {
       HOLD_MS,
     ) === true;
   heldUntilMs = held ? nowMs + HOLD_MS : null;
+  clearTimeout(holdEnd);
+  setBackgroundUse(HOLD, held ? Array.from(connectedLabels.keys()) : []);
+  if (held) holdEnd = setTimeout(() => setBackgroundUse(HOLD, []), HOLD_MS);
   void getMessages().then((next) => {
     currentMessages = next;
   });
@@ -51,6 +57,8 @@ export function holdConnection(nowMs: number): void {
  */
 export function releaseConnection(): number | null {
   native?.releaseConnection?.();
+  clearTimeout(holdEnd);
+  setBackgroundUse(HOLD, []);
   return heldUntilMs;
 }
 
@@ -63,7 +71,7 @@ export const layerConnectedObserver = Layer.effectDiscard(
     yield* SubscriptionRef.changes(registry.entries).pipe(
       Stream.switchMap((entries) => {
         const connected = new Map<EnvironmentId, string>();
-        connectedLabel = null;
+        connectedLabels = connected;
         return Stream.mergeAll(
           Array.from(entries.values(), ({ target }) =>
             registry.stateChanges(target.environmentId).pipe(
@@ -72,7 +80,6 @@ export const layerConnectedObserver = Layer.effectDiscard(
                   if (state.phase === "connected")
                     connected.set(target.environmentId, target.label);
                   else connected.delete(target.environmentId);
-                  connectedLabel = connected.values().next().value ?? null;
                 }),
               ),
               Stream.ignore,

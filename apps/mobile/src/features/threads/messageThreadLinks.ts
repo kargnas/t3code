@@ -1,29 +1,12 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { hasThreadLinks, parseThreadLinkHref, threadLinkRefs } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Option from "effect/Option";
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { resolveThreadLink, useLiveThreadLinkLabels } from "../../state/entities";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { resolveThreadLink } from "../../state/entities";
 import { environmentSession } from "../../state/session";
-
-const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
-  hasThreadLinks(markdown)
-    ? threadLinkRefs(markdown, environmentId).map((ref) => ref.environmentId)
-    : [];
-
-export function useMessageThreadLinkLabels(markdown: string, environmentId: EnvironmentId): string {
-  return useLiveThreadLinkLabels(
-    markdown,
-    environmentId,
-    useLinkedEnvironments(
-      hasThreadLinks(markdown) ? environmentId : null,
-      linkedThreadEnvironmentIds(markdown, environmentId),
-    ),
-  );
-}
 
 export function resolveMessageThreadLink(
   href: string,

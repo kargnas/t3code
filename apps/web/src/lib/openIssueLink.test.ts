@@ -7,7 +7,10 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({ navigate: vi.fn(), openIssue: vi.fn() }));
 const environmentId = EnvironmentId.make("env");
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => state.navigate }));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => state.navigate,
+  useRouter: () => ({ state: { location: { pathname: "/" } } }),
+}));
 vi.mock("../components/issue/issueListPreferences", () => ({
   readIssueListPreferences: () => ({}),
 }));
@@ -87,9 +90,7 @@ describe("useOpenIssueLink", () => {
 
   it("opens the issue on the Issues page where no right panel shows", () => {
     setup();
-    vi.stubGlobal("window", { location: { pathname: "/" } });
     expect(openLink(click(), false)).toEqual([true]);
-    vi.unstubAllGlobals();
     expect(state.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/issues" }));
     expect(state.openIssue).not.toHaveBeenCalledWith(threadRef, expect.anything());
   });

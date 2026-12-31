@@ -103,15 +103,19 @@ import {
   OwnerMessageAuthorContext,
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
+import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
   LONE_IMAGE_MIN_SIDE_PX,
+  LONE_VIDEO_LIMITS,
   loneImageFrameSize,
   partitionUserMessageFiles,
+  readVideoSize,
   resolveUserMessageAttachments,
   userMessageFileLabel,
+  writeVideoSize,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
@@ -321,14 +325,20 @@ function UserVideoAttachment({
   environmentId,
   onImageExpand,
   standalone = false,
+  lone = false,
   cornerClassName,
 }: {
   readonly file: ChatFileAttachment;
   readonly environmentId: EnvironmentId;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly standalone?: boolean;
+  readonly lone?: boolean;
   readonly cornerClassName?: string | undefined;
 }) {
+  const [natural, setNatural] = useState<{
+    readonly width: number;
+    readonly height: number;
+  } | null>(() => (lone ? readVideoSize(file.id) : null));
   // Row updates rebuild attachment objects, so the asset follows only the
   // fields it reads.
   const { downloadable, id, mimeType, name } = file;
@@ -340,12 +350,14 @@ function UserVideoAttachment({
   const assetUrl = useAssetUrlState(environmentId, resource);
   const refreshAssetUrl = useAssetUrlRefresh(environmentId, resource);
   const src = assetUrl._tag === "Success" ? assetUrl.url : (file.previewUrl ?? null);
+  const frame = lone && natural ? loneVideoFrame(natural, LONE_VIDEO_LIMITS) : null;
 
   if (asset === null && src === null) {
     return (
       <div
         className={cn(
           "flex aspect-[4/3] w-full items-center justify-center bg-black px-2 py-3 text-center text-2xs text-white/70",
+          lone && "w-80 max-w-full",
           standalone
             ? cn(MEDIA_EDGE_CLASS_NAME, "rounded-2xl", cornerClassName)
             : "rounded-lg border border-border/80",
@@ -368,9 +380,22 @@ function UserVideoAttachment({
         const preview = buildAttachmentVideoPreview(environmentId, file);
         if (preview) onImageExpand(preview);
       }}
-      className="block aspect-[4/3] w-full"
+      onNaturalDimensions={
+        lone
+          ? (dimensions) => {
+              setNatural((current) =>
+                current?.width === dimensions.width && current.height === dimensions.height
+                  ? current
+                  : dimensions,
+              );
+              writeVideoSize(file.id, dimensions);
+            }
+          : undefined
+      }
+      className={cn("block", frame ? "size-full" : "aspect-[4/3] w-full")}
       videoClassName={cn(
         "aspect-auto size-full",
+        frame && "bg-transparent object-scale-down",
         !standalone && "rounded-lg border border-border/80",
       )}
       stateClassName={cn(
@@ -382,7 +407,24 @@ function UserVideoAttachment({
     />
   );
   return standalone ? (
-    <div className={cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", cornerClassName)}>
+    <div
+      className={cn(
+        MEDIA_EDGE_CLASS_NAME,
+        "overflow-hidden rounded-2xl",
+        cornerClassName,
+        lone && (frame ? "max-w-full" : "w-80 max-w-full"),
+      )}
+      style={
+        frame
+          ? {
+              width: frame.width,
+              aspectRatio: `${frame.width} / ${frame.height}`,
+              minWidth: LONE_VIDEO_LIMITS.minSide,
+              minHeight: LONE_VIDEO_LIMITS.minSide,
+            }
+          : undefined
+      }
+    >
       {player}
     </div>
   ) : (
@@ -411,8 +453,9 @@ export function UserMessageMediaGrid({
 }) {
   const gt = useGT();
   if (images.length === 0 && videos.length === 0) return null;
-  // A lone image keeps its own shape; a 4:3 crop hides most of a wide screenshot.
+  // A lone image or video keeps its own shape; a 4:3 frame letterboxes or crops wide clips.
   const loneImage = standalone && videos.length === 0 && images.length === 1;
+  const loneVideo = standalone && images.length === 0 && videos.length === 1;
   // Several images share one rounded shape, split by hairlines.
   const collage =
     standalone &&
@@ -427,19 +470,19 @@ export function UserMessageMediaGrid({
           ? "mb-2 max-w-[210px] grid-cols-2 gap-2"
           : loneImage
             ? "max-w-full"
-            : collage
-              ? cn(
-                  MEDIA_EDGE_CLASS_NAME,
-                  "w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
-                  cornerClassName,
-                  images.length === 2
-                    ? "auto-rows-[12rem] grid-cols-2"
-                    : images.length === 3
-                      ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
-                      : "auto-rows-[6rem] grid-cols-2",
-                )
-              : images.length + videos.length === 1
-                ? "w-80 max-w-full"
+            : loneVideo
+              ? "block min-w-0 max-w-full"
+              : collage
+                ? cn(
+                    MEDIA_EDGE_CLASS_NAME,
+                    "w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
+                    cornerClassName,
+                    images.length === 2
+                      ? "auto-rows-[12rem] grid-cols-2"
+                      : images.length === 3
+                        ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
+                        : "auto-rows-[6rem] grid-cols-2",
+                  )
                 : "w-80 max-w-full grid-cols-2 gap-2",
       )}
     >
@@ -531,12 +574,14 @@ export function UserMessageMediaGrid({
       ))}
       {videos.map((file) => (
         <UserVideoAttachment
-          key={file.id}
+          // The sent copy gets a new id; a lone video keeps its measured frame through that swap.
+          key={loneVideo ? "lone" : file.id}
           file={file}
           environmentId={environmentId}
           onImageExpand={onImageExpand}
           standalone={standalone}
-          cornerClassName={images.length + videos.length === 1 ? cornerClassName : undefined}
+          lone={loneVideo}
+          cornerClassName={loneVideo ? cornerClassName : undefined}
         />
       ))}
     </div>
@@ -687,6 +732,7 @@ function ThreadMovedRow(props: {
   return (
     <TimelineSystemDivider
       icon={MonitorUpIcon}
+      centerDetail
       // A read-only view has no environment of its own to name as the destination.
       label={fromLabel !== null && !showDestination ? gt`Thread moved from` : gt`Thread moved`}
       detail={
@@ -738,7 +784,7 @@ function AutomationMessageRow({
       <UserMessageDeliveryMarker row={row} />
       <div
         className={cn(
-          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
+          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground [--code-block-backdrop:var(--message-surface)]",
           BUBBLE_CHIP_CLASS_NAME,
           expanded && "w-full",
         )}
@@ -1274,7 +1320,10 @@ function UserTimelineRow({
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
+            : !mediaOnly &&
+                !fileCardsOnly &&
+                !audioOnly &&
+                "bg-message [--code-block-backdrop:var(--message-surface)]",
           !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           folded && expanded && "w-full",
           stickersOn === "bubble" && stickerRoom,

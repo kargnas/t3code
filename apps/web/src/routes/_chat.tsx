@@ -6,6 +6,7 @@ import { Activity, useLayoutEffect, useState } from "react";
 import { freePageForNavigation, useBotPaneStore } from "../botPane";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { useDeferredBackgroundInert } from "../components/chat/backgroundThread";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import {
   rememberThreadTabViews,
@@ -61,6 +62,7 @@ function ChatRouteLayout() {
   const behindBotPane = underBotPane !== "free";
   const behindPaneChat = useBotPaneStore((store) => store.chatInFront === "pane");
   const inertUnderBotPane = underBotPane === "covered" && behindPaneChat;
+  const inertUnderModal = useDeferredBackgroundInert(modalOpen);
   const underBotPaneProps = behindBotPane
     ? { "data-under-bot-pane": underBotPane, "data-workspace-unavailable": "true" }
     : {};
@@ -90,7 +92,7 @@ function ChatRouteLayout() {
               <ThreadRouteView
                 target={target}
                 background={shown ? modalOpen || behindPaneChat : true}
-                inert={shown ? modalOpen || inertUnderBotPane : true}
+                inert={shown ? inertUnderModal || inertUnderBotPane : true}
               />
             </div>
           </Activity>
