@@ -232,6 +232,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
+import { ThreadSummaryNote } from "./ThreadSummaryNote";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
   FloatingWorkingControl,
@@ -560,6 +561,7 @@ function ThreadTimelineFeed(
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
   const structure = useQuietThreadStructure(feedProps.detailRef);
+  const queuedCount = useThreadQueuedCount(feedProps.detailRef);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const threadKey = scopedThreadKey(feedProps.environmentId, feedProps.threadId);
   const hasAcknowledgedForThread = acknowledgedMessages.some(
@@ -599,10 +601,10 @@ function ThreadTimelineFeed(
     pendingAcknowledgments,
     pendingCreation.length > 0 ? pendingCreationMessage : null,
   );
+  const messageOnItsWay = feedProps.queuedMessages.length > 0 || pendingAcknowledgments.length > 0;
   // A message on its way is already taking the merged context along.
   const mergeBackPending =
-    feedProps.queuedMessages.length === 0 &&
-    pendingAcknowledgments.length === 0 &&
+    !messageOnItsWay &&
     hasPendingMergeBack(feedProps.threadId, structure?.projection.contextTransfers);
   return (
     <ThreadFeed
@@ -613,6 +615,16 @@ function ThreadTimelineFeed(
         feedProps.historyControls?.hasMoreHistory ? timelineVisibleTurnItems[0]?.item : undefined,
         structure?.projection.runs ?? [],
       )}
+      summary={
+        feedProps.detailRef !== null &&
+        feed.length > 0 &&
+        feedProps.activeWorkStartedAt === null &&
+        !feedProps.runlessWorkActive &&
+        !messageOnItsWay &&
+        queuedCount === 0 ? (
+          <ThreadSummaryNote threadRef={feedProps.detailRef} />
+        ) : null
+      }
       mergeBackPending={mergeBackPending}
     />
   );

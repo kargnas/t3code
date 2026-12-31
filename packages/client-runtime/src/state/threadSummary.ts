@@ -15,11 +15,15 @@ import { parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 const NO_SUMMARY: ThreadSummaryState = { type: "none" };
-const NOT_SHOWN = Atom.make(NO_SUMMARY).pipe(Atom.withLabel("thread-summary:not-shown"));
+const NOT_ASKED: Atom.Atom<ThreadSummaryState | null> = Atom.make(null).pipe(
+  Atom.withLabel("thread-summary:not-asked"),
+);
 
 /**
- * The summary of the thread as it stands now. Reading the atom is what asks the server for it, so
- * read it only while the thread is in sight and pass null otherwise.
+ * The summary of the thread as it stands now. Reading the atom is what asks the server for it, and
+ * the answer can cost a model call, so pass null while the thread is out of sight. The value is null
+ * until there is an answer: keep drawing the last one then, or a thread that comes back into sight
+ * drops its summary for a moment.
  */
 export function createThreadSummaryAtoms(options: {
   readonly summaryAtom: (target: {
@@ -49,12 +53,12 @@ export function createThreadSummaryAtoms(options: {
   });
   const family = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
-    return Atom.make((get) => {
+    return Atom.make((get): ThreadSummaryState | null => {
       const revision = get(revisionFamily(key));
       if (revision === null) return NO_SUMMARY;
       const result = get(options.summaryAtom({ environmentId, input: { threadId, revision } }));
-      return AsyncResult.getOrElse(result, () => NO_SUMMARY);
+      return AsyncResult.getOrElse(result, () => null);
     }).pipe(Atom.withLabel(`thread-summary:${key}`));
   });
-  return (ref: ScopedThreadRef | null) => (ref === null ? NOT_SHOWN : family(threadKey(ref)));
+  return (ref: ScopedThreadRef | null) => (ref === null ? NOT_ASKED : family(threadKey(ref)));
 }
