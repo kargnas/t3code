@@ -5595,6 +5595,8 @@
     { "i": 1, "v": "v" },
     { "t": "Text", "i": 2, "c": [" ", "of ", { "i": 3, "v": "v" }] }
   ],
+  "a7a7048a518bd4f4": "No threads you started",
+  "16c1594fa68c82f5": "Threads that agents started are hidden.",
   "da26d922c7e1895b": ["Force stop ", ["name"]],
   "c4664e872a13bbbb": "Filter threads by environment",
   "52df2c66071357de": "Filter threads by project",

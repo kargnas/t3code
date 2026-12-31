@@ -20,11 +20,6 @@ export function ThreadListFilters(props: {
   readonly onOpenProjectFilter: () => void;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
-  /** Offered in the No project tab only. */
-  readonly agentStartedThreads?: {
-    readonly shown: boolean;
-    readonly onToggle: () => void;
-  };
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
@@ -83,15 +78,6 @@ export function ThreadListFilters(props: {
           colorScheme={themeAppearance}
           accessibilityLabel={gt`Filter threads by project`}
           onPress={props.onOpenProjectFilter}
-        />
-      ) : null}
-      {props.agentStartedThreads ? (
-        <Chip
-          label={gt`Show threads agents started`}
-          selected={props.agentStartedThreads.shown}
-          glass
-          colorScheme={themeAppearance}
-          onPress={props.agentStartedThreads.onToggle}
         />
       ) : null}
       {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (

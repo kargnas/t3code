@@ -246,6 +246,8 @@ export interface Preferences {
   readonly threadListTab?: ThreadListTab;
   /** Unset means off: the No project tab hides threads an agent started. */
   readonly showAgentStartedThreads?: boolean;
+  /** Unset means on: the Projects tab lists threads an agent started. */
+  readonly showAgentStartedProjectThreads?: boolean;
   /** The client `botEnvironmentId` setting: whose bot this device shows. Unset follows the primary. */
   readonly botEnvironmentId?: EnvironmentId;
   /** The client `botFollowsRunningMachine` setting. Unset means on. */
@@ -385,6 +387,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListFilters?: ThreadListFilters;
     threadListTab?: ThreadListTab;
     showAgentStartedThreads?: boolean;
+    showAgentStartedProjectThreads?: boolean;
     botEnvironmentId?: EnvironmentId;
     botFollowsRunningMachine?: boolean;
     botCleanView?: boolean;
@@ -650,6 +653,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.showAgentStartedThreads === "boolean") {
     preferences.showAgentStartedThreads = parsed.showAgentStartedThreads;
+  }
+  if (typeof parsed.showAgentStartedProjectThreads === "boolean") {
+    preferences.showAgentStartedProjectThreads = parsed.showAgentStartedProjectThreads;
   }
   if (isEnvironmentId(parsed.botEnvironmentId)) {
     preferences.botEnvironmentId = parsed.botEnvironmentId;

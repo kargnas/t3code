@@ -12,6 +12,7 @@ interface AnchorSnapshot<ItemT extends ScrollAnchorItem> {
   readonly enabled: boolean;
   readonly environmentId: string | null;
   readonly projectKey: string | null;
+  readonly showsAgentThreads: boolean;
 }
 
 /** `next` only adds unpinned active rows to `prev`, above any shelf, and keeps the rest as is. */
@@ -81,19 +82,26 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
 }
 
 /**
- * Keeps a scrolled reader's rows in place when new active chats arrive above them. Put
- * `bindContainer` on the view that wraps the list.
+ * Keeps a scrolled reader's rows in place when new active chats arrive above them, and when the
+ * agent-started threads are hidden or shown. Put `bindContainer` on the view that wraps the list.
  */
 export function useThreadListScrollAnchor<ItemT extends ScrollAnchorItem>(
   items: ReadonlyArray<ItemT>,
   enabled: boolean,
   environmentId: string | null,
   projectKey: string | null,
+  showsAgentThreads: boolean,
   getListState: () => { readonly isAtStart: boolean; readonly scroll: number } | undefined,
 ) {
   const committedRef = useRef<AnchorSnapshot<ItemT> | null>(null);
   const cachedRef = useRef<{ next: AnchorSnapshot<ItemT>; allowed: boolean } | null>(null);
-  const next: AnchorSnapshot<ItemT> = { items, enabled, environmentId, projectKey };
+  const next: AnchorSnapshot<ItemT> = {
+    items,
+    enabled,
+    environmentId,
+    projectKey,
+    showsAgentThreads,
+  };
   // Runs on the list wrapper in commitLayoutEffects after LegendList reads committedRef.
   const bindContainer = (node: unknown) => {
     if (node !== null) committedRef.current = next;
@@ -113,7 +121,7 @@ export function useThreadListScrollAnchor<ItemT extends ScrollAnchorItem>(
       state !== undefined &&
       !state.isAtStart &&
       state.scroll > 0 &&
-      isSimpleActiveInsertion(prev.items, items);
+      (prev.showsAgentThreads !== showsAgentThreads || isSimpleActiveInsertion(prev.items, items));
     cachedRef.current = { next, allowed };
     return allowed;
   };
