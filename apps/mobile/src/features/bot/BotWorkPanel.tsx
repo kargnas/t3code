@@ -514,7 +514,7 @@ function useBotAgents(environmentId: EnvironmentId, threadId: ThreadId) {
     pairedWork,
     resolve: messages,
   });
-  return { agents, botGroupIds: pairedWork.botGroupIds, peers: pairedWork.peers };
+  return { agents, peers: pairedWork.peers };
 }
 
 export function BotWorkContent(props: {
@@ -532,7 +532,7 @@ export function BotWorkContent(props: {
   const gt = useGT();
   const botRef = scopeThreadRef(props.environmentId, props.threadId);
   const botShell = useQuietThreadShell(botRef);
-  const { agents, botGroupIds, peers } = useBotAgents(props.environmentId, props.threadId);
+  const { agents, peers } = useBotAgents(props.environmentId, props.threadId);
   const projects = useProjects();
   const { todoFile, file, rawTodos, todos, todosWithHeld, held, reviewCount } = useBotTodos(
     props.environmentId,
@@ -1110,15 +1110,7 @@ export function BotWorkContent(props: {
       }
     }
   }
-  if (botShell !== null && botGroupIds.size === 0 && agents.length === 0) {
-    add(
-      agentRows,
-      "note:agents",
-      <Note>
-        {gt`Threads the bot starts are listed here once it has a thread group. Turn on Thread groups to get one.`}
-      </Note>,
-    );
-  } else if (botShell !== null && agents.length === 0) {
+  if (botShell !== null && agents.length === 0) {
     add(agentRows, "note:agents", <Note>{gt`The bot has started no agents yet.`}</Note>);
   }
 

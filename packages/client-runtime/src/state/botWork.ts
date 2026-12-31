@@ -10,6 +10,7 @@ import { msg, type M } from "gt-i18n";
 import { ensureInlineContextReferences } from "../composerEditor/inlineContextReferences.ts";
 import { errorDisplayMessage, type Marked } from "../errors/index.ts";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
+import { threadReferenceRef } from "../threadOrigin.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
 import { resolveUserMessageDelivery } from "../userMessage.ts";
 import {
@@ -2484,24 +2485,35 @@ export function partitionBotSettledAgents<
 }
 
 /**
- * A thread any paired bot started with `t3_thread_launch`. The launch records no caller on the
- * thread, but it puts the thread in the launching bot's group, on that machine or a linked one.
+ * A thread any paired bot started with `t3_thread_launch`, on its machine or a linked one. Servers
+ * that send no `launchedFrom` put such a thread in the bot's group, so the group counts as well.
  * Delegated tasks are left out: subagent records and `isBotRemoteDelegatedThread` list them.
  */
 export function isBotLaunchedThread(
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "createdBy" | "creationSource" | "group" | "lineage" | "delegatedFrom"
+    | "createdBy"
+    | "creationSource"
+    | "group"
+    | "launchedFrom"
+    | "lineage"
+    | "delegatedFrom"
+    | "workflowRun"
   >,
+  environmentId: EnvironmentId,
+  pairedBotKeys: ReadonlySet<string>,
   botGroupIds: ReadonlySet<string>,
 ): boolean {
+  const launchedByBot =
+    thread.launchedFrom != null &&
+    pairedBotKeys.has(threadKey(threadReferenceRef(thread.launchedFrom, environmentId)));
   return (
-    thread.group != null &&
-    botGroupIds.has(thread.group.id) &&
+    (launchedByBot || (thread.group != null && botGroupIds.has(thread.group.id))) &&
     thread.createdBy === "agent" &&
     thread.creationSource === "mcp" &&
     thread.lineage.relationshipToParent !== "subagent" &&
-    thread.delegatedFrom == null
+    thread.delegatedFrom == null &&
+    thread.workflowRun == null
   );
 }
 

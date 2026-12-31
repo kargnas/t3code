@@ -290,24 +290,26 @@ export const exportLocalBotWorkSnapshot = Effect.fn("BotWorkSync.exportLocal")(f
   const { launchedRows, subagentRows } = yield* sql
     .withTransaction(
       Effect.gen(function* () {
-        const launchedRows =
-          botGroupId === null
-            ? ([] as ReadonlyArray<CandidateThreadRow>)
-            : yield* sql<CandidateThreadRow>`
-                SELECT t.thread_id, p.title AS project_title
-                FROM orchestration_v2_projection_threads t
-                LEFT JOIN projection_projects p ON p.project_id = t.project_id
-                WHERE t.deleted_at IS NULL
-                  AND t.archived_at IS NULL
-                  AND json_valid(t.payload_json)
-                  AND json_extract(t.payload_json, '$.group.id') = ${botGroupId}
-                  AND json_extract(t.payload_json, '$.createdBy') = 'agent'
-                  AND json_extract(t.payload_json, '$.creationSource') = 'mcp'
-                  AND COALESCE(json_extract(t.payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
-                  AND json_extract(t.payload_json, '$.delegatedFrom') IS NULL
-                ORDER BY t.updated_at DESC
-                LIMIT ${MAX_SYNCED_CODING_AGENTS}
-              `;
+        // The rows `isBotLaunchedThread` lists on a client.
+        const launchedRows = yield* sql<CandidateThreadRow>`
+          SELECT t.thread_id, p.title AS project_title
+          FROM orchestration_v2_projection_threads t
+          LEFT JOIN projection_projects p ON p.project_id = t.project_id
+          WHERE t.deleted_at IS NULL
+            AND t.archived_at IS NULL
+            AND json_valid(t.payload_json)
+            AND (
+              json_extract(t.payload_json, '$.launchedFrom.threadId') = ${localBotThreadId}
+              OR json_extract(t.payload_json, '$.group.id') = ${botGroupId}
+            )
+            AND json_extract(t.payload_json, '$.createdBy') = 'agent'
+            AND json_extract(t.payload_json, '$.creationSource') = 'mcp'
+            AND COALESCE(json_extract(t.payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
+            AND json_extract(t.payload_json, '$.delegatedFrom') IS NULL
+            AND json_extract(t.payload_json, '$.workflowRun') IS NULL
+          ORDER BY t.updated_at DESC
+          LIMIT ${MAX_SYNCED_CODING_AGENTS}
+        `;
 
         const subagentRows = yield* sql<SubagentExportRow>`
           SELECT

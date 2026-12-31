@@ -364,7 +364,6 @@ function useBotAgents(target: BotTarget) {
   return {
     botRef,
     botShell,
-    botGroupIds: pairedWork.botGroupIds,
     peers: pairedWork.peers,
     agents,
     threadsById,
@@ -387,8 +386,7 @@ function BotWorkBoard({
   const [storedTab, setTab] = useLocalStorage(TAB_STORAGE_KEY, "coding", BotWorkTab);
   const tokensSupported = useAtomValue(pairedBotTokensSupportedAtom(target));
   const tab = storedTab === "tokens" && !tokensSupported ? "coding" : storedTab;
-  const { botRef, botShell, botGroupIds, peers, agents, threadsById, tasksById } =
-    useBotAgents(target);
+  const { botRef, botShell, peers, agents, threadsById, tasksById } = useBotAgents(target);
   const projects = useProjects();
   const identities = useEnvironmentIdentities();
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
@@ -771,14 +769,7 @@ function BotWorkBoard({
             {settled.length > 0 ? (
               <SettledAgentsSection items={settled} render={renderSettledAgent} />
             ) : null}
-            {botShell === null ? null : botGroupIds.size === 0 && agents.length === 0 ? (
-              <Note>
-                <T>
-                  Threads the bot starts are listed here once it has a thread group. Turn on Thread
-                  groups to get one.
-                </T>
-              </Note>
-            ) : agents.length === 0 ? (
+            {botShell !== null && agents.length === 0 ? (
               <Note>
                 <T>The bot has started no agents yet.</T>
               </Note>

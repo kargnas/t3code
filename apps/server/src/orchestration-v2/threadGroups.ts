@@ -2,6 +2,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as NodeCrypto from "node:crypto";
 
+import { isBotThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
@@ -15,10 +16,14 @@ const groupName = (title: string) =>
   graphemePrefix(title.replace(/[\p{Cc}\s]+/gu, " ").trim(), NAME_MAX_LENGTH).trim() ||
   "Thread group";
 
-/** False for a thread that thread lists show under another thread or run, so it shares no group. */
+/**
+ * False for the bot, and for a thread that thread lists show under another thread or run. What
+ * such a thread launches or forks joins no group.
+ */
 export const canShareGroup = (
-  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom" | "workflowRun">,
+  thread: Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "delegatedFrom" | "workflowRun">,
 ) =>
+  !isBotThreadId(thread.id) &&
   isListedThreadLineage(thread.lineage) &&
   thread.delegatedFrom == null &&
   thread.workflowRun == null;
@@ -29,7 +34,10 @@ export const canShareGroup = (
  * took out of a group never rejoins the threads it left there.
  */
 export const newGroupFor = (
-  thread: Pick<OrchestrationV2ThreadShell, "title" | "lineage" | "delegatedFrom" | "workflowRun">,
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "id" | "title" | "lineage" | "delegatedFrom" | "workflowRun"
+  >,
 ): ThreadGroup | undefined =>
   canShareGroup(thread)
     ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }

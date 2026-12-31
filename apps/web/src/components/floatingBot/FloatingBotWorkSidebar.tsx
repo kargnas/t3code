@@ -255,7 +255,7 @@ export function FloatingBotWorkSidebar({
   const gt = useGT();
   const botRef: ScopedThreadRef = target;
   const botShell = useQuietThreadShell(botRef);
-  const { agents, botGroupIds, peers } = useFloatingBotWorkAgents(botRef);
+  const { agents, peers } = useFloatingBotWorkAgents(botRef);
   const todoState = useBotTodos(botRef);
   const questions = useBotQuestions(botRef);
   const servesTokens = useAtomValue(pairedBotTokensSupportedAtom(target));
@@ -367,12 +367,7 @@ export function FloatingBotWorkSidebar({
             tab !== "coding" && CLOSED_PANEL_CLASS_NAME,
           )}
         >
-          <FloatingBotWorkCodingTab
-            botShell={botShell}
-            agents={agents}
-            botGroupIds={botGroupIds}
-            peers={peers}
-          />
+          <FloatingBotWorkCodingTab botShell={botShell} agents={agents} peers={peers} />
         </div>
 
         <div
