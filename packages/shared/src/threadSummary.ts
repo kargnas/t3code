@@ -46,11 +46,13 @@ export function threadSummaryRevision(thread: OrchestrationV2ThreadShell): strin
   return JSON.stringify([
     thread.latestRunId,
     thread.status,
-    // Tells one rewind from the next: each leaves the same latest run, rolled back.
-    thread.visibleItemCount,
-    // A pull request merged elsewhere changes what is left to do without a new message.
-    ...visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
-      link.snapshot === null ? [] : `${link.repository}#${link.number}=${link.snapshot.state}`,
+    // Tells one rewind from the next: each leaves the same latest run, rolled back. Elsewhere the
+    // count also changes without new content, as when a turn's checkpoint is saved late.
+    thread.status === "rolled_back" ? thread.visibleItemCount : null,
+    // A pull request merged elsewhere changes what is left to do without a new message. One that
+    // was not read yet is almost always the one this turn opened.
+    ...visibleThreadPullRequests(thread.pullRequests ?? []).map(
+      (link) => `${link.repository}#${link.number}=${link.snapshot?.state ?? "open"}`,
     ),
   ]);
 }

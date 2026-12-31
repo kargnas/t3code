@@ -622,7 +622,7 @@ function ThreadTimelineFeed(
         !feedProps.runlessWorkActive &&
         !messageOnItsWay &&
         queuedCount === 0 ? (
-          <ThreadSummaryNote threadRef={feedProps.detailRef} />
+          <ThreadSummaryNote key={threadKey} threadRef={feedProps.detailRef} />
         ) : null
       }
       mergeBackPending={mergeBackPending}

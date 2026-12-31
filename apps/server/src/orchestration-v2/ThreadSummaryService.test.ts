@@ -3,6 +3,8 @@ import { assert, describe, it, vi } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   EventId,
   MessageId,
@@ -16,6 +18,7 @@ import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadSummaryState } from "@t3tools/contracts/threadSummary";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
@@ -138,6 +141,10 @@ const startServer = Effect.fn(function* (reply: Reply) {
       Effect.forkScoped,
     );
   return {
+    forget: ThreadSummaryService.ThreadSummaryService.pipe(
+      Effect.flatMap((summaries) => summaries.forget(threadId)),
+      Effect.provideContext(context),
+    ),
     /** A visit too short to wait for anything the server does not have yet. */
     glance: Effect.gen(function* () {
       const client = yield* open();
@@ -278,6 +285,45 @@ const recordTurn = Effect.fn(function* (
   });
 });
 
+/** The rows that say which files the turn changed; they can land seconds after its last message. */
+const recordCheckpoint = Effect.fn(function* (ordinal: number) {
+  const now = yield* DateTime.now;
+  const runId = RunId.make(`run:${ordinal}`);
+  const eventSink = yield* EventSink.EventSinkV2;
+  yield* eventSink.writeWithEffects({
+    events: [
+      {
+        id: EventId.make(`${runId}:checkpoint`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`${runId}:checkpoint`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: ordinal * 100 + 99,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "checkpoint",
+          checkpointId: CheckpointId.make(`${runId}:checkpoint`),
+          scopeId: CheckpointScopeId.make("checkpoint-scope:summary"),
+          files: [],
+        },
+      },
+    ],
+    effects: [],
+  });
+});
+
 const ready = (text: string): ThreadSummaryState => ({
   type: "ready",
   summary: { text, userAction: null },
@@ -302,6 +348,7 @@ describe("ThreadSummaryService", () => {
       assert.strictEqual(calls, 1);
       assert.include(generate.mock.calls[0]?.[0], "User: Fix the login\n\nAgent: Fixed it.");
 
+      yield* recordCheckpoint(1);
       const restarted = yield* startServer(generate);
       assert.deepStrictEqual(yield* server.read(), [ready("Summary 1")]);
       assert.deepStrictEqual(yield* restarted.read(), [ready("Summary 1")]);
@@ -313,6 +360,24 @@ describe("ThreadSummaryService", () => {
       yield* recordTurn(2, { user: "Now the logout", replies: ["On it.", "Done."] });
       assert.deepStrictEqual((yield* server.stay(1))[0]?.at(-1), ready("Summary 2"));
       assert.strictEqual(calls, 2);
+    }).pipe(Effect.provide(layerRuntime)),
+  );
+
+  it.effect("keeps no file of a thread that is deleted while its summary is written", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<string>();
+      const server = yield* startServer(() =>
+        Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(answer))),
+      );
+      yield* createThread;
+      yield* recordTurn(1, { user: "Fix the login", replies: ["Fixed it."] });
+      const client = yield* Effect.forkScoped(server.stay(1));
+      yield* Deferred.await(asked);
+      yield* server.forget;
+      yield* Deferred.succeed(answer, "Too late");
+      yield* Fiber.join(client);
+      assert.deepStrictEqual(yield* server.read({ mayGenerate: false }), [{ type: "none" }]);
     }).pipe(Effect.provide(layerRuntime)),
   );
 

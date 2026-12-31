@@ -22,8 +22,7 @@ const NOT_ASKED: Atom.Atom<ThreadSummaryState | null> = Atom.make(null).pipe(
 /**
  * The summary of the thread as it stands now. Reading the atom is what asks the server for it, and
  * the answer can cost a model call, so pass null while the thread is out of sight. The value is null
- * until there is an answer: keep drawing the last one then, or a thread that comes back into sight
- * drops its summary for a moment.
+ * only then: keep drawing the last one, as the thread can still show for a moment.
  */
 export function createThreadSummaryAtoms(options: {
   readonly summaryAtom: (target: {
@@ -53,11 +52,12 @@ export function createThreadSummaryAtoms(options: {
   });
   const family = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
-    return Atom.make((get): ThreadSummaryState | null => {
+    return Atom.make((get): ThreadSummaryState => {
       const revision = get(revisionFamily(key));
       if (revision === null) return NO_SUMMARY;
       const result = get(options.summaryAtom({ environmentId, input: { threadId, revision } }));
-      return AsyncResult.getOrElse(result, () => null);
+      // Not the last answer: the thread may have moved on while it was out of sight.
+      return AsyncResult.getOrElse(result, () => NO_SUMMARY);
     }).pipe(Atom.withLabel(`thread-summary:${key}`));
   });
   return (ref: ScopedThreadRef | null) => (ref === null ? NOT_ASKED : family(threadKey(ref)));

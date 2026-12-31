@@ -151,6 +151,8 @@ const make = Effect.gen(function* () {
       projectId: shell.projectId,
       responseTimeout: RESPONSE_TIMEOUT,
     });
+    // The thread was deleted meanwhile, or a call for its newer content writes the file.
+    if (attempts.get(threadId)?.revision !== revision) return summary;
     yield* writeFileStringAtomically({
       filePath: filePath(threadId),
       contents: yield* encodeStored({ revision, summary }),
