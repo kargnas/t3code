@@ -348,6 +348,7 @@ export const make = Effect.gen(function* () {
       botMessageReactions: true,
       botQuestionIgnore: true,
       threadDeliveryStatusRefresh: true,
+      threadSummary: true,
       ...(releaseRepository === CLI_RELEASE_REPOSITORY
         ? {}
         : { cliReleaseRepository: releaseRepository }),

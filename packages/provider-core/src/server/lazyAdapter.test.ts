@@ -305,6 +305,7 @@ it.effect(
             generateTranscriptionPostProcessing: () =>
               unsupported("generateTranscriptionPostProcessing"),
             classifyThreadDeliveryStatus: () => unsupported("classifyThreadDeliveryStatus"),
+            generateThreadSummary: () => unsupported("generateThreadSummary"),
           } satisfies ProviderTextGeneration;
         }),
       }).pipe(

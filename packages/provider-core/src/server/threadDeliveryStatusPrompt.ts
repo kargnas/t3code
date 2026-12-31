@@ -63,7 +63,7 @@ function pullRequestTimestampMs(pr: ThreadDeliveryStatusLinkedPullRequest): numb
   return Number.isNaN(ms) ? 0 : ms;
 }
 
-function formatLinkedPullRequestsSection(
+export function formatLinkedPullRequestsSection(
   linkedPullRequests: ReadonlyArray<ThreadDeliveryStatusLinkedPullRequest> | undefined,
   assistantMessageAt: string | undefined,
 ): ReadonlyArray<string> {

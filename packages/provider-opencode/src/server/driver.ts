@@ -255,6 +255,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.classifyThreadDeliveryStatus(input),
         v2: v2.classifyThreadDeliveryStatus(input),
       }),
+    generateThreadSummary: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.generateThreadSummary(input),
+        v2: v2.generateThreadSummary(input),
+      }),
   };
 }
 

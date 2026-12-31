@@ -189,6 +189,7 @@ import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadDeliveryStatusService from "./orchestration-v2/ThreadDeliveryStatusService.ts";
+import * as ThreadSummaryService from "./orchestration-v2/ThreadSummaryService.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -3580,6 +3581,7 @@ const layerWsRpc = (
         const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const threadDeliveryStatus = yield* ThreadDeliveryStatusService.ThreadDeliveryStatusService;
+        const threadSummary = yield* ThreadSummaryService.ThreadSummaryService;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
         const review = yield* ReviewService.ReviewService;
@@ -4121,6 +4123,11 @@ const layerWsRpc = (
             ),
           [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
             providerSessionManager.subscribePromptSuggestion(input.threadId),
+          [ORCHESTRATION_V2_WS_METHODS.subscribeThreadSummary]: (input) =>
+            threadSummary.subscribe({
+              threadId: input.threadId,
+              mayGenerate: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+            }),
           [WS_METHODS.workflowsSubscribe]: (input) =>
             input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
           [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

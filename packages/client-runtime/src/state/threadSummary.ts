@@ -1,0 +1,60 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ExecutionEnvironmentCapabilities,
+  ScopedThreadRef,
+} from "@t3tools/contracts/environment";
+import type {
+  SubscribeThreadSummaryInput,
+  ThreadSummaryState,
+} from "@t3tools/contracts/threadSummary";
+import { threadSummaryRevision } from "@t3tools/shared/threadSummary";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+
+import { parseThreadKey, threadKey } from "./entities.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+
+const NO_SUMMARY: ThreadSummaryState = { type: "none" };
+const NOT_SHOWN = Atom.make(NO_SUMMARY).pipe(Atom.withLabel("thread-summary:not-shown"));
+
+/**
+ * The summary of the thread as it stands now. Reading the atom is what asks the server for it, so
+ * read it only while the thread is in sight and pass null otherwise.
+ */
+export function createThreadSummaryAtoms(options: {
+  readonly summaryAtom: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: SubscribeThreadSummaryInput;
+  }) => Atom.Atom<AsyncResult.AsyncResult<ThreadSummaryState, unknown>>;
+  readonly serverConfigAtom: (environmentId: EnvironmentId) => Atom.Atom<{
+    readonly environment: {
+      readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "threadSummary">;
+    };
+  } | null>;
+  readonly threadShellAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Pick<EnvironmentThreadShell, "source"> | null>;
+}) {
+  // Its own atom, so the shell updates that leave the revision as it is stop here.
+  const revisionFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      const capabilities = get(options.serverConfigAtom(ref.environmentId))?.environment
+        .capabilities;
+      const shell = get(options.threadShellAtom(ref));
+      return capabilities?.threadSummary === true && shell !== null
+        ? threadSummaryRevision(shell.source)
+        : null;
+    }).pipe(Atom.withLabel(`thread-summary:revision:${key}`));
+  });
+  const family = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const revision = get(revisionFamily(key));
+      if (revision === null) return NO_SUMMARY;
+      const result = get(options.summaryAtom({ environmentId, input: { threadId, revision } }));
+      return AsyncResult.getOrElse(result, () => NO_SUMMARY);
+    }).pipe(Atom.withLabel(`thread-summary:${key}`));
+  });
+  return (ref: ScopedThreadRef | null) => (ref === null ? NOT_SHOWN : family(threadKey(ref)));
+}

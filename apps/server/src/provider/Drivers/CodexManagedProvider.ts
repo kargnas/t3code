@@ -424,6 +424,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       ),
     classifyThreadDeliveryStatus: (value) =>
       protect("classifyThreadDeliveryStatus", nativeGeneration.classifyThreadDeliveryStatus(value)),
+    generateThreadSummary: (value) =>
+      protect("generateThreadSummary", nativeGeneration.generateThreadSummary(value)),
   };
   return {
     instanceId,

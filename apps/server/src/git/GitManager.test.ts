@@ -326,6 +326,7 @@ function createTextGeneration(
       Effect.succeed({
         matchedRuleIds: [],
       }),
+    generateThreadSummary: () => Effect.succeed({ text: "Summary", userAction: null }),
     ...overrides,
   };
 
@@ -378,6 +379,7 @@ function createTextGeneration(
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),
     classifyThreadDeliveryStatus: (input) => implementation.classifyThreadDeliveryStatus(input),
+    generateThreadSummary: (input) => implementation.generateThreadSummary(input),
   };
 }
 

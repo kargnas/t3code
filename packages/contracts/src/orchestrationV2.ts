@@ -110,6 +110,7 @@ import {
 
 import { BotTodoMessages, FindBotTodoMessagesInput } from "./botTodoMessages.ts";
 import { BotTokenUsage, GetBotTokenUsageInput } from "./botTokenUsage.ts";
+import { SubscribeThreadSummaryInput, ThreadSummaryState } from "./threadSummary.ts";
 
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
 export type OrchestrationV2Actor = typeof OrchestrationV2Actor.Type;
@@ -4788,6 +4789,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   subscribeThread: "orchestration.subscribeThread",
   subscribeCommandOutput: "orchestration.subscribeCommandOutput",
   subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
+  subscribeThreadSummary: "orchestration.subscribeThreadSummary",
 } as const;
 
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
@@ -5801,6 +5803,10 @@ export const OrchestrationV2RpcSchemas = {
   subscribePromptSuggestion: {
     input: OrchestrationV2SubscribePromptSuggestionInput,
     output: OrchestrationV2PromptSuggestion,
+  },
+  subscribeThreadSummary: {
+    input: SubscribeThreadSummaryInput,
+    output: ThreadSummaryState,
   },
 } as const;
 

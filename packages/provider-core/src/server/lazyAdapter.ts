@@ -244,6 +244,10 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
         Effect.flatMap(resolve("classifyThreadDeliveryStatus"), (service) =>
           service.classifyThreadDeliveryStatus(input),
         ),
+      generateThreadSummary: (input) =>
+        Effect.flatMap(resolve("generateThreadSummary"), (service) =>
+          service.generateThreadSummary(input),
+        ),
     } satisfies ProviderTextGeneration;
   },
 );
