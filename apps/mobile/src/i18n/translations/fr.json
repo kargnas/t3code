@@ -6095,6 +6095,8 @@
     { "i": 1, "v": "v" },
     { "t": "Text", "i": 2, "c": [" ", "sur ", { "i": 3, "v": "v" }] }
   ],
+  "a7a7048a518bd4f4": "Aucun fil lancé par vous",
+  "16c1594fa68c82f5": "Les fils lancés par des agents sont masqués.",
   "da26d922c7e1895b": ["Forcer l’arrêt de ", ["name"]],
   "c4664e872a13bbbb": "Filtrer les fils par environnement",
   "52df2c66071357de": "Filtrer les fils par projet",

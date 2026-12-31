@@ -188,13 +188,6 @@ export function HomeRouteScreen() {
     [listTab.tab, projectScopes],
   );
   const selectedProjectKey = listTab.filterScope?.key ?? null;
-  const agentStartedThreads =
-    listTab.tab === "no-project"
-      ? {
-          shown: listTab.showAgentStartedThreads,
-          onToggle: listTab.toggleShowAgentStartedThreads,
-        }
-      : undefined;
   const selectionResetKey = `${listTab.tab}:${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
@@ -230,10 +223,7 @@ export function HomeRouteScreen() {
           accessibilityLabel: gt`Search threads`,
         }}
         filter={{
-          customized:
-            selectedEnvironmentId !== null ||
-            selectedProjectKey !== null ||
-            agentStartedThreads?.shown === true,
+          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
           items: buildHomeListFilterMenuItems(
             {
               environments,
@@ -245,7 +235,6 @@ export function HomeRouteScreen() {
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),
-              ...(agentStartedThreads ? { agentStartedThreads } : {}),
             },
             m,
           ),
@@ -310,7 +299,6 @@ export function HomeRouteScreen() {
           })
         }
         listTab={listTab}
-        agentStartedThreads={agentStartedThreads}
         pendingTasks={pendingTasks}
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
