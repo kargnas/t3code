@@ -51,18 +51,23 @@ export function ThreadSummaryNote(props: { readonly threadRef: ScopedThreadRef }
   const m = useMessages();
   const state = useThreadSummaryInSight(props.threadRef);
   if (state === null || state.type === "none") return null;
+  const quietText = colorWithAlpha(theme.foreground, 0.75);
   return (
     <View layout={ROW_LAYOUT}>
       <View
         layout={FRAME_LAYOUT}
-        style={{ borderColor: colorWithAlpha(theme.muted, 0.5), cornerRadius: 12 }}
+        style={{
+          background: colorWithAlpha(theme.foreground, 0.08),
+          borderColor: colorWithAlpha(theme.muted, 0.5),
+          cornerRadius: 12,
+        }}
       >
         <View layout={LINE_LAYOUT}>
           <Icon name="text.alignleft" size={12} color={theme.muted} />
           <Text
             fontSize={12}
             fontWeight="medium"
-            color={theme.muted}
+            color={quietText}
             iosRenderer="label"
             layout={SHRINK}
           >
@@ -72,7 +77,7 @@ export function ThreadSummaryNote(props: { readonly threadRef: ScopedThreadRef }
         {state.type === "writing" ? (
           <View layout={LINE_LAYOUT}>
             <ActivityIndicator layout={INDICATOR_LAYOUT} />
-            <Text fontSize={14} color={theme.muted} iosRenderer="label" layout={SHRINK}>
+            <Text fontSize={14} color={quietText} iosRenderer="label" layout={SHRINK}>
               {m(
                 msg({
                   context: "thread summary label, while it is being written",
@@ -88,7 +93,7 @@ export function ThreadSummaryNote(props: { readonly threadRef: ScopedThreadRef }
             {state.summary.userAction === null ? (
               <View layout={LINE_LAYOUT}>
                 <Icon name="checkmark.circle" size={14} color={theme.muted} />
-                <Text fontSize={14} color={theme.muted} iosRenderer="label" layout={SHRINK}>
+                <Text fontSize={14} color={quietText} iosRenderer="label" layout={SHRINK}>
                   {m(
                     msg({
                       context: "thread summary label, no step waits on the user",

@@ -36,7 +36,7 @@ export function ThreadSummaryNote(props: { readonly threadRef: ScopedThreadRef }
   const state = useThreadSummaryInSight(props.threadRef);
   if (state === null || state.type === "none") return null;
   return (
-    <View className="mb-3 gap-2 rounded-xl border border-foreground-muted/50 px-3 py-2.5">
+    <View className="mb-3 gap-2 rounded-xl border border-foreground-muted/50 bg-foreground/8 px-3 py-2.5">
       <View className="flex-row items-center gap-1.5">
         <SymbolView
           name="text.alignleft"
@@ -46,7 +46,7 @@ export function ThreadSummaryNote(props: { readonly threadRef: ScopedThreadRef }
         />
         <Text
           accessibilityRole="header"
-          className="shrink font-t3-medium text-xs text-foreground-muted"
+          className="shrink font-t3-medium text-xs text-foreground/75"
         >
           {gt({ context: "thread summary label, heading" })`Summary`}
         </Text>
@@ -54,7 +54,7 @@ export function ThreadSummaryNote(props: { readonly threadRef: ScopedThreadRef }
       {state.type === "writing" ? (
         <View className="flex-row items-center gap-2">
           <AppActivityIndicator size="small" accessible={false} />
-          <Text className="shrink text-sm text-foreground-muted">
+          <Text className="shrink text-sm text-foreground/75">
             {gt({ context: "thread summary label, while it is being written" })`Writing summary…`}
           </Text>
         </View>
@@ -71,7 +71,7 @@ export function ThreadSummaryNote(props: { readonly threadRef: ScopedThreadRef }
                 tintColorClassName="accent-foreground-muted"
                 type="monochrome"
               />
-              <Text className="shrink text-sm text-foreground-muted">
+              <Text className="shrink text-sm text-foreground/75">
                 {gt({
                   context: "thread summary label, no step waits on the user",
                 })`Nothing left for you`}
