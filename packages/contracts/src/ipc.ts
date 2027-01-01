@@ -83,7 +83,8 @@ export interface FloatingBotStash {
 
 /**
  * Where the bot shortcut landed: the main window's bot pane, or the floating panel.
- * `floating-elsewhere`: the panel has the focus on a Space the user left.
+ * `floating-elsewhere`: the panel has the focus on a Space the user left, or a SnapShot goes to it.
+ * It comes to the user and never closes.
  */
 export type BotShortcutTarget = "pane" | "floating" | "floating-elsewhere";
 

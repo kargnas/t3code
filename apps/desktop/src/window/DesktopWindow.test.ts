@@ -69,6 +69,7 @@ import {
   QUIT_SHORTCUT_CHANNEL,
   SET_FLOATING_BOT_FRAME_CHANNEL,
   SET_FLOATING_BOT_GESTURE_CHANNEL,
+  BOT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
@@ -1541,6 +1542,50 @@ describe("DesktopWindow", () => {
         popout.windowListeners.get("focus")?.();
         popout.windowListeners.get("closed")?.();
         assert.deepEqual(yield* capture, ["main", "main"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("brings the floating bot forward for a capture instead of the main window", () =>
+    Effect.gen(function* () {
+      const main = makeFakeBrowserWindow();
+      const history = makeFakeBrowserWindow();
+      const dock = makeFakeBrowserWindow();
+      const revealed: Array<string> = [];
+      const layer = layerTest({
+        window: main.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        onReveal: (window) => revealed.push(window === main.window ? "main" : "other"),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        main.windowListeners.get("ready-to-show")?.();
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const didCreateWindow = main.webContentsListeners.get("did-create-window")!;
+        didCreateWindow(history.window, { frameName: "t3-floating-bot:1" });
+        didCreateWindow(dock.window, { frameName: "t3-floating-bot:1:dock" });
+        const capture = Effect.gen(function* () {
+          revealed.length = 0;
+          main.send.mockClear();
+          yield* desktopWindow.activateForCapture;
+          const shown = main.send.mock.calls.filter(
+            ([channel]) => channel === BOT_SHORTCUT_CHANNEL,
+          );
+          return [...revealed, ...shown.map(([, target]) => target)];
+        });
+
+        for (const floating of [history, dock]) {
+          floating.windowListeners.get("focus")?.();
+          assert.deepEqual(yield* capture, ["floating-elsewhere"]);
+          main.windowListeners.get("focus")?.();
+          assert.deepEqual(yield* capture, ["main"]);
+        }
+        dock.windowListeners.get("focus")?.();
+        yield* desktopWindow.hideFloatingBot;
+        assert.deepEqual(yield* capture, ["main"]);
       }).pipe(Effect.provide(layer));
     }),
   );
