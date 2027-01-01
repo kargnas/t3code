@@ -816,6 +816,87 @@ export declare namespace PullRequestWatchFingerprintLegacy {
   export type Result = typeof PullRequestWatchFingerprintLegacy.result.Type
 }
 
+/** Describes the status of a given deployment attempt. */
+export const DeploymentStatus = Schema.Struct({
+  /** Identifies the current state of the deployment. */
+  state: GraphQL.enumLiterals(Shared.DeploymentStatusState.literals),
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime
+})
+export interface DeploymentStatus extends Schema.Struct.Type<typeof DeploymentStatus.fields> {}
+
+/** The connection type for DeploymentStatus. */
+export const DeploymentStatusConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(DeploymentStatus)))
+})
+export interface DeploymentStatusConnection extends Schema.Struct.Type<typeof DeploymentStatusConnection.fields> {}
+
+/** Represents triggered deployment instance. */
+export const Deployment = Schema.Struct({
+  /** The latest environment to which this deployment was made. */
+  environment: Schema.NullOr(Schema.String),
+  /** A list of statuses associated with the deployment. */
+  statuses: Schema.NullOr(DeploymentStatusConnection)
+})
+export interface Deployment extends Schema.Struct.Type<typeof Deployment.fields> {}
+
+/** The connection type for Deployment. */
+export const DeploymentConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Deployment)))
+})
+export interface DeploymentConnection extends Schema.Struct.Type<typeof DeploymentConnection.fields> {}
+
+/** Represents a Git commit. */
+export const MergeCommitCommit = Schema.Struct({
+  /** The deployments associated with a commit. */
+  deployments: Schema.NullOr(DeploymentConnection)
+})
+export interface MergeCommitCommit extends Schema.Struct.Type<typeof MergeCommitCommit.fields> {}
+
+/** A repository pull request. */
+export const PullRequestDeploymentsRepositoryPullRequestPullRequest = Schema.Struct({
+  /** The commit that was created when this pull request was merged. */
+  mergeCommit: Schema.NullOr(MergeCommitCommit)
+})
+export interface PullRequestDeploymentsRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestDeploymentsRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const PullRequestDeploymentsRepositoryRepository = Schema.Struct({
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(PullRequestDeploymentsRepositoryPullRequestPullRequest)
+})
+export interface PullRequestDeploymentsRepositoryRepository extends Schema.Struct.Type<typeof PullRequestDeploymentsRepositoryRepository.fields> {}
+
+/** `query PullRequestDeployments` */
+export const PullRequestDeployments = GraphQL.query("PullRequestDeployments", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){mergeCommit{deployments(first:30 orderBy:{field:CREATED_AT direction:DESC}){nodes{environment statuses(first:10){nodes{state createdAt}}}}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PullRequestDeploymentsRepositoryRepository)
+  })
+})
+export declare namespace PullRequestDeployments {
+  export type Variables = typeof PullRequestDeployments.variables.Type
+  export type Result = typeof PullRequestDeployments.result.Type
+}
+
 /** Represents a Git blob. */
 export const Blob = Schema.Struct({
   __typename: Schema.Literal("Blob"),
@@ -901,4 +982,4 @@ export declare namespace DiffFileEntry {
 }
 
 /** Every operation in pullRequestBatches.graphql. */
-export const PullRequestBatchesGraphQLGroup = GraphQLGroup.make(PullRequestSummary, PullRequestSummaryLegacy, PullRequestSummaryWithStacks, PullRequestMergeability, PullRequestStats, PullRequestStackMembership, PullRequestWatchFingerprint, PullRequestWatchFingerprintLegacy, DiffFileEntry)
+export const PullRequestBatchesGraphQLGroup = GraphQLGroup.make(PullRequestSummary, PullRequestSummaryLegacy, PullRequestSummaryWithStacks, PullRequestMergeability, PullRequestStats, PullRequestStackMembership, PullRequestWatchFingerprint, PullRequestWatchFingerprintLegacy, PullRequestDeployments, DiffFileEntry)

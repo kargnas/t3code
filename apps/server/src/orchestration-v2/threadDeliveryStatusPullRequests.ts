@@ -50,31 +50,37 @@ export function resolvedPullRequestStateSignatureOfLinks(
   return resolvedPullRequestStateSignature(pullRequestStateMapOf(links));
 }
 
+export function linkedPullRequestForClassification(
+  link: ThreadPullRequestLink,
+): ThreadDeliveryStatusLinkedPullRequest {
+  const snapshot = link.snapshot;
+  if (snapshot === null) {
+    return {
+      repository: link.repository,
+      number: link.number,
+      state: "unknown" as const,
+    };
+  }
+  return {
+    repository: link.repository,
+    number: link.number,
+    title: snapshot.title,
+    state: snapshot.state,
+    isDraft: snapshot.isDraft,
+    ...(snapshot.reviewDecision === undefined ? {} : { reviewDecision: snapshot.reviewDecision }),
+    ...(snapshot.checksState === undefined ? {} : { checksState: snapshot.checksState }),
+    ...(snapshot.mergedAt === undefined ? {} : { mergedAt: snapshot.mergedAt }),
+    ...(snapshot.closedAt === undefined ? {} : { closedAt: snapshot.closedAt }),
+    ...(snapshot.updatedAt === undefined ? {} : { updatedAt: snapshot.updatedAt }),
+    syncedAt: snapshot.syncedAt,
+  };
+}
+
 export function linkedPullRequestsForClassification(thread: {
   readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
 }): ReadonlyArray<ThreadDeliveryStatusLinkedPullRequest> {
-  return visibleThreadPullRequests(threadPullRequestsOf(thread)).map((link) => {
-    const snapshot = link.snapshot;
-    if (snapshot === null) {
-      return {
-        repository: link.repository,
-        number: link.number,
-        state: "unknown" as const,
-      };
-    }
-    return {
-      repository: link.repository,
-      number: link.number,
-      title: snapshot.title,
-      state: snapshot.state,
-      isDraft: snapshot.isDraft,
-      ...(snapshot.reviewDecision === undefined ? {} : { reviewDecision: snapshot.reviewDecision }),
-      ...(snapshot.checksState === undefined ? {} : { checksState: snapshot.checksState }),
-      ...(snapshot.mergedAt === undefined ? {} : { mergedAt: snapshot.mergedAt }),
-      ...(snapshot.closedAt === undefined ? {} : { closedAt: snapshot.closedAt }),
-      ...(snapshot.updatedAt === undefined ? {} : { updatedAt: snapshot.updatedAt }),
-      syncedAt: snapshot.syncedAt,
-    };
-  });
+  return visibleThreadPullRequests(threadPullRequestsOf(thread)).map(
+    linkedPullRequestForClassification,
+  );
 }

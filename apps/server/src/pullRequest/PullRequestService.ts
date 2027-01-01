@@ -112,6 +112,7 @@ import {
   type ProviderChangeRequestStack,
   type ProviderChangeRequestSummary,
   type ProviderChangeRequestWatchFingerprint,
+  type ProviderDeployment,
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
   PullRequestProviderError,
@@ -296,6 +297,9 @@ export class PullRequestService extends Context.Service<
     readonly watchFingerprint: (
       input: PullRequestRef,
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
+    readonly deployments: (
+      input: PullRequestRef,
+    ) => Effect.Effect<ReadonlyArray<ProviderDeployment>, PullRequestError>;
     readonly activity: (
       input: PullRequestRef,
       mode?: "conversation" | ProviderRemarkCursor,
@@ -764,6 +768,14 @@ function withRateLimitBackoff(
           getChangeRequestWatchFingerprint: wrap(
             "getChangeRequestWatchFingerprint",
             api.getChangeRequestWatchFingerprint,
+          ),
+        }),
+    ...(api.getChangeRequestDeployments === undefined
+      ? {}
+      : {
+          getChangeRequestDeployments: wrap(
+            "getChangeRequestDeployments",
+            api.getChangeRequestDeployments,
           ),
         }),
     // A long-lived feed, not a read: the quota guard would hold its lease for hours.
@@ -4179,6 +4191,21 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const deployments = Effect.fn("PullRequestService.deployments")(function* (
+    input: PullRequestRef,
+  ) {
+    const project = yield* requireProject(input);
+    if (project.api.getChangeRequestDeployments === undefined) return [];
+    return yield* project.api
+      .getChangeRequestDeployments({
+        cwd: project.project.workspaceRoot,
+        repository: project.repository,
+        host: project.host,
+        number: input.number,
+      })
+      .pipe(Effect.mapError(toPullRequestError("deployments")));
+  });
+
   const detailCache = yield* Cache.makeWith(
     (key: string) => {
       const statsKey = statsCacheKey(key);
@@ -5395,6 +5422,7 @@ const make = Effect.gen(function* () {
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),
+    deployments: credentialCached(deployments),
     activity: credentialCached(activity),
     artifacts: credentialCached((input: PullRequestArtifactsInput) =>
       Cache.get(artifactsCache, [refCacheKey(input), input.page, input.headSha] as const),

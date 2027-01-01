@@ -56,6 +56,7 @@ export const QUIET_SYNC_INTERVAL_MS = 5 * 60 * 1_000;
 const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
 // A link whose host read failed waits a sweep, then twice as long after each further failure.
 const FAILED_READ_BACKOFF_MS = 60 * 1_000;
+const REQUESTED_SYNC_WAIT = "10 seconds";
 
 // The folder of a command run by its path, like `/opt/homebrew/bin/gh`.
 const COMMAND_FOLDER = "(?:[^\\s=;&|(){}`'\"<>]*\\/)?";
@@ -516,6 +517,8 @@ export class PullRequestSyncReactor extends Context.Service<
     readonly drain: Effect.Effect<void>;
     /** Forces reread on the next sweep, including terminal snapshots; rate-limited hosts wait until the pause ends. */
     readonly requestSync: (key: ThreadPullRequestKey) => Effect.Effect<void>;
+    /** Reads the thread's unmerged links, settled or not, and waits a while for their snapshots. */
+    readonly syncUnmerged: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/PullRequestSyncReactor") {}
 
@@ -910,20 +913,36 @@ export const make = Effect.gen(function* () {
 
   // Threads that ran a close command this run, with the commands already read for.
   const closeCommands = new Map<ThreadId, Set<string>>();
-  const refreshUnmergedLinks = (threadId: ThreadId) =>
-    projections.getThreadsWithPullRequests(threadId).pipe(
-      Effect.flatMap((threads) =>
-        Effect.forEach(
+  const unmergedLinks = (threadId: ThreadId) =>
+    projections
+      .getThreadsWithPullRequests(threadId)
+      .pipe(
+        Effect.map((threads) =>
           threads.flatMap((thread) =>
             visibleThreadPullRequests(thread.pullRequests ?? []).filter(
               (link) => link.snapshot?.state === "open" || link.snapshot?.state === "closed",
             ),
           ),
-          requestSync,
-          { discard: true },
         ),
-      ),
+      );
+  const refreshUnmergedLinks = (threadId: ThreadId) =>
+    unmergedLinks(threadId).pipe(
+      Effect.flatMap((links) => Effect.forEach(links, requestSync, { discard: true })),
       Effect.catchCause(logSkipped("pull request refresh after run skipped", { threadId })),
+    );
+  const syncUnmerged: PullRequestSyncReactor["Service"]["syncUnmerged"] = (threadId) =>
+    unmergedLinks(threadId).pipe(
+      Effect.flatMap((links) =>
+        links.length === 0
+          ? Effect.void
+          : Effect.forEach(links, requestSync, { discard: true }).pipe(
+              Effect.andThen(worker.drain),
+              Effect.timeoutOption(REQUESTED_SYNC_WAIT),
+              Effect.asVoid,
+            ),
+      ),
+      Effect.catchCause(logSkipped("pull request refresh of a thread skipped", { threadId })),
+      Effect.orElseSucceed(() => undefined),
     );
 
   // A thread's sibling syncs and relinks must not re-read a pull request its project's host
@@ -1090,7 +1109,12 @@ export const make = Effect.gen(function* () {
       return worker.enqueue("requested");
     });
 
-  return { start, drain: worker.drain, requestSync } satisfies PullRequestSyncReactor["Service"];
+  return {
+    start,
+    drain: worker.drain,
+    requestSync,
+    syncUnmerged,
+  } satisfies PullRequestSyncReactor["Service"];
 });
 
 export const layer = Layer.effect(PullRequestSyncReactor, make);

@@ -6,6 +6,7 @@ import {
   buildReviewSubmission,
   referenceSearchQuery,
   toRepositoryReferences,
+  toPullRequestDeployments,
   toPullRequestWatchFingerprint,
   decodePullRequestFilesJson,
   toFilesPatch,
@@ -21,7 +22,10 @@ import {
   toViewerPermissions,
   toHeadWorkflowRuns,
 } from "./gitHubPullRequestJson.ts";
-import { PullRequestWatchFingerprint } from "./pullRequestBatches.graphql.ts";
+import {
+  PullRequestDeployments,
+  PullRequestWatchFingerprint,
+} from "./pullRequestBatches.graphql.ts";
 import {
   PullRequestActivity,
   PullRequestCore,
@@ -1212,6 +1216,8 @@ const decodeWatchedResult = Schema.decodeUnknownSync(PullRequestWatchFingerprint
 const decodeWatched = (pullRequest: object) =>
   decodeWatchedResult({ repository: { pullRequest } }).repository!.pullRequest!;
 
+const decodeDeploymentsResult = Schema.decodeUnknownSync(PullRequestDeployments.result);
+
 describe("repository references", () => {
   it.each([['say "hi"', 'repo:o/r in:title "say \\"hi\\"" sort:updated-desc']])(
     "searches %j as %j",
@@ -1242,6 +1248,38 @@ describe("repository references", () => {
       ],
       truncated: true,
     });
+  });
+});
+
+describe("pull request deployments", () => {
+  it("keeps environments that were reached, also after a newer deployment replaced them", () => {
+    const deployment = (environment: string, ...states: ReadonlyArray<string>) => ({
+      environment,
+      statuses: {
+        nodes: states.map((state, index) => ({
+          state,
+          createdAt: `2026-12-31T0${9 - index}:00:00Z`,
+        })),
+      },
+    });
+    const decode = (mergeCommit: object | null) =>
+      toPullRequestDeployments(
+        decodeDeploymentsResult({ repository: { pullRequest: { mergeCommit } } }).repository!
+          .pullRequest!,
+      );
+
+    expect(
+      decode({
+        deployments: {
+          nodes: [
+            deployment("production", "INACTIVE", "SUCCESS", "IN_PROGRESS"),
+            deployment("staging", "FAILURE", "IN_PROGRESS"),
+            deployment("preview", "IN_PROGRESS"),
+          ],
+        },
+      }),
+    ).toEqual([{ environment: "production", deployedAt: "2026-12-31T08:00:00Z" }]);
+    expect(decode(null)).toEqual([]);
   });
 });
 

@@ -43,7 +43,10 @@ import {
   dedupeChecks,
   rollupCheckStatuses,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
+import type {
+  ProviderChangeRequestSummary,
+  ProviderDeployment,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
@@ -51,6 +54,7 @@ import type {
   PullRequestCommitRollup,
   PullRequestSummaryFieldsBase,
   PullRequestSummaryWithStacksRepositoryPullRequestPullRequest as LinkedPullRequest,
+  PullRequestDeploymentsRepositoryPullRequestPullRequest as DeployedPullRequest,
   PullRequestWatchFingerprintRepositoryPullRequestPullRequest as WatchedPullRequest,
 } from "./pullRequestBatches.graphql.ts";
 import {
@@ -1290,6 +1294,20 @@ export function toPullRequestWatchFingerprint(
       pr.reviewThreads.totalCount,
     ].join(" "),
   };
+}
+
+/** The first success in each environment, since a commit can be deployed there again. */
+export function toPullRequestDeployments(
+  pr: DeployedPullRequest,
+): ReadonlyArray<ProviderDeployment> {
+  const deployedAt = new Map<string, string>();
+  for (const { environment, statuses } of nodesOf(pr.mergeCommit?.deployments)) {
+    const success = nodesOf(statuses).find(({ state }) => state === "SUCCESS");
+    if (environment !== null && success !== undefined) {
+      deployedAt.set(environment, success.createdAt);
+    }
+  }
+  return Array.from(deployedAt, ([environment, at]) => ({ environment, deployedAt: at }));
 }
 
 export interface GitHubPullRequestCore extends GitHubPullRequestDetail {

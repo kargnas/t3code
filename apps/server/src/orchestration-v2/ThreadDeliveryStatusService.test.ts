@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import type * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -28,6 +29,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TextGenerationError } from "@t3tools/contracts/git";
+import { PullRequestOperationError } from "@t3tools/contracts/pullRequest";
 
 const projectId = ProjectId.make("project:delivery-status");
 const modelSelection = {
@@ -47,6 +49,7 @@ function makeHarness(
   options: {
     readonly classify?: TextGeneration.TextGeneration["Service"]["classifyThreadDeliveryStatus"];
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly deployments?: PullRequestService.PullRequestService["Service"]["deployments"];
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -62,6 +65,13 @@ function makeHarness(
       textGeneration: { classifyThreadDeliveryStatus },
       ...(options.settings ? { settings: options.settings } : {}),
     },
+  ).pipe(
+    Layer.provide(
+      Layer.succeed(
+        ThreadDeliveryStatus.MergedPullRequestDeployments,
+        options.deployments ?? (() => Effect.succeed([])),
+      ),
+    ),
   );
   const createdAt = "2026-06-20T00:00:00.000Z";
   const layerProject = Layer.effectDiscard(
@@ -598,6 +608,71 @@ describe("ThreadDeliveryStatusService", () => {
       }).pipe(Effect.provide(harness.layer));
     },
   );
+
+  it.effect("tells the classifier where merged PRs were deployed, and goes on without it", () => {
+    const harness = makeHarness({
+      deployments: ({ number }) =>
+        number === 1
+          ? Effect.succeed([{ environment: "production", deployedAt: "2026-06-20T00:09:00.000Z" }])
+          : Effect.fail(
+              new PullRequestOperationError({ operation: "deployments", detail: "Forbidden" }),
+            ),
+    });
+    return Effect.gen(function* () {
+      const deliveryStatus = yield* ThreadDeliveryStatus.ThreadDeliveryStatusService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const threadId = yield* createThread("thread:delivery-status-deployed");
+      yield* recordExchange({
+        threadId,
+        runId: RunId.make("run:deployed-1"),
+        ordinal: 1,
+        user: "Open PRs",
+        assistant: "Opened PR #1, PR #2 and PR #3.",
+      });
+      for (const [number, state] of [
+        [1, "merged"],
+        [2, "merged"],
+        [3, "open"],
+      ] as const) {
+        const key = { threadId, host: "github.com", repository: "acme/app", number };
+        yield* threads.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make(`link:deployed:${number}`),
+          ...key,
+          url: `https://github.com/acme/app/pull/${number}`,
+          source: "created",
+        });
+        yield* threads.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make(`sync:deployed:${number}`),
+          ...key,
+          snapshot: {
+            state,
+            title: `PR ${number}`,
+            headBranch: `feat/${number}`,
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: "2026-06-20T00:05:00.000Z",
+            syncedAt: "2026-06-20T00:05:05.000Z",
+          },
+          stack: null,
+        });
+      }
+
+      yield* deliveryStatus.refresh(threadId);
+
+      assert.deepStrictEqual(
+        harness.classifyThreadDeliveryStatus.mock.calls[0]?.[0].linkedPullRequests?.map(
+          ({ number, deployments }) => [number, deployments],
+        ),
+        [
+          [1, [{ environment: "production", deployedAt: "2026-06-20T00:09:00.000Z" }]],
+          [2, undefined],
+          [3, undefined],
+        ],
+      );
+    }).pipe(Effect.provide(harness.layer));
+  });
 
   it.effect(
     "waits for an in-flight classification and re-runs once if PR state changed meanwhile, and serializes concurrent PR calls",
