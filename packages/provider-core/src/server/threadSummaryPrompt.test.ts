@@ -10,6 +10,7 @@ const promptFor = (messages: ReadonlyArray<ThreadSummaryMessage>) =>
     title: "Login",
     latestTurn: "completed",
     messages,
+    language: null,
     linkedPullRequests: [],
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-test" },
   }).prompt;
