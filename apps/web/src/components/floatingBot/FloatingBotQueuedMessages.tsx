@@ -102,7 +102,10 @@ function QueuedMessages({
       optimisticMessages={[]}
       editingRunId={edit.editingRunId}
       isSavingEdit={edit.isSaving}
-      editBlockedReason={queuedRunEditBlockedReason(edit, m)}
+      editBlockedReason={queuedRunEditBlockedReason(
+        { openQuestionCount: edit.openQuestionCount, otherEditOpen: edit.isEditing },
+        m,
+      )}
       onEditQueuedRun={(request) => {
         edit.beginEdit(request);
         onFocusComposer();

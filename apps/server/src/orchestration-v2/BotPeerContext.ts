@@ -16,7 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { compactedBotSession, isScheduledFreshRun } from "./contextBoundary.ts";
-import { isSlashCommandMessage, quoteSlashCommands } from "./ContextHandoffDelivery.ts";
+import { isSlashCommandMessage, quoteStoredText } from "./ContextHandoffDelivery.ts";
 import { isBotCarryOverHandoff, textWithContextSources } from "./ContextHandoffService.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
@@ -94,7 +94,7 @@ export function formatBotPeerRows(threadId: ThreadId, unseen: ReadonlyArray<Peer
     } else if (full.length > left) {
       text = `…${full.slice(-left).toWellFormed()}`;
     }
-    const line = JSON.stringify([who, quoteSlashCommands(text)]);
+    const line = JSON.stringify([who, quoteStoredText(text)]);
     lines.push(line);
     left -= line.length;
     if (isAutomatic) automaticLeft -= line.length;
@@ -104,7 +104,7 @@ export function formatBotPeerRows(threadId: ThreadId, unseen: ReadonlyArray<Peer
   return [
     INTRO,
     ...(summary
-      ? ["Summary of your session there, up to its last compaction:", quoteSlashCommands(summary)]
+      ? ["Summary of your session there, up to its last compaction:", quoteStoredText(summary)]
       : []),
     ...(hasJointHandoff
       ? [

@@ -20,6 +20,7 @@ import {
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  withLiteralBareMarkers,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
@@ -805,6 +806,7 @@ function AutomationMessageRow({
             <div
               ref={revealRef}
               hidden={!expanded}
+              aria-keyshortcuts={ctx.findActive ? undefined : "Space Shift+Space"}
               className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
               data-thread-find-text="true"
             >
@@ -1363,6 +1365,7 @@ function UserTimelineRow({
               ref={folded ? revealFoldRef : undefined}
               hidden={folded && !expanded}
               dir={markdownProseDirection(resolvedContext.text)}
+              aria-keyshortcuts={folded && !ctx.findActive ? "Space Shift+Space" : undefined}
               className={cn(
                 folded && "px-3 pb-3",
                 folded && !ctx.findActive && "max-h-96 overflow-auto",
@@ -1727,7 +1730,7 @@ export const UserMessageBody = memo(function UserMessageBody(props: {
   };
   return (
     <ChatMarkdown
-      text={text}
+      text={withLiteralBareMarkers(text)}
       cwd={props.markdownCwd}
       threadRef={props.threadRef}
       skills={props.skills}

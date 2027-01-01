@@ -10,6 +10,10 @@ import {
   resolveBotAgentText,
   type BotTarget,
 } from "@t3tools/client-runtime/state/bot";
+import {
+  deriveThreadTurnSubagents,
+  resolveSubagentPillSegment,
+} from "@t3tools/client-runtime/state/bot-agents";
 import { deriveBotSyncPresentation } from "@t3tools/client-runtime/state/bot-sync";
 import type { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
 import {
@@ -37,10 +41,6 @@ import {
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import {
-  deriveThreadTurnSubagents,
-  resolveSubagentPillSegment,
-} from "@t3tools/client-runtime/state/thread-subagents";
 import { threadSupportsProviderHandoff } from "@t3tools/client-runtime/state/thread-workflows";
 
 import {

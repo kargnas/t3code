@@ -101,6 +101,8 @@
   "ccebb91c05069165": "Nie udało się zaimportować udostępnionej treści.",
   "d4e09351930b6f94": ["'", ["name"], "' jest pusty lub nie udało się go odczytać."],
   "6a83bbe00d8ace94": ["Pominięto '", ["name"], "', ponieważ ten serwer nie obsługuje plików."],
+  "eab743bce3abce63": "Nie zapisano szkicu",
+  "51fb5f1190876502": "Pamięć może być pełna. Skopiuj tekst, zanim zamkniesz T3 Code.",
   "24d9cbd49d4a3685": "Połączenie zerwało się, zanim to się zakończyło.",
   "78d84dfb70888176": "Żądanie środowiska nie powiodło się.",
   "f5367df81d216e89": "Żądanie nie powiodło się. Spróbuj ponownie.",
@@ -1433,6 +1435,7 @@
   "8ccd49089de176a5": "Nie udało się wczytać listy",
   "2dfb700529bc5ad4": "Dodaj",
   "df0efc81cb7bcfa1": ["Wersja ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
   "8970e5abf453eb43": "Aplikacja desktopowa na tym komputerze zamknie się i uruchomi ponownie, aby się zaktualizować.",
   "8333c0f3842c63a9": "Uruchamia T3 Code ponownie. Działające wątki mogą zostać przerwane.",
@@ -1783,7 +1786,6 @@
   "c3634a39f8c033a6": "Cofnij zgodę",
   "fffe0c4762768026": "Resetuj wszystkie",
   "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
-  "bb45f1f3e73b1a88": "Mieszane",
   "35aeafc51ae40ad1": "Domyślna gałąź",
   "5dd232f61ab522d2": "Automatycznie pulluj",
   "0412f6f83f185579": "Klony",
@@ -2524,10 +2526,6 @@
   "6b6c65f2ed1d5b86": "Poproś agenta o zbadanie repo, uruchomienie polecenia lub kontynuowanie aktywnego wątku.",
   "f3867dc4375508d8": "Czaty boczne",
   "45c215da3febd92d": "Usuń czat boczny",
-  "d55efae9ee5bd87e": "Podsumowanie",
-  "88e6c6311b672305": "Tworzenie podsumowania…",
-  "18ddecacf155f154": "Nie masz nic do zrobienia",
-  "3771c583fb913b80": "Twoja kolej",
   "4cf9f622f256004d": "Brak folderu roboczego",
   "16b4c53c12aac779": "Wybierz folder",
   "82bae19370780d87": "Sprawdź ponownie",
@@ -3123,6 +3121,8 @@
   "6b5c7ae770d1cd1c": ["Nie udało się dodać: ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code używa nazwy ", ["name"], " dla samego dostawcy. Wybierz inną dla tego konta."],
   "964bf1f1730cb384": [["provider"], " nie jest zainstalowany"],
+  "3ec291a05872d6fc": "Wstrzymuj alerty na telefonie, gdy jesteś przy komputerze",
+  "cfeaffbcbdad649a": "Zakończona tura czeka do dwóch minut, a przeczytanie jej wcześniej anuluje alert. Zatwierdzenia, pytania i niepowodzenia alarmują od razu.",
   "a4656c0da1840e7b": ["Używanie ", ["names"], " wymaga ", ["providerName"], " ", ["version"], " lub nowszego, ale beczka Homebrew claude-code ma tylko ", ["latestVersion"], ". Przejdź na beczkę claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -3170,6 +3170,7 @@
     ]
   ],
   "fdd298e5952bda51": "Odpowiedz na pytanie, aby edytować wiadomości w kolejce",
+  "b13c63b71d95f74c": "Zapisz lub anuluj bieżącą edycję, aby edytować inną wiadomość",
   "84207cfdd492fd97": "Kontekst, bez kodu",
   "ea21c65daf87e2cb": "Podaj nazwę tego widoku.",
   "e904762129dd1de6": ["Użyj co najwyżej ", ["max"], " znaków."],
@@ -4475,8 +4476,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "few": [["live"], " z ", ["total"], " agentów pracuje"], "many": [["live"], " z ", ["total"], " agentów pracuje"], "one": [["live"], " z ", ["total"], " agenta pracuje"], "other": [["live"], " z ", ["total"], " agentów pracuje"] }]],
-  "fdef871fce25764a": [["count", "plural", { "few": [["count"], " agenty gotowe"], "many": [["count"], " agentów gotowych"], "one": [["count"], " agent gotowy"], "other": [["count"], " agentów gotowych"] }]],
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy uległa zmianie. Spróbuj wczytać ją ponownie.",
@@ -6501,8 +6500,6 @@
     { "i": 1, "v": "v" },
     { "t": "Text", "i": 2, "c": [" ", "z ", { "i": 3, "v": "v" }] }
   ],
-  "a7a7048a518bd4f4": "Brak wątków rozpoczętych przez Ciebie",
-  "16c1594fa68c82f5": "Wątki uruchomione przez agentów są ukryte.",
   "da26d922c7e1895b": ["Wymuś zatrzymanie ", ["name"]],
   "c4664e872a13bbbb": "Filtruj wątki według środowiska",
   "52df2c66071357de": "Filtruj wątki według projektu",
@@ -8547,7 +8544,6 @@
   "984d1a8ef47aef2a": "Brak pasujących modeli.",
   "0bbd6d5274c50a2d": ["Pokaż wszystkie modele (", ["count"], ")"],
   "344b046f45cf423f": "Zwijaj aktualizacje w tle",
-  "4bbbaafe1ee73673": "Ukryj ponownie",
   "602dbc9e83d974ac": "Model niestandardowy",
   "7949e3e9b0d3ddc1": "Generator tekstu",
   "b7ed9428405781b8": "Źródło użycia",
@@ -9222,6 +9218,13 @@
   "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
   "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
   "3bc863e1b606f92e": "Wklej JSON",
+  "bb45f1f3e73b1a88": "Mieszane",
+  "d55efae9ee5bd87e": "Podsumowanie",
+  "88e6c6311b672305": "Tworzenie podsumowania…",
+  "18ddecacf155f154": "Nie masz nic do zrobienia",
+  "3771c583fb913b80": "Twoja kolej",
+  "a7a7048a518bd4f4": "Brak wątków rozpoczętych przez Ciebie",
+  "16c1594fa68c82f5": "Wątki uruchomione przez agentów są ukryte.",
   "051d9b0b32fc49f3": "Powiadomienia o ukończeniu wyciszone",
   "cf899e6fcaf1f87b": "Włącz powiadomienia o ukończeniu",
   "7c8c7f9b4af42b84": "Wycisz powiadomienia o ukończeniu",
@@ -9603,5 +9606,7 @@
   "4fc83d1c1f8d08dc": "Folder domyślny",
   "a146667c98003bd7": "Folder, w którym pracuje bot. Zostaw puste, aby użyć folderu domyślnego.",
   "037392339fe1d1d1": [["summary"], ": ", ["message"], ", ", ["count"], " razy z rzędu"],
-  "85f4633df91c9002": "Tylko wiadomości"
+  "85f4633df91c9002": "Tylko wiadomości",
+  "435de8cfdaf4f8f6": [["total", "plural", { "few": [["live"], " z ", ["total"], " agentów pracuje"], "many": [["live"], " z ", ["total"], " agentów pracuje"], "one": [["live"], " z ", ["total"], " agenta pracuje"], "other": [["live"], " z ", ["total"], " agentów pracuje"] }]],
+  "fdef871fce25764a": [["count", "plural", { "few": [["count"], " agenty gotowe"], "many": [["count"], " agentów gotowych"], "one": [["count"], " agent gotowy"], "other": [["count"], " agentów gotowych"] }]]
 }

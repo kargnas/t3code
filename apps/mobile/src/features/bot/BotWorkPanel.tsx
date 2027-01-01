@@ -15,6 +15,8 @@ import {
 } from "@t3tools/client-runtime/state/bot";
 import {
   deriveBotWorkAgents,
+  deriveThreadTurnSubagents,
+  resolveSubagentPillSegment,
   type BotWorkAgent as Agent,
 } from "@t3tools/client-runtime/state/bot-agents";
 import {
@@ -81,7 +83,6 @@ import {
   resolveThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
-  resolveSubagentPillSegment,
   subagentThreadTarget,
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
@@ -156,11 +157,7 @@ import { setThreadCompletionsMuted } from "../home/useThreadListActions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotDeviceTimestampPartsFormatter, WorkingDots } from "../threads/BotFeedBubbles";
 import { ComposerContextWindowMeter } from "../threads/ComposerContextWindowMeter";
-import {
-  useSubagentElapsed,
-  useThreadHasSubagents,
-  useThreadTurnSubagents,
-} from "../threads/ThreadAgentsSheet";
+import { useSubagentElapsed, useThreadHasSubagents } from "../threads/ThreadAgentsSheet";
 import { ThreadDeliveryStatusBar } from "../threads/ThreadDeliveryStatusBar";
 import { useThreadQueuedCount } from "../threads/ThreadQueueControl";
 import type { ExistingThreadSettingsRouteParams } from "../threads/ThreadSettingsSheet";
@@ -3028,7 +3025,13 @@ function BotLiveStatusSection(props: {
       ? null
       : anyRunStop;
   const hasSubagents = useThreadHasSubagents(botRef);
-  const turnSubagents = useThreadTurnSubagents(botRef);
+  const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
+  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(botRef));
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(botRef));
+  const turnSubagents =
+    subagentsSource === null
+      ? null
+      : deriveThreadTurnSubagents(subagentsSource, { shells: descendantShells, excludedChildIds });
   const agentsSegment = hasSubagents ? resolveSubagentPillSegment(turnSubagents, messages) : null;
   const queuedCount = useThreadQueuedCount(botRef);
   const tasks = botShell?.pendingBackgroundTasks ?? [];

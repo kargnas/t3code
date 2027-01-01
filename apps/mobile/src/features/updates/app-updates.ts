@@ -92,7 +92,7 @@ let appUpdateCheckInFlight: AppUpdateCheckInFlight | undefined;
 let offeredForkApkVersion: string | undefined;
 
 /** Expo's development launcher reports updates as enabled even though its OTA APIs reject. */
-export function isAppUpdateCheckAvailable(client: Pick<AppUpdateClient, "isEnabled"> = Updates) {
+function isAppUpdateCheckAvailable(client: Pick<AppUpdateClient, "isEnabled"> = Updates) {
   return (
     (client.isEnabled || usesForkApkUpdates(client)) && !(typeof __DEV__ !== "undefined" && __DEV__)
   );

@@ -303,6 +303,7 @@ export function HomeRouteScreen() {
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
         projectFilterOptions={projectFilterOptions}
+        projectScopes={projectScopes}
         projectSortOrder={listOptions.projectSortOrder}
         searchActive={searchActive}
         searchQuery={searchQuery}

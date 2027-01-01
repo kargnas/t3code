@@ -2,7 +2,12 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { scopeThreadRef } from "../environment/index.ts";
-import { deriveBotWorkAgents, orderBotQuestionsForTimeline } from "./botAgents.ts";
+import {
+  deriveBotWorkAgents,
+  deriveThreadTurnSubagents,
+  orderBotQuestionsForTimeline,
+  resolveSubagentPillSegment,
+} from "./botAgents.ts";
 import { botQuestionsByMessage, parseBotQuestionGroups, type BotQuestion } from "./botWork.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
@@ -16,6 +21,7 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { BotPeerWorkSnapshot } from "@t3tools/contracts/botSync";
 import type {
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
@@ -399,5 +405,58 @@ describe("orderBotQuestionsForTimeline", () => {
       "a-question",
       "b-question",
     ]);
+  });
+});
+
+describe("resolveSubagentPillSegment", () => {
+  const run = (ordinal: number, status: "running" | "completed") =>
+    ({
+      id: RunId.make(`run-${ordinal}`),
+      status,
+      ordinal,
+      startedAt: utc("2026-06-20T00:00:00.000Z"),
+    }) as unknown as OrchestrationV2Run;
+  const subagent = (id: string, status: OrchestrationV2Subagent["status"]) =>
+    ({
+      id: NodeId.make(id),
+      runId: RunId.make("run-1"),
+      childThreadId: ThreadId.make(`child-${id}`),
+      status,
+      startedAt: utc("2026-06-20T00:00:00.000Z"),
+      updatedAt: utc("2026-06-20T00:00:01.000Z"),
+    }) as unknown as OrchestrationV2Subagent;
+  const label = (input: Parameters<typeof deriveThreadTurnSubagents>[0]) =>
+    resolveSubagentPillSegment(deriveThreadTurnSubagents(input))?.label;
+
+  it("counts the running agents of a turn, then the finished ones until a later turn starts", () => {
+    const finished = [subagent("a", "completed"), subagent("b", "failed")];
+
+    expect(
+      label({
+        runs: [run(1, "running")],
+        subagents: [subagent("a", "running"), subagent("b", "completed")],
+      }),
+    ).toBe("1/2");
+    expect(label({ runs: [run(1, "completed")], subagents: finished })).toBe("2 done");
+    expect(
+      label({ runs: [run(1, "completed"), run(2, "completed")], subagents: finished }),
+    ).toBeUndefined();
+  });
+
+  it("leaves out a child thread that was archived", () => {
+    const archived = subagent("archived", "completed");
+    const projection = {
+      runs: [run(1, "completed")],
+      subagents: [archived, subagent("kept", "completed")],
+    };
+
+    expect(
+      resolveSubagentPillSegment(
+        deriveThreadTurnSubagents(projection, {
+          shells: [],
+          excludedChildIds: new Set([archived.childThreadId!]),
+        }),
+      )?.label,
+    ).toBe("1 done");
   });
 });

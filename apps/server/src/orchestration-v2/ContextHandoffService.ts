@@ -53,7 +53,7 @@ import type {
   ProjectionStoreV2Shape,
   ProviderSwitchHistoryItem,
 } from "./ProjectionStore.ts";
-import { quoteSlashCommands } from "./ContextHandoffDelivery.ts";
+import { quoteStoredText } from "./ContextHandoffDelivery.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -468,7 +468,7 @@ function makeBotCarryOver(input: {
 }): string {
   const target = `environmentId:"${input.threadId.slice(BOT_THREAD_ID_PREFIX.length)}",threadId:"${input.threadId}"`;
   const { from, to } = input.coveredRunOrdinals;
-  return quoteSlashCommands(
+  return quoteStoredText(
     [
       "[T3 Code: this session continues a long-running personal assistant conversation. The previous session's context was compacted, so T3 Code replaced it with this session and carries it over below.]",
       ...(input.summary?.trim()
