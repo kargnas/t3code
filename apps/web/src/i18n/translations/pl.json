@@ -4088,6 +4088,7 @@
   "4b615738deb70c94": "Zaktualizuj wszystkie",
   "fcd997c4fbc229c5": "Polecenie aktualizacji skopiowane",
   "8b21f11b7c0996f8": "Polecenie ponownego uruchomienia skopiowane",
+  "30de44853065c8ac": ["Uruchom `", ["command"], "` na ", ["serverLabel"], ". Polecenie zastąpi tam oryginalny T3 Code tym forkiem i ponownie uruchomi usługę w tle."],
   "9aebed060b7e8b35": ["Uruchom `", ["command"], "` na ", ["serverLabel"], ", a następnie uruchom ponownie t3 z Twoimi zwykłymi opcjami."],
   "966bdcf0e0beaf09": ["Zatrzymaj t3 na ", ["serverLabel"], ", a następnie uruchom ponownie z `", ["command"], "` używając tego samego podpolecenia i opcji. To nie aktualizuje zainstalowanego polecenia t3."],
   "bb3c0629dd10fa7b": "Nie udało się skopiować polecenia aktualizacji",

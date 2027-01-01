@@ -137,7 +137,7 @@ export function collectServerUpdateTargets(
     const reason = serverUpdateSkipReason(machine, targetVersion, resolve);
     const selfUpdate = resolveServerSelfUpdateCapability(config);
     if (config === null || selfUpdate === null || reason !== null) {
-      skip(reason ?? resolve(msg("not connected")));
+      skip(reason ?? resolve(msg("needs a manual update")));
       continue;
     }
     const serverChannel = cliReleaseChannelOf(config.environment.serverVersion);

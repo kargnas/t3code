@@ -3779,6 +3779,7 @@
   "4b615738deb70c94": "Alle aktualisieren",
   "fcd997c4fbc229c5": "Update-Befehl kopiert",
   "8b21f11b7c0996f8": "Neustart-Befehl kopiert",
+  "30de44853065c8ac": ["Führe `", ["command"], "` auf ", ["serverLabel"], " aus. Der Befehl ersetzt dort das originale T3 Code durch diesen Fork und startet den Hintergrunddienst neu."],
   "9aebed060b7e8b35": ["Führe `", ["command"], "` auf ", ["serverLabel"], " aus und starte t3 dann mit deinen üblichen Optionen neu."],
   "966bdcf0e0beaf09": ["Stoppe t3 auf ", ["serverLabel"], " und starte es dann mit `", ["command"], "` und demselben Unterbefehl und denselben Optionen neu. Ein installierter t3-Befehl wird dadurch nicht aktualisiert."],
   "bb3c0629dd10fa7b": "Update-Befehl konnte nicht kopiert werden",

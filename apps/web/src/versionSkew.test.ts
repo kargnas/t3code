@@ -1,8 +1,14 @@
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
 vi.mock("./branding", () => branding);
-import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
+import {
+  manualServerUpdateCommand,
+  moveToForkCommand,
+  resolveServerSelfUpdateCapability,
+  resolveVersionMismatch,
+} from "./versionSkew";
 
 const MISMATCH_HINT =
   "Version mismatch. Try syncing the client and server to the same T3 Code version.";
@@ -30,6 +36,25 @@ describe("versionSkew", () => {
       }),
     ).toBe("'/opt/maria'\\''s bin/t3' update --base-dir '/data/t3 home' 0.0.45");
   });
+
+  it("asks a Linux server to update itself only when it follows this fork's releases", () => {
+    const selfUpdateOf = (os: string, capabilities: object) =>
+      resolveServerSelfUpdateCapability({
+        environment: { platform: { os, arch: "x64" }, capabilities },
+      } as unknown as ServerConfig);
+    const service = { serverSelfUpdate: "boot-service" };
+
+    expect(selfUpdateOf("linux", { ...service, cliReleaseRepository: "kargnas/t3code" })).toBe(
+      "boot-service",
+    );
+    expect(selfUpdateOf("linux", service)).toBeNull();
+    expect(selfUpdateOf("linux", { serverSelfUpdate: "desktop-managed" })).toBe("desktop-managed");
+    expect(selfUpdateOf("darwin", service)).toBe("boot-service");
+    expect(moveToForkCommand("0.0.45-nightly.20270101.9002")).toBe(
+      'curl -fsSL https://raw.githubusercontent.com/kargnas/t3code/main/scripts/install.sh | T3CODE_VERSION=0.0.45-nightly.20270101.9002 sh && "$HOME/.local/bin/t3" update 0.0.45-nightly.20270101.9002 --yes',
+    );
+  });
+
   beforeEach(() => {
     branding.APP_VERSION = "0.0.34";
   });

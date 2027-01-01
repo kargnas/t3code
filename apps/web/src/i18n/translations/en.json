@@ -3135,6 +3135,7 @@
   "4b615738deb70c94": "Update all",
   "fcd997c4fbc229c5": "Update command copied",
   "8b21f11b7c0996f8": "Relaunch command copied",
+  "30de44853065c8ac": ["Run `", ["command"], "` on ", ["serverLabel"], ". It replaces the original T3 Code there with this fork and restarts the background service."],
   "9aebed060b7e8b35": ["Run `", ["command"], "` on ", ["serverLabel"], ", then restart t3 with your usual options."],
   "966bdcf0e0beaf09": ["Stop t3 on ", ["serverLabel"], ", then relaunch with `", ["command"], "` using the same subcommand and options. This does not update an installed t3 command."],
   "bb3c0629dd10fa7b": "Could not copy update command",
