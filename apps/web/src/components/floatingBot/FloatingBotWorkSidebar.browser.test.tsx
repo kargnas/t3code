@@ -1023,9 +1023,10 @@ it("opens the links of a question without answering it", async () => {
   await expectNothingPicked();
 
   await userEvent.click(screen.getByText(/사용$/));
+  const question = screen.getByRole("button", { name: /^#1/ });
+  await userEvent.click(question);
   const answer = screen.getByText("Answer: 초안 사용");
   await expect.element(answer).toBeVisible();
-  const question = screen.getByRole("button", { name: /^#1/ });
   await userEvent.click(answer.getByRole("link", { name: "초안" }));
   expect(opened.slice(2)).toEqual(["https://example.com/draft"]);
   await expect.element(question).toHaveAttribute("aria-expanded", "false");
@@ -1155,7 +1156,6 @@ it("takes a question off the list after asking, without a message, and brings it
   const typed = screen.getByRole("textbox", { name: "Your own answer" });
   const question = screen.getByRole("button", { name: /^#1/ });
   await userEvent.click(picked);
-  await userEvent.click(question);
   await userEvent.fill(typed, "680px");
 
   const dialog = page.getByRole("alertdialog", { name: "Ignore question #1?" });
@@ -1199,7 +1199,7 @@ it("takes a question off the list after asking, without a message, and brings it
   expect(fixture.editQueuedRunSpy).not.toHaveBeenCalled();
 });
 
-it("folds each question the user decided on, and hands no stray press to the one that slides under it", async () => {
+it("keeps an answered question open until it is sent, and hands no stray press to what slides under a fold", async () => {
   const questions = ["Which day?", "Which hour?", "Which room?"].map((text, index) => ({
     ...SAMPLE_QUESTIONS[0]!,
     id: index + 1,
@@ -1236,55 +1236,65 @@ it("folds each question the user decided on, and hands no stray press to the one
       .getByRole("listitem")
       .filter({ hasText: `#${id}` })
       .getByRole("textbox");
-  const expectFolded = async (id: number, answer: string) => {
+  const expectFolded = async (id: number, outcome: string) => {
     await expect.element(question(id)).toHaveAttribute("aria-expanded", "false");
-    await expect.element(question(id)).toHaveAccessibleDescription(`Answer: ${answer}`);
+    await expect.element(question(id)).toHaveAccessibleDescription(outcome);
   };
 
-  const pressedAt = option("third of 1").element().getBoundingClientRect();
-  await userEvent.dblClick(option("third of 1"));
-  await expectFolded(1, "third of 1");
-  await expect.element(question(1)).toHaveFocus();
-  const underPointer = document.elementFromPoint(
-    pressedAt.x + pressedAt.width / 2,
-    pressedAt.y + pressedAt.height / 2,
-  );
-  expect(underPointer?.closest("label")?.textContent).toMatch(/ of 2$/);
-  expect(
-    screen.getByRole("radiogroup", { name: /^#2/ }).getByRole("radio", { checked: true }).query(),
-  ).toBeNull();
+  const third = option("third of 1");
+  const pressedAt = third.element().getBoundingClientRect();
+  await userEvent.dblClick(third);
+  await expect.element(third).toBeChecked();
+  await expect.element(question(1)).toHaveAttribute("aria-expanded", "true");
+  expect(third.element().getBoundingClientRect()).toEqual(pressedAt);
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(option("second of 1")).toBeChecked();
+  await userEvent.click(option("first of 1"));
 
-  const typed = ownAnswer(2);
-  await userEvent.type(typed, "at noon");
-  typed
-    .element()
-    .dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
-    );
-  await expect.element(typed).toHaveFocus();
-  expect(question(2).query()).toBeNull();
-  await userEvent.keyboard("{Enter}");
-  await expectFolded(2, "at noon");
-  await expect.element(question(2)).toHaveFocus();
+  await userEvent.type(ownAnswer(2), "at noon{Enter}");
+  await userEvent.click(screen.getByText("Waiting for your answer"));
+  await expect.element(ownAnswer(2)).toHaveValue("at noon");
+  await expect.element(question(2)).toHaveAttribute("aria-expanded", "true");
+  await expect.element(option("first of 1")).toBeChecked();
+  expect(question(3).query()).toBeNull();
 
   await userEvent.click(screen.getByText(/Which day\?/));
-  await expect.element(option("third of 1")).toBeChecked();
-  await userEvent.click(option("first of 1"));
-  await expectFolded(1, "first of 1");
+  await expectFolded(1, "Answer: first of 1");
+  await expect.element(ownAnswer(2)).toBeVisible();
+  await userEvent.click(question(1));
+  await expect.element(option("first of 1")).toBeChecked();
 
-  option("first of 3").element().focus();
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(option("second of 3")).toBeChecked();
+  const later = screen
+    .getByRole("listitem")
+    .filter({ hasText: "#2" })
+    .getByRole("button", { name: "Answer later" });
+  await userEvent.dblClick(later);
+  await expectFolded(2, "Left out of the next send");
+  await expect.element(question(2)).toHaveFocus();
   expect(question(3).query()).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Send 3 answers" }));
-  await expect.element(screen.getByText("Sent “second of 3”", { exact: false })).toBeVisible();
-  await expect.element(question(3)).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(question(2));
+  await userEvent.click(screen.getByRole("button", { name: "Put back" }));
+  await expect.element(ownAnswer(2)).toHaveValue("at noon");
+
+  fixture.startTurnSpy.mockReturnValueOnce(Effect.fail("offline") as never);
+  const send = screen.getByRole("button", { name: "Send 2 answers" });
+  await userEvent.click(send);
+  await expect.element(screen.getByText("offline")).toBeVisible();
+  await expect.element(option("first of 1")).toBeChecked();
+  await expect.element(ownAnswer(2)).toHaveValue("at noon");
+
+  send.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expectFolded(1, "Sent “first of 1”, waiting for the bot to record it");
+  await expectFolded(2, "Sent “at noon”, waiting for the bot to record it");
+  await expect.element(option("first of 3")).toBeVisible();
+  const text = formatBotQuestionAnswers([
+    { question: questions[0]!, answer: "first of 1" },
+    { question: questions[1]!, answer: "at noon" },
+  ]);
   expect(fixture.startTurnSpy.mock.calls.map(([, { input }]) => input.message.text)).toEqual([
-    formatBotQuestionAnswers([
-      { question: questions[0]!, answer: "first of 1" },
-      { question: questions[1]!, answer: "at noon" },
-      { question: questions[2]!, answer: "second of 3" },
-    ]),
+    text,
+    text,
   ]);
 });
 

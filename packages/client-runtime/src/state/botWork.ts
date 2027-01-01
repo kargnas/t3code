@@ -1064,8 +1064,6 @@ export interface BotQuestionDraft {
   readonly choice?: string;
   /** The owner's own answer, which wins over any option while it has text. */
   readonly custom?: string;
-  /** The owner is done with the choice or the text. Neither a key typed nor an arrow key means so. */
-  readonly decided?: boolean;
   /** Left out of the next send. */
   readonly skipped?: boolean;
   /** A sent answer, or null for a decline or an ignore, until the bot records it. */
@@ -1149,10 +1147,7 @@ function pendingBotQuestionDrafts(drafts: BotQuestionDrafts, pending: ReadonlyAr
   return new Map([...drafts].filter(([key]) => keys.has(key)));
 }
 
-/**
- * Changes one question's draft, and drops the drafts of questions that are no longer open. One left
- * without an answer is not decided any more, or the next key typed would fold it.
- */
+/** Changes one question's draft, and drops the drafts of questions that are no longer open. */
 export function withBotQuestionDraft(
   drafts: BotQuestionDrafts,
   pending: ReadonlyArray<BotQuestion>,
@@ -1160,12 +1155,9 @@ export function withBotQuestionDraft(
   change: BotQuestionDraft,
 ): BotQuestionDrafts {
   const key = botQuestionKey(question);
-  const { decided, ...draft } = changedBotQuestionDraft(drafts.get(key), change);
-  const answer = botQuestionAnswer(question, { ...draft, skipped: false });
-  const isDecided = decided === true && answer !== null;
   return pendingBotQuestionDrafts(drafts, pending).set(
     key,
-    isDecided ? { ...draft, decided } : draft,
+    changedBotQuestionDraft(drafts.get(key), change),
   );
 }
 
@@ -1219,7 +1211,7 @@ export type BotQuestionOutcome =
   | { readonly kind: "cancelled"; readonly reason: string | null }
   | { readonly kind: "later" | "declined" | "ignored" };
 
-/** Null while the owner still has to decide on the question or is typing an answer to it. */
+/** Null while the question has no answer yet and the owner has not set it aside. */
 export function botQuestionOutcome(
   question: BotQuestion,
   draft: BotQuestionDraft | undefined,
@@ -1234,8 +1226,19 @@ export function botQuestionOutcome(
   if (draft?.sent === null) return { kind: isIgnoredDraft(draft) ? "ignored" : "declined" };
   if (draft?.sent !== undefined) return { kind: "sent", answer: draft.sent };
   if (draft?.skipped) return { kind: "later" };
-  const answer = draft?.decided ? botQuestionAnswer(question, draft) : null;
+  const answer = botQuestionAnswer(question, draft);
   return answer === null ? null : { kind: "picked", answer };
+}
+
+/**
+ * A question stays open until its answer is sent or the owner sets it aside. `toggledAs` is the
+ * outcome it had when the owner folded or opened it against that.
+ */
+export function isBotQuestionOpen(
+  outcome: BotQuestionOutcome | null,
+  toggledAs: BotQuestionOutcome["kind"] | null,
+) {
+  return outcome === null || (outcome.kind === "picked") !== (toggledAs === outcome.kind);
 }
 
 /** A decline reaches the bot in a message, and an ignore in none. */

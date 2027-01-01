@@ -6,7 +6,6 @@ import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
   botListRevision,
-  botQuestionAnswer,
   botQuestionAnswers,
   botQuestionAnswersSendingAtom,
   botQuestionDraftsAtom,
@@ -21,6 +20,7 @@ import {
   botSentQuestionDraftsAtom,
   botTodoFileRevisionAtom,
   droppedBotAnswerKeys,
+  isBotQuestionOpen,
   sendBotQuestionAnswers,
   withBotQuestionDraft,
   withoutBotAnswersSent,
@@ -344,9 +344,19 @@ function QuestionCard(props: {
   const keepInPlace = use(KeepBotQuestionInPlaceContext);
   const [animates, setAnimates] = useState(true);
   const layout = animates ? CARD_LAYOUT : undefined;
+  const cardRef = useRef<ViewInstance>(null);
+  const send = () => {
+    pressMovedRows();
+    if (cardRef.current !== null) setAnimates(keepInPlace(cardRef.current, false));
+    void answers.send();
+  };
 
   return (
-    <Animated.View layout={layout} className="mb-4 rounded-[20px] border border-border bg-card-alt">
+    <Animated.View
+      ref={cardRef}
+      layout={layout}
+      className="mb-4 rounded-[20px] border border-border bg-card-alt"
+    >
       {questions.map((question, index) => (
         <Animated.View
           key={botQuestionKey(question)}
@@ -369,7 +379,7 @@ function QuestionCard(props: {
               {answers.failure}
             </Text>
           )}
-          <SendBotAnswersButton answers={answers} />
+          <SendBotAnswersButton answers={answers} send={send} />
         </Animated.View>
       )}
       {links.preview}
@@ -419,8 +429,12 @@ export function BotQuestionsInTimeline(props: {
   return <BotQuestionsUnderRowContext value={render}>{props.children}</BotQuestionsUnderRowContext>;
 }
 
-export function SendBotAnswersButton(props: { readonly answers: BotQuestionAnswers }) {
+export function SendBotAnswersButton(props: {
+  readonly answers: BotQuestionAnswers;
+  readonly send?: () => void;
+}) {
   const { answers } = props;
+  const send = () => void (props.send ?? answers.send)();
   const gt = useGT();
   const count = useAtomValue(
     botQuestionDraftsAtom(answers.environmentId),
@@ -436,7 +450,6 @@ export function SendBotAnswersButton(props: { readonly answers: BotQuestionAnswe
             other: part`Send ${{ count }} answers`,
           },
         )}`;
-  const send = () => void answers.send();
   return answers.sendingHere ? (
     <Button tone="primary" fullWidth loading label={label} onPress={send} />
   ) : (
@@ -493,25 +506,19 @@ function QuestionOption(props: {
   );
 }
 
-let typedInto: TextInputInstance | null = null;
-const setTypedInto = (input: TextInputInstance | null) => {
-  typedInto = input;
-};
-
 /** Apart from its row, so that a typed key draws only the input again and none of the options. */
 function OwnAnswerInput(props: {
   readonly question: BotQuestion;
   readonly answers: BotQuestionAnswers;
-  readonly onDecide: () => void;
 }) {
   const { question, answers } = props;
   const gt = useGT();
-  const registry = useContext(RegistryContext);
   const inputRef = useRef<TextInputInstance>(null);
-  const edited = useRef(false);
   const key = botQuestionKey(question);
-  const draftsAtom = botQuestionDraftsAtom(answers.environmentId);
-  const custom = useAtomValue(draftsAtom, (drafts) => drafts.get(key)?.custom ?? "");
+  const custom = useAtomValue(
+    botQuestionDraftsAtom(answers.environmentId),
+    (drafts) => drafts.get(key)?.custom ?? "",
+  );
   return (
     <AppTextInput
       ref={inputRef}
@@ -521,19 +528,8 @@ function OwnAnswerInput(props: {
       accessibilityLabel={gt`Your own answer`}
       onFocus={() => {
         if (focusedByRepeatedPress()) inputRef.current?.blur();
-        else setTypedInto(inputRef.current);
       }}
-      onChangeText={(text) => {
-        edited.current = true;
-        answers.editDraft(question, { custom: text });
-      }}
-      // Also called when the question is skipped, sent or closed, with nothing left to decide then.
-      onBlur={() => {
-        setTypedInto(null);
-        const answer = botQuestionAnswer(question, registry.get(draftsAtom).get(key));
-        if (edited.current && answer !== null) props.onDecide();
-        edited.current = false;
-      }}
+      onChangeText={(text) => answers.editDraft(question, { custom: text })}
     />
   );
 }
@@ -555,10 +551,11 @@ export function BotQuestionRow(props: {
     drafts.get(key),
   );
   const outcome = botQuestionOutcome(question, draft);
-  const [openedAs, setOpenedAs] = useState<BotQuestionOutcome["kind"] | null>(null);
+  const [toggledAs, setToggledAs] = useState<BotQuestionOutcome["kind"] | null>(null);
   const kind = outcome?.kind ?? "open";
-  const open = outcome === null || openedAs === outcome.kind;
+  const open = isBotQuestionOpen(outcome, toggledAs);
   const editable = kind === "open" || kind === "picked";
+  const answering = open && editable;
   const struck = kind === "declined" || kind === "ignored" || kind === "cancelled";
   const plainText = botQuestionPlainText(
     useBotQuestionTextParts(question.text, links.environmentId),
@@ -573,23 +570,32 @@ export function BotQuestionRow(props: {
   };
   const toggle = () => {
     move(!open);
-    setOpenedAs(open || outcome === null ? null : outcome.kind);
+    setToggledAs(outcome === null || toggledAs === outcome.kind ? null : outcome.kind);
   };
-  const decide = (change: BotQuestionDraft) => {
-    typedInto?.blur();
-    move(false);
-    setOpenedAs(null);
-    answers.editDraft(question, change);
+  const settle = (opens: boolean) => {
+    move(opens);
+    setToggledAs(null);
   };
-  const stayOpen = () => {
-    move(true);
-    setOpenedAs(draft?.decided ? "picked" : null);
-  };
+
+  const toggleButton =
+    outcome === null ? null : (
+      <QuestionIconButton
+        icon={open ? "chevron.down" : "chevron.right"}
+        label={`#${key} ${plainText}`}
+        expanded={open}
+        onPress={toggle}
+        className={answering ? "-mx-5" : undefined}
+      />
+    );
 
   return (
     <View ref={rowRef} className="flex-row gap-3 py-3">
-      <View className="h-5 justify-center">
-        <SymbolView name={icon} size={16} tintColorClassName={tint} />
+      <View className="w-4 items-center">
+        <View className="h-5 justify-center">
+          <SymbolView name={icon} size={16} tintColorClassName={tint} />
+        </View>
+        {/* Beside the question, it would make the text wrap anew and move the options on a pick. */}
+        {answering ? toggleButton : null}
       </View>
       <View className="min-w-0 flex-1 gap-2">
         <View className="flex-row items-start gap-2">
@@ -607,7 +613,7 @@ export function BotQuestionRow(props: {
               folded={!open}
               className={cn(
                 "text-sm",
-                outcome === null ? "text-foreground" : "text-foreground-muted",
+                answering ? "text-foreground" : "text-foreground-muted",
                 struck && "line-through",
               )}
               prefix={
@@ -618,7 +624,7 @@ export function BotQuestionRow(props: {
                 </Text>
               }
             />
-            {outcome === null ? null : (
+            {outcome === null || answering ? null : (
               <View className="flex-row items-start justify-between gap-2">
                 <BotQuestionText
                   text={botQuestionOutcomeText(outcome, messages)}
@@ -650,14 +656,7 @@ export function BotQuestionRow(props: {
               onPress={() => answers.ignore(question, () => move(false))}
             />
           ) : null}
-          {outcome === null ? null : (
-            <QuestionIconButton
-              icon={open ? "chevron.down" : "chevron.right"}
-              label={`#${key} ${plainText}`}
-              expanded={open}
-              onPress={toggle}
-            />
-          )}
+          {answering ? null : toggleButton}
         </View>
         {props.messageLink?.missing ? <MessageMissing /> : null}
         {!open || question.reason === null ? null : (
@@ -686,16 +685,12 @@ export function BotQuestionRow(props: {
                     selected={option === picked}
                     separated={index > 0}
                     disabled={disabled}
-                    onPress={() => decide({ choice: option, custom: "", decided: true })}
+                    onPress={() => answers.editDraft(question, { choice: option, custom: "" })}
                   />
                 ))}
               </View>
             ) : null}
-            <OwnAnswerInput
-              question={question}
-              answers={answers}
-              onDecide={() => decide({ decided: true })}
-            />
+            <OwnAnswerInput question={question} answers={answers} />
             <View className="flex-row flex-wrap items-center justify-end gap-y-1">
               <Text textRole="label" className="mr-auto tabular-nums text-foreground-muted">
                 <RelativeTime timestamp={question.askedAt} />
@@ -705,7 +700,10 @@ export function BotQuestionRow(props: {
                 label={gt`Answer later`}
                 accessibilityHint={gt`Keeps the question open and leaves it out of the next send.`}
                 disabled={disabled}
-                onPress={() => decide({ skipped: true })}
+                onPress={() => {
+                  settle(false);
+                  answers.editDraft(question, { skipped: true });
+                }}
               />
               <RowButton
                 tone="text"
@@ -714,7 +712,7 @@ export function BotQuestionRow(props: {
                 accessibilityHint={gt`Declines what the bot suggests and closes the question.`}
                 disabled={disabled}
                 onPress={() => {
-                  move(false);
+                  settle(false);
                   void answers.decline(question);
                 }}
               />
@@ -746,7 +744,7 @@ export function BotQuestionRow(props: {
                 label={gt`Answer again`}
                 disabled={disabled}
                 onPress={() => {
-                  stayOpen();
+                  settle(true);
                   answers.unlock([key]);
                 }}
               />
@@ -757,7 +755,7 @@ export function BotQuestionRow(props: {
                 label={gt`Put back`}
                 disabled={disabled}
                 onPress={() => {
-                  stayOpen();
+                  settle(true);
                   answers.editDraft(question, { skipped: false });
                 }}
               />
@@ -819,6 +817,7 @@ function QuestionIconButton(props: {
   readonly expanded?: boolean;
   readonly disabled?: boolean;
   readonly onPress: () => void;
+  readonly className?: string;
 }) {
   return (
     <Pressable
@@ -828,7 +827,10 @@ function QuestionIconButton(props: {
       accessibilityState={{ expanded: props.expanded }}
       disabled={props.disabled}
       onPress={props.onPress}
-      className="-my-4.5 -mr-3 size-14 items-center justify-center rounded-full active:opacity-60 disabled:opacity-50"
+      className={cn(
+        "-my-4.5 -mr-3 size-14 items-center justify-center rounded-full active:opacity-60 disabled:opacity-50",
+        props.className,
+      )}
     >
       <SymbolView name={props.icon} size={16} tintColorClassName="accent-icon-muted" />
     </Pressable>

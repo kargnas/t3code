@@ -63,6 +63,7 @@ import {
   formatBotQuestionAnswers,
   groupBotAgentsByRepository,
   hasOpenBotTodoRegroup,
+  isBotQuestionOpen,
   isBotDeletedTodosMessage,
   isBotLaunchedThread,
   isBotRemoteDelegatedThread,
@@ -1555,39 +1556,32 @@ describe("botQuestionOutcome", () => {
     return outcome === null ? null : botQuestionOutcomeText(outcome, mSource);
   };
 
-  it("leaves a question open until the owner is done with its answer", () => {
+  it("tells an answer that waits for the send from one sent or left out", () => {
     expect(botQuestionOutcome(asked, undefined)).toBeNull();
-    expect(outcomeOf({ custom: "at no" })).toBeNull();
-    expect(outcomeOf({ choice: "night" })).toBeNull();
-    expect(outcomeOf({ custom: "  ", decided: true })).toBeNull();
-    expect(outcomeOf({ choice: "night", custom: "at noon ", decided: true })).toBe(
-      "Answer: at noon",
-    );
-    expect(outcomeOf({ choice: "night", decided: true, skipped: true })).toBe(
-      "Left out of the next send",
-    );
-    expect(outcomeOf({ choice: "night", decided: true, sent: "night" })).toBe(
+    expect(outcomeOf({ custom: "  " })).toBeNull();
+    expect(outcomeOf({ choice: "night", custom: "at noon " })).toBe("Answer: at noon");
+    expect(outcomeOf({ choice: "night", skipped: true })).toBe("Left out of the next send");
+    expect(outcomeOf({ choice: "night", sent: "night" })).toBe(
       "Sent “night”, waiting for the bot to record it",
     );
   });
 
-  it("stays decided through Answer later and Put back, but not without an answer", () => {
-    const cleared = withBotQuestionDraft(
-      new Map([["1", { custom: "at noon", decided: true }]]),
-      [asked],
-      asked,
-      { custom: "" },
-    );
-    const typedAgain = withBotQuestionDraft(cleared, [asked], asked, { custom: "a" });
-    expect(botQuestionOutcome(asked, typedAgain.get("1"))).toBeNull();
-    const picked = new Map([["1", { choice: "night", decided: true }]]);
-    const later = withBotQuestionDraft(picked, [asked], asked, { skipped: true });
-    const putBack = withBotQuestionDraft(later, [asked], asked, { skipped: false });
-    expect(botQuestionOutcome(asked, later.get("1"))).toEqual({ kind: "later" });
-    expect(botQuestionOutcome(asked, putBack.get("1"))).toEqual({
-      kind: "picked",
-      answer: "night",
-    });
+  it("keeps a question open until it is sent or set aside, unless the owner folds it", () => {
+    const isOpen = (
+      draft: BotQuestionDraft | undefined,
+      toggledAs: Parameters<typeof isBotQuestionOpen>[1] = null,
+    ) => isBotQuestionOpen(botQuestionOutcome(asked, draft), toggledAs);
+    const picked = { choice: "night" };
+    const sent = { ...picked, sent: "night" };
+    expect(isOpen(undefined)).toBe(true);
+    expect(isOpen(picked)).toBe(true);
+    expect(isOpen({ custom: "a" })).toBe(true);
+    expect(isOpen({ ...picked, skipped: true })).toBe(false);
+    expect(isOpen(sent)).toBe(false);
+    expect(isOpen({ sent: null })).toBe(false);
+    expect(isOpen(picked, "picked")).toBe(false);
+    expect(isOpen(sent, "picked")).toBe(false);
+    expect(isOpen(sent, "sent")).toBe(true);
   });
 
   it("tells a recorded decline or ignore from other cancellations", () => {
