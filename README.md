@@ -59,6 +59,8 @@ curl -fsSL https://raw.githubusercontent.com/kargnas/t3code/main/scripts/install
 
 Start it with `t3 serve`, or run `t3 up --lan` to keep it running in the background and [connect your other devices](./docs/user/remote-access.md#pair-over-a-lan-or-private-network) over your network or Tailscale. This fork’s builds do not include T3 Connect. `t3 update` moves the server to this fork’s newest nightly. While it runs in the background, you can also update it from the app.
 
+A server installed from the original project finds only that project’s releases, so the app’s update button cannot bring it to this fork. Move it once: back up `~/.t3/userdata`, run the install command above, then `~/.local/bin/t3 update --yes`. Its threads, settings and paired devices stay, and the button works from then on.
+
 ## More in this fork
 
 - **Thread list** — Switch between **Projects** and **No project** without losing your place. One button shows or hides the threads agents started, with its own setting on each side. On web and desktop, archive a settled thread from its row, or several at once from the right-click menu. [Mute one thread’s completion notifications](./docs/user/thread-sidebar.md#find-and-organize-work) from its menu on any device; approvals, questions and failures still reach you.

@@ -37,6 +37,7 @@ function machine(
         capabilities: {
           repositoryIdentity: true,
           ...(selfUpdate ? { serverSelfUpdate: selfUpdate } : {}),
+          ...(selfUpdate === "boot-service" ? { cliReleaseRepository: "kargnas/t3code" } : {}),
           ...(selfUpdate === "desktop-managed"
             ? { desktopAppUpdate: true, desktopAppChannelSwitch: true }
             : {}),
@@ -61,6 +62,20 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
       environment: {
         ...base.serverConfig!.environment,
         capabilities: { repositoryIdentity: true, serverSelfUpdate: "desktop-managed" },
+      },
+    },
+  };
+}
+
+// A Linux server installed from the original project, whose releases lack this fork's versions.
+function onOriginalBuild(base: UpdateEverythingMachine): UpdateEverythingMachine {
+  return {
+    ...base,
+    serverConfig: {
+      ...base.serverConfig!,
+      environment: {
+        ...base.serverConfig!.environment,
+        capabilities: { repositoryIdentity: true, serverSelfUpdate: "boot-service" },
       },
     },
   };
@@ -143,6 +158,7 @@ describe("collectServerUpdateTargets", () => {
         machine("current", "0.0.50", "boot-service"),
         machine("current-offline", "0.0.50", "boot-service", { connected: false }),
         machine("manual", "0.0.40", undefined),
+        onOriginalBuild(machine("original-build", "0.0.40", "boot-service")),
         withoutDesktopControl(machine("wsl-backend", "0.0.40", "desktop-managed")),
         refusing(machine("refused", "0.0.40", "boot-service"), "0.0.50", "0.0.51"),
         refusing(machine("refused-other-release", "0.0.40", "boot-service"), "0.0.49"),
@@ -162,6 +178,7 @@ describe("collectServerUpdateTargets", () => {
       ["no-scope", "no permission"],
       ["busy", "already updating"],
       ["manual", "needs a manual update"],
+      ["original-build", "needs a manual update"],
       ["wsl-backend", "update T3 Code on that machine"],
       ["refused", "old launcher"],
     ]);

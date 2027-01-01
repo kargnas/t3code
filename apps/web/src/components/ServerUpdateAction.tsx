@@ -40,7 +40,11 @@ import { useServerConfigs } from "~/state/entities";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
-import { manualServerUpdateCommand } from "~/versionSkew";
+import {
+  manualServerUpdateCommand,
+  moveToForkCommand,
+  runsOriginalLinuxBuild,
+} from "~/versionSkew";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -341,8 +345,9 @@ export function ServerUpdateAction({
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
   const update = useServerUpdate();
+  const movesToFork = runsOriginalLinuxBuild(serverConfig);
   const updatesInstall =
-    installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
+    movesToFork || installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
   const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
     target: updatesInstall
       ? {
@@ -359,9 +364,11 @@ export function ServerUpdateAction({
       toastManager.add({
         type: "success",
         title: updatesInstall ? gt`Update command copied` : gt`Relaunch command copied`,
-        description: updatesInstall
-          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
-          : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
+        description: movesToFork
+          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}. It replaces the original T3 Code there with this fork and restarts the background service.`
+          : updatesInstall
+            ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
+            : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
       });
     },
     onError: (error) => {
@@ -440,7 +447,11 @@ export function ServerUpdateAction({
   }
 
   const manualCommand =
-    selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
+    selfUpdate !== null
+      ? null
+      : movesToFork
+        ? moveToForkCommand(targetVersion)
+        : manualServerUpdateCommand(targetVersion, installation);
   const actionLabel =
     manualCommand !== null
       ? updatesInstall

@@ -14,7 +14,11 @@ import {
   startDesktopUpdateLaunchNotice,
 } from "./updateEverythingRun";
 
-function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string) {
+function relaunchWhileRestarting(
+  environmentId: EnvironmentId,
+  updateId?: string,
+  failures: ReadonlyArray<string> = [],
+) {
   const now = 1_800_000_000_000;
   vi.useFakeTimers({ now });
   const store = new Map([
@@ -25,7 +29,7 @@ function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string
         localVersion: null,
         updatedServers: 0,
         updatedProviders: 0,
-        failures: [],
+        failures,
         handedOff: [
           {
             environmentId,
@@ -124,6 +128,35 @@ describe("startDesktopUpdateLaunchNotice", () => {
       );
     } finally {
       release();
+      stop();
+    }
+  });
+
+  it("stops calling a server restarting once it is back on the new version", async () => {
+    const environmentId = EnvironmentId.make("back-machine");
+    const configAt = (serverVersion: string) =>
+      ({ environment: { serverVersion } }) as unknown as ServerConfig;
+    const configAtom = Atom.make(configAt("9.9.8"));
+    using _config = vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(configAtom);
+    const shown = new Map<string, unknown>();
+    const add = toastManager.add;
+    using _add = vi.spyOn(toastManager, "add").mockImplementation((toast) => {
+      const id = add(toast);
+      shown.set(id, toast.data?.copyText);
+      return id;
+    });
+    using _update = vi.spyOn(toastManager, "update").mockImplementation((id, toast) => {
+      if (typeof toast !== "function") shown.set(id, toast.data?.copyText);
+    });
+    const stop = relaunchWhileRestarting(environmentId, undefined, ["worker: HTTP 404"]);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect([...shown.values()]).toEqual(["worker: HTTP 404\nSlow is still restarting."]);
+
+      appAtomRegistry.set(configAtom, configAt("9.9.9"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect([...shown.values()][0]).toBe("worker: HTTP 404");
+    } finally {
       stop();
     }
   });

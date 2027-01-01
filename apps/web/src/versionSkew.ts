@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { cliInstallScriptUrl } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
@@ -89,9 +90,23 @@ export function resolveServerConfigVersionMismatch(
   return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
 }
 
+/** Such a server looks for every release in the original project, which has none of this fork's. */
+export function runsOriginalLinuxBuild(
+  serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean {
+  if (!serverConfig) return false;
+  const { platform, capabilities } = serverConfig.environment;
+  return (
+    platform.os === "linux" &&
+    capabilities.serverSelfUpdate !== "desktop-managed" &&
+    capabilities.cliReleaseRepository === undefined
+  );
+}
+
 export function resolveServerSelfUpdateCapability(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
 ): ServerSelfUpdateCapability | null {
+  if (runsOriginalLinuxBuild(serverConfig)) return null;
   return serverConfig?.environment.capabilities.serverSelfUpdate ?? null;
 }
 
@@ -99,6 +114,10 @@ export function supportsDesktopAppUpdate(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
 ): boolean {
   return serverConfig?.environment.capabilities.desktopAppUpdate === true;
+}
+
+export function moveToForkCommand(targetVersion: string): string {
+  return `curl -fsSL ${cliInstallScriptUrl("linux")} | T3CODE_VERSION=${targetVersion} sh && "$HOME/.local/bin/t3" update ${targetVersion} --yes`;
 }
 
 export function manualServerUpdateCommand(

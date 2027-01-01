@@ -3611,6 +3611,7 @@
   "4b615738deb70c94": "Actualizar todo",
   "fcd997c4fbc229c5": "Comando de actualización copiado",
   "8b21f11b7c0996f8": "Comando de reinicio copiado",
+  "30de44853065c8ac": ["Ejecuta `", ["command"], "` en ", ["serverLabel"], ". Sustituye allí el T3 Code original por este fork y reinicia el servicio en segundo plano."],
   "9aebed060b7e8b35": ["Ejecuta `", ["command"], "` en ", ["serverLabel"], " y reinicia t3 con tus opciones habituales."],
   "966bdcf0e0beaf09": ["Detén t3 en ", ["serverLabel"], " y vuelve a iniciarlo con `", ["command"], "` usando el mismo subcomando y las mismas opciones. Esto no actualiza un comando t3 instalado."],
   "bb3c0629dd10fa7b": "No se pudo copiar el comando de actualización",
