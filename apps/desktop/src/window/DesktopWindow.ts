@@ -203,7 +203,7 @@ export class DesktopWindow extends Context.Service<
     readonly handleBackendNotReady: Effect.Effect<void>;
     readonly flushMainWindowBounds: Effect.Effect<void>;
     readonly prepareCaptureReveal: Effect.Effect<void>;
-    /** Brings forward the window a capture goes to: the working thread pop-out, or the main window. */
+    /** Brings forward the window a capture goes to: the working pop-out, or the main window. */
     readonly activateForCapture: Effect.Effect<void, DesktopWindowError>;
     readonly dispatchMenuAction: (
       action: string,
@@ -219,7 +219,7 @@ export class DesktopWindow extends Context.Service<
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
-    /** The thread pop-out the user last worked in, unless that was the main window. */
+    /** The thread pop-out or floating bot the user last worked in, unless that was the main window. */
     readonly workingThreadPopout: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly allowFloatingBot: (name: string) => Effect.Effect<void>;
     readonly showFloatingBot: Effect.Effect<FloatingBotNativeGlassKind>;
@@ -1670,6 +1670,9 @@ export const make = Effect.gen(function* () {
             popout.focus();
           }
         });
+        popout.on("focus", () => {
+          workingPopout = floatingBotDock;
+        });
         popout.on("blur", () => {
           if (
             floatingBotGesture !== null &&
@@ -2511,6 +2514,18 @@ export const make = Effect.gen(function* () {
     runFork(dispatchRendererEvent(SYSTEM_RESUME_CHANNEL, undefined, { reveal: false }));
   });
 
+  const revealWorkingPopout = (popout: Electron.BrowserWindow) =>
+    popout === floatingBotDock
+      ? // The page unfolds a stashed panel before it shows it.
+        dispatchRendererEvent(
+          BOT_SHORTCUT_CHANNEL,
+          "floating-elsewhere" satisfies BotShortcutTarget,
+          {
+            reveal: false,
+          },
+        )
+      : electronWindow.reveal(popout);
+
   const activate = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return;
     const existingWindow = yield* currentMainWindow;
@@ -2551,7 +2566,7 @@ export const make = Effect.gen(function* () {
     activate,
     activateForCapture: Effect.gen(function* () {
       const popout = yield* workingThreadPopout;
-      yield* Option.isSome(popout) ? electronWindow.reveal(popout.value) : activate;
+      yield* Option.isSome(popout) ? revealWorkingPopout(popout.value) : activate;
     }).pipe(Effect.withSpan("desktop.window.activateForCapture")),
     createMainIfBackendReady,
     showConnectingSplash,
@@ -2581,7 +2596,7 @@ export const make = Effect.gen(function* () {
       yield* dispatchRendererEvent(SNAP_SHOT_EVENT_CHANNEL, event, {
         reveal: started && Option.isNone(popout),
       });
-      if (Option.isSome(popout)) yield* electronWindow.reveal(popout.value);
+      if (Option.isSome(popout)) yield* revealWorkingPopout(popout.value);
     }),
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
@@ -2666,6 +2681,7 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(main) && !main.value.isDestroyed()) {
           holdBackgroundThrottlingOff(main.value.webContents, "floating-bot", false);
         }
+        if (workingPopout === floatingBotDock) workingPopout = null;
         const panel = floatingBotWindow;
         if (panel && !panel.isDestroyed()) {
           panel.webContents.setIgnoreMenuShortcuts(false);

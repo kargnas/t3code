@@ -37,7 +37,10 @@ export const useThreadPopoutStore = create<{
    * a pop-out must leave that URL alone.
    */
   readonly citations: Readonly<Record<string, ThreadPopoutCitation>>;
-  /** The pop-out the user last worked in, by thread key; null when that is the main window. */
+  /**
+   * The pop-out the user last worked in, by thread key; null when that is the main window. The
+   * floating bot's windows set a key of their own, which names no pop-out.
+   */
   readonly workingKey: string | null;
 }>(() => ({ popouts: [], citations: {}, workingKey: null }));
 
@@ -80,7 +83,7 @@ export function workingThreadPopout(): ThreadPopout | undefined {
 }
 
 let watchingMainWindowFocus = false;
-function watchMainWindowFocus(): void {
+export function watchMainWindowFocus(): void {
   if (watchingMainWindowFocus) return;
   watchingMainWindowFocus = true;
   window.addEventListener("focus", () => useThreadPopoutStore.setState({ workingKey: null }));

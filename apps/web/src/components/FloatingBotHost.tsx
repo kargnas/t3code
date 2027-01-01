@@ -69,6 +69,7 @@ import {
 } from "../hooks/usePrebuiltPanel";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
+import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { isEditableFocused } from "../lib/editableFocus";
 import {
   botToggleAcceleratorFromKeybindings,
@@ -2031,6 +2032,12 @@ function FloatingBotAirFloatShell({
     giveDockKeys();
     ownerWindow.setTimeout(() => editorRef.current?.focusAtEnd(), 0);
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
+  useEffect(
+    () => subscribeSnapShotComposerFocus(ownerWindow, focusComposerAtEnd),
+    [ownerWindow, focusComposerAtEnd],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the blob previews of the messages sent from this panel when it goes away
   useEffect(

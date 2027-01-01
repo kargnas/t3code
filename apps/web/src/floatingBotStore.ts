@@ -13,6 +13,8 @@ import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 import {
   setFocusedFloatingWindow,
   trackInputWindow,
+  useThreadPopoutStore,
+  watchMainWindowFocus,
   type FloatingWindow,
 } from "./threadPopoutStore";
 import {
@@ -193,6 +195,15 @@ export function focusedFloatingBotWindow(): FloatingBotLayer | undefined {
   );
 }
 setFocusedFloatingWindow(focusedFloatingBotWindow);
+
+const FLOATING_BOT_WORKING_KEY = "floating-bot";
+
+export function workingFloatingBot(): FloatingBotSurface | undefined {
+  const { open, surface } = useFloatingBotStore.getState();
+  const working = useThreadPopoutStore.getState().workingKey === FLOATING_BOT_WORKING_KEY;
+  return open && working ? (surface ?? undefined) : undefined;
+}
+
 window.desktopBridge?.onFloatingBotHeadroom?.((headroom) => {
   floatingBotHeadroom = headroom;
   const surface = useFloatingBotStore.getState().surface;
@@ -306,6 +317,10 @@ async function openFloatingBotLayer(name: string): Promise<FloatingBotLayer | nu
   child.document.close();
   makeNodesWithMainDocument(child.document);
   trackInputWindow(child);
+  watchMainWindowFocus();
+  child.addEventListener("focus", () =>
+    useThreadPopoutStore.setState({ workingKey: FLOATING_BOT_WORKING_KEY }),
+  );
   const { setBreakpointWidths, stopMirroringStyles } = mirrorFloatingBotStyles(child.document);
   const closed = new Promise<"closed">((resolve) => {
     child.addEventListener("pagehide", () => resolve("closed"), { once: true });

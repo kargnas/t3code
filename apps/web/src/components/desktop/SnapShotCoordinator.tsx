@@ -55,6 +55,11 @@ import {
   countQuestionRequestAttachments,
   openQuestionAttachmentDraft,
 } from "../../questionAttachments";
+import { isBotPaneOpen } from "../../botPane";
+import { workingFloatingBot } from "../../floatingBotStore";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { botTargetAtom } from "../../state/bot";
 import { useThreadPopoutStore, workingThreadPopout } from "../../threadPopoutStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
@@ -65,6 +70,22 @@ type CaptureFailure = "missing-project" | "delivery";
 function isSameCaptureTarget(a: CaptureTarget, b: CaptureTarget): boolean {
   if (typeof a === "string" || typeof b === "string") return a === b;
   return a.environmentId === b.environmentId && a.threadId === b.threadId;
+}
+
+function isWorkingInBotPane(): boolean {
+  return isBotPaneOpen() && !workingFloatingBot() && !workingThreadPopout();
+}
+
+function workingBotThread(): ScopedThreadRef | null {
+  return workingFloatingBot() || isWorkingInBotPane() ? appAtomRegistry.get(botTargetAtom) : null;
+}
+
+function focusWorkingComposer(): void {
+  if (isWorkingInBotPane()) {
+    requestWorkspaceFocus({ area: "composer" });
+    return;
+  }
+  dispatchSnapShotComposerFocus((workingFloatingBot() ?? workingThreadPopout())?.window ?? window);
 }
 
 function resolveExistingSnapShotTarget(
@@ -264,7 +285,7 @@ async function deliverSnapShotAddition(
     await afterNextPaint();
   }
   await bridge.acknowledgeSnapShot(capture.id);
-  dispatchSnapShotComposerFocus();
+  focusWorkingComposer();
 }
 
 function useSnapShotCaptureState() {
@@ -482,7 +503,9 @@ function Active({
         case "requested": {
           // Read now: bringing the main window forward makes it the window last worked in.
           const current =
-            workingThreadPopout()?.threadRef ?? readSettledTarget(readLastRouteTarget());
+            workingBotThread() ??
+            workingThreadPopout()?.threadRef ??
+            readSettledTarget(readLastRouteTarget());
           const target = current ? resolveExistingSnapShotTarget(current, routeThreadRef) : null;
           // Creating a new draft would navigate the renderer before a self-capture finishes.
           if (target) {
@@ -505,7 +528,13 @@ function Active({
             (target) =>
               target && resolveSnapShotAttachmentTarget(questionPinsRef.current, event.id, target),
           );
-          if (animateCaptures && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          // The floating bot has no landing place, and the closed bot pane shows the same draft: the
+          // capture would fly there.
+          if (
+            animateCaptures &&
+            !workingFloatingBot() &&
+            !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ) {
             void beginSnapShotAnimationWhenReady(
               event.id,
               target,
