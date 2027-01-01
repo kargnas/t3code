@@ -3,9 +3,10 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { botThreadId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopBridge,
+  DesktopPendingSnapShot,
   DesktopSnapShotEvent,
   DesktopSnapShotId,
 } from "@t3tools/contracts/ipc";
@@ -14,6 +15,15 @@ import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
+import { closeBotPane, useBotPaneStore } from "../../botPane";
+import {
+  closeFloatingBot,
+  destroyFloatingBotSurface,
+  ensureFloatingBotSurface,
+  useFloatingBotStore,
+} from "../../floatingBotStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { botTargetAtom } from "../../state/bot";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
@@ -408,6 +418,115 @@ describe("snapshot destination ownership", () => {
     expect({ main: imageNames(mainThread), popout: imageNames(poppedOutThread) }).toEqual({
       main: [],
       popout: ["popout.png"],
+    });
+  });
+
+  it("sends a capture to the bot only while its pane or floating window is last worked in", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("bot-project"));
+    const pageThread = scopeThreadRef(environmentId, ThreadId.make("page-thread"));
+    const bot = { environmentId, threadId: botThreadId(environmentId) };
+    const store = useComposerDraftStore.getState();
+    for (const threadRef of [pageThread, bot]) {
+      store.setProjectDraftThreadId(projectRef, DraftId.make(`draft-${threadRef.threadId}`), {
+        threadId: threadRef.threadId,
+      });
+    }
+    const readAtom = appAtomRegistry.get.bind(appAtomRegistry);
+    vi.spyOn(appAtomRegistry, "get").mockImplementation((atom) =>
+      atom === (botTargetAtom as unknown) ? (bot as never) : readAtom(atom),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: pageThread });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: projectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread: async () => null,
+      routeDraftId: null,
+      routeThreadRef: pageThread,
+    });
+    let pending: Array<DesktopPendingSnapShot> = [];
+    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+    using _bridge = stubGlobal("desktopBridge", {
+      allowFloatingBot: async () => undefined,
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        receive = listener;
+        return () => undefined;
+      },
+      listPendingSnapShots: async () => pending,
+      readSnapShot: async () => ({
+        ...pending[0]!,
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+      }),
+      acknowledgeSnapShot: async () => {
+        pending = [];
+      },
+    });
+    vi.spyOn(window, "open").mockImplementation(() => {
+      const frame = document.body.appendChild(document.createElement("iframe"));
+      return frame.contentWindow;
+    });
+    using _floating = {
+      [Symbol.dispose]: () => {
+        destroyFloatingBotSurface();
+        closeBotPane();
+        useThreadPopoutStore.setState({ workingKey: null });
+        for (const frame of document.querySelectorAll("iframe")) frame.remove();
+      },
+    };
+    const floating = (await ensureFloatingBotSurface())!;
+    await using _screen = await render(createElement(SnapShotCoordinator));
+
+    const capture = async (name: string) => {
+      const id = name as DesktopSnapShotId;
+      await act(async () => receive?.({ type: "requested", id }));
+      await act(async () => {
+        pending = [
+          {
+            id,
+            name,
+            mimeType: "image/png",
+            sizeBytes: 68,
+            source: {
+              kind: "snap-shot",
+              capturedAt: "2026-09-01T00:00:00.000Z",
+              appName: "Editor",
+              windowTitle: "main.ts",
+            },
+          },
+        ];
+        receive?.({ type: "ready", id });
+      });
+      await vi.waitFor(() => expect(pending).toEqual([]));
+    };
+    await capture("page.png");
+    useBotPaneStore.setState({ open: true });
+    await capture("pane.png");
+    closeBotPane();
+    await capture("page-again.png");
+    useFloatingBotStore.setState({ open: true });
+    floating.dock.window.dispatchEvent(new Event("focus"));
+    await capture("floating.png");
+    window.dispatchEvent(new Event("focus"));
+    await capture("main-after-floating.png");
+    floating.window.dispatchEvent(new Event("focus"));
+    closeFloatingBot();
+    await capture("floating-closed.png");
+
+    const imageNames = (threadRef: typeof pageThread) =>
+      store.getComposerDraft(threadRef)?.images.map(({ name }) => name) ?? [];
+    expect({ page: imageNames(pageThread), bot: imageNames(bot) }).toEqual({
+      page: ["page.png", "page-again.png", "main-after-floating.png", "floating-closed.png"],
+      bot: ["pane.png", "floating.png"],
     });
   });
 
