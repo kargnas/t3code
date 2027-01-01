@@ -39,9 +39,8 @@ export class ThreadSummaryService extends Context.Service<
      */
     readonly subscribe: (input: {
       readonly threadId: ThreadId;
-      /** Null for the language the thread itself is in. */
       readonly language: ThreadSummaryLanguage | null;
-      /** False for a client that may only read; it gets a summary someone else already caused. */
+      /** False for a client that may only read; it gets what others caused, in any language. */
       readonly mayGenerate: boolean;
     }) => Stream.Stream<ThreadSummaryState>;
     readonly forget: (threadId: ThreadId) => Effect.Effect<void>;
@@ -242,9 +241,10 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const revision = yield* currentRevision(threadId);
         if (revision === null) return Stream.succeed(NONE);
-        const stored = (yield* readStored(threadId, revision))[storedAs(language)];
-        if (stored) return Stream.succeed(stateOf(stored));
-        if (!mayGenerate) return Stream.succeed(NONE);
+        const stored = yield* readStored(threadId, revision);
+        const summary = stored[storedAs(language)];
+        if (summary) return Stream.succeed(stateOf(summary));
+        if (!mayGenerate) return Stream.succeed(stateOf(Object.values(stored)[0] ?? null));
         const settled = startedCall(threadId, revision, language)
           ? Effect.void
           : Effect.sleep(SETTLE_DELAY);

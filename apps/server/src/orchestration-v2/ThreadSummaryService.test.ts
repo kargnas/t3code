@@ -387,10 +387,11 @@ describe("ThreadSummaryService", () => {
       const restarted = yield* startServer(generate);
       assert.deepStrictEqual(yield* restarted.read({ language: "ko" }), [korean]);
       assert.deepStrictEqual(yield* restarted.read({ language: "en" }), [english]);
+      const readOnly = yield* restarted.read({ language: "fr", mayGenerate: false });
+      assert.strictEqual(readOnly[0]?.type, "ready");
       assert.strictEqual(generate.mock.calls.length, 2);
 
       yield* recordTurn(2, { user: "And now?", replies: ["Works."] });
-      yield* server.stay({ language: "ko" });
       assert.deepStrictEqual(yield* server.read({ language: "en", mayGenerate: false }), [
         { type: "none" },
       ]);
