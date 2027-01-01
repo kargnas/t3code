@@ -688,6 +688,51 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("stores a merge that a settled thread missed before syncUnmerged returns", () =>
+    Effect.gen(function* () {
+      const settled = {
+        settledOverride: "settled",
+        settledAt: DateTime.makeUnsafe("2026-08-21T00:00:00.000Z"),
+      } as const;
+      const missed = makeSyncThread("missed-merge", {
+        ...settled,
+        pullRequests: [makeLink(5, { state: "open" }), makeLink(6, { state: "merged" })],
+      });
+      const done = makeSyncThread("all-merged", {
+        ...settled,
+        pullRequests: [makeLink(7, { state: "merged" })],
+      });
+      const fixture = yield* makeHarness({
+        threads: [missed, done],
+        summary: (input) => Effect.succeed(makeSummary(input, { state: "merged", mergedAt: NOW })),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        yield* reactor.syncUnmerged(done.id);
+        assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
+
+        yield* reactor.syncUnmerged(missed.id);
+
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        assert.deepStrictEqual(
+          (yield* projections.getThread(missed.id)).pullRequests?.map(({ number, snapshot }) => [
+            number,
+            snapshot?.state,
+          ]),
+          [
+            [5, "merged"],
+            [6, "merged"],
+          ],
+        );
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
+          [5],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("does not sweep a link an idle side chat inherited from its settled parent", () =>
     Effect.gen(function* () {
       const parentId = ThreadId.make("parent");

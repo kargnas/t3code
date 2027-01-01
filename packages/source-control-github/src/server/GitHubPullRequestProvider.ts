@@ -607,6 +607,11 @@ export const make = Effect.gen(function* () {
         .getPullRequestWatchFingerprint(input)
         .pipe(Effect.mapError(fail("getChangeRequestWatchFingerprint"))),
 
+    getChangeRequestDeployments: (input) =>
+      cli
+        .getPullRequestDeployments(input)
+        .pipe(Effect.mapError(fail("getChangeRequestDeployments"))),
+
     changeRequestEvents: (input) => cli.pullRequestEvents(input),
 
     getChangeRequestPreview: (input) =>
@@ -969,6 +974,7 @@ export const make = Effect.gen(function* () {
     getChangeRequestStack: inRepository(provider.getChangeRequestStack),
     linkChangeRequestStack: inRepository(provider.linkChangeRequestStack),
     getChangeRequestWatchFingerprint: inRepository(provider.getChangeRequestWatchFingerprint),
+    getChangeRequestDeployments: inRepository(provider.getChangeRequestDeployments),
     getChangeRequestPreview: inRepository(provider.getChangeRequestPreview),
     getChangeRequestChecks: inRepository(provider.getChangeRequestChecks),
     getChangeRequest: inRepository(provider.getChangeRequest),

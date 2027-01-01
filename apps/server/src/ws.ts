@@ -3806,7 +3806,8 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.archiveOlderThreads]: (input) =>
             threadManagement.archiveOlderThreads(input),
           [ORCHESTRATION_V2_WS_METHODS.refreshThreadDeliveryStatus]: (input) =>
-            threadDeliveryStatus.refresh(input.threadId).pipe(
+            pullRequestSync.syncUnmerged(input.threadId).pipe(
+              Effect.andThen(threadDeliveryStatus.refresh(input.threadId)),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationV2RefreshThreadDeliveryStatusError({

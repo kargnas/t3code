@@ -132,6 +132,11 @@ export function formatLinkedPullRequestsSection(
     }
     if (pr.state === "merged" && pr.mergedAt != null) {
       parts.push(`mergedAt: ${pr.mergedAt}${relativeTag(pr.mergedAt, "after latest message")}`);
+      for (const { environment, deployedAt } of pr.deployments ?? []) {
+        parts.push(
+          `deployed to ${JSON.stringify(sanitizeInlineTitle(environment))}: ${deployedAt}${relativeTag(deployedAt, "after latest message")}`,
+        );
+      }
     } else if (pr.state === "closed" && pr.closedAt != null) {
       parts.push(`closedAt: ${pr.closedAt}${relativeTag(pr.closedAt, "after latest message")}`);
     } else if (pr.updatedAt != null) {
@@ -166,6 +171,9 @@ export function normalizeMatchedDeliveryStatusRuleIds(
 export function buildThreadDeliveryStatusPrompt(input: ThreadDeliveryStatusPromptInput) {
   const userMessage = input.userMessage?.trim();
   const hasLinkedPullRequests = (input.linkedPullRequests?.length ?? 0) > 0;
+  const hasDeployments = (input.linkedPullRequests ?? []).some(
+    (pr) => pr.state === "merged" && (pr.deployments?.length ?? 0) > 0,
+  );
   const previousPersistentIds = (input.previousMatchedRuleIds ?? []).filter((id) =>
     input.rules.some((rule) => rule.id === id && rule.persistAcrossTurns),
   );
@@ -183,6 +191,13 @@ export function buildThreadDeliveryStatusPrompt(input: ThreadDeliveryStatusPromp
         "- When a previously closed PR is now open (reopened), treat it as an open PR again rather than closed or finished.",
       ]
     : [];
+  const deploymentInstructions = hasDeployments
+    ? [
+        "- \"deployed to\" on a merged pull request is the host's record that its merge commit was deployed to that environment successfully. It counts as the assistant's confirmation of that deployment, also when the latest message came before it, says the deployment is still pending, or does not mention deployment.",
+        "- When no linked pull request is open, open (draft), or unknown, and the most recently merged pull request was deployed to a production environment (for example production, prod, or live, also as part of a longer name), match rules for deployed/released work as well as rules for merged work, UNLESS the latest message started new undeployed work after that merge, or reports a failure or rollback after that deployment.",
+        "- A deployment to a staging, alpha, preview, or test environment alone is not a production deployment: match rules for deployed/released work from it only if the rule's condition names such an environment.",
+      ]
+    : [];
   const sections = [
     hasLinkedPullRequests
       ? "Classify the current status of a coding thread from its latest message and the current live state of its linked pull requests against the user-configured rules below."
@@ -195,6 +210,7 @@ export function buildThreadDeliveryStatusPrompt(input: ThreadDeliveryStatusPromp
     "- DROP previously matched persistent rules whenever the latest exchange: (1) reverts, undoes, or rolls back the change; (2) modifies code/UI/config or reports new implementation, bug fixes, refactors, commits, branches, or PRs (unless the latest assistant message confirms those NEW changes were also merged/deployed); (3) enters a new pre-delivery or review phase (such as awaiting commit/push/merge or in review); or (4) moves on to a new unrelated task or investigation.",
     "- Mentioning a past merge or deployment only as historical context while working on or reporting newer unmerged/undeployed changes does NOT count as currently merged or deployed.",
     ...pullRequestInstructions,
+    ...deploymentInstructions,
     "- If a rule has persistAcrossTurns: false, judge it strictly from the latest exchange (and live linked PR state when provided) and never carry it over from previous turns.",
     "- Only return ids from the Rules list below. Never invent new ids.",
     "- Do not run tools, inspect files, or check git history; decide strictly from the supplied text.",

@@ -265,6 +265,27 @@ fragment WatchFields on PullRequest {
   }
 }
 
+# A newer deployment turns an older one INACTIVE, so success is read from the status history.
+query PullRequestDeployments($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      mergeCommit {
+        deployments(first: 30, orderBy: { field: CREATED_AT, direction: DESC }) {
+          nodes {
+            environment
+            statuses(first: 10) {
+              nodes {
+                state
+                createdAt
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 # The REST files list omits modes and cannot distinguish binary files from empty ones.
 query DiffFileEntry($owner: String!, $name: String!, $revision: GitObjectID!, $path: String!) {
   repository(owner: $owner, name: $name) {

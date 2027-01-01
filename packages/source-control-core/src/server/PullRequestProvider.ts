@@ -85,6 +85,12 @@ export interface ProviderChangeRequestWatchFingerprint {
   readonly coversDetail?: boolean;
 }
 
+/** An environment the merge commit of a change request was deployed to successfully. */
+export interface ProviderDeployment {
+  readonly environment: string;
+  readonly deployedAt: string;
+}
+
 export interface PullRequestProviderFailure {
   readonly reason: PullRequestProviderError["reason"];
   readonly retryAt?: number | undefined;
@@ -541,6 +547,11 @@ export interface PullRequestProviderApi {
   readonly getChangeRequestWatchFingerprint?: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestProviderError>;
+
+  /** Empty before the merge, and where the repository records no deployments on the host. */
+  readonly getChangeRequestDeployments?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<ReadonlyArray<ProviderDeployment>, PullRequestProviderError>;
 
   /**
    * Emits whenever the host says the change request may have changed, and once on connecting.

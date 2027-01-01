@@ -133,7 +133,7 @@ export const DEFAULT_THREAD_DELIVERY_STATUS_RULES: ReadonlyArray<ThreadDeliveryS
     id: "deployed",
     label: "Deployed",
     condition:
-      "The assistant confirms that the changes or release have been deployed, shipped, published, or released to a target environment (explicitly or via a brief confirmation of a deploy request). False when deployment failed, is pending/in progress, was only built/tested locally, rolled back, or when new undeployed code changes or follow-up work were made after an earlier deployment.",
+      "The merged linked PRs were deployed to production, or the assistant confirms that the changes or release have been deployed, shipped, published, or released to a target environment (explicitly or via a brief confirmation of a deploy request). False when deployment failed, is pending/in progress, was only built/tested locally, rolled back, or when new undeployed code changes or follow-up work were made after an earlier deployment.",
     icon: { kind: "builtin", name: "rocket-solid" },
     tone: "green",
     persistAcrossTurns: true,

@@ -59,6 +59,31 @@ describe("buildThreadDeliveryStatusPrompt", () => {
     expect(prompt).toContain("When all linked pull requests are merged");
   });
 
+  it("names the environments a merged PR was deployed to, and explains them only then", () => {
+    const merged = {
+      repository: "acme/app",
+      number: 10,
+      state: "merged",
+      mergedAt: "2026-12-20T10:15:00.000Z",
+    } as const;
+    const promptFor = (deployments?: typeof deployed) =>
+      buildThreadDeliveryStatusPrompt({
+        assistantMessage: "Opened PR #10 for review.",
+        assistantMessageAt: "2026-12-20T10:00:00.000Z",
+        linkedPullRequests: [{ ...merged, deployments }],
+        rules,
+      }).prompt;
+    const deployed = [
+      { environment: "app / production", deployedAt: "2026-12-20T10:20:00.000Z" },
+      { environment: "staging", deployedAt: "2026-12-20T10:18:00.000Z" },
+    ];
+
+    expect(promptFor(deployed)).toContain(
+      'mergedAt: 2026-12-20T10:15:00.000Z (after latest message) | deployed to "app / production": 2026-12-20T10:20:00.000Z (after latest message) | deployed to "staging": 2026-12-20T10:18:00.000Z (after latest message)',
+    );
+    expect(promptFor()).not.toContain('"deployed to"');
+  });
+
   it("orders open and unsynced PRs ahead of merged ones and notes draft, review, checks, and sync freshness", () => {
     const { prompt } = buildThreadDeliveryStatusPrompt({
       assistantMessage: "Merged PR #10 and started follow-up PR #12.",

@@ -11,17 +11,27 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  threadPullRequestsOf,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import {
-  linkedPullRequestsForClassification,
+  linkedPullRequestForClassification,
   resolvedPullRequestStateSignatureOfLinks,
 } from "./threadDeliveryStatusPullRequests.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type MessageId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   type OrchestrationV2ConversationMessage,
@@ -31,12 +41,25 @@ import {
   threadDeliveryStatusMatchesEqual,
 } from "@t3tools/contracts/threadDeliveryStatus";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 
 type ThreadDeliveryStatusClassificationError =
   | OrchestratorV2Error
   | ProjectStore.ProjectStoreV2Error
   | ServerSettingsError
   | ThreadManagementService.ThreadManagementProviderInstanceDisabledError;
+
+/** Where a merged pull request was deployed. Empty in a graph without source control hosts. */
+export class MergedPullRequestDeployments extends Context.Reference<
+  PullRequestService.PullRequestService["Service"]["deployments"]
+>("t3/orchestration-v2/MergedPullRequestDeployments", {
+  defaultValue: () => () => Effect.succeed([]),
+}) {}
+
+export const layerMergedPullRequestDeployments = Layer.effect(
+  MergedPullRequestDeployments,
+  Effect.map(PullRequestService.PullRequestService, ({ deployments }) => deployments),
+);
 
 export class ThreadDeliveryStatusService extends Context.Service<
   ThreadDeliveryStatusService,
@@ -94,6 +117,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
+  const deploymentsOf = yield* MergedPullRequestDeployments;
   const refreshSlots = yield* Semaphore.make(REFRESH_CONCURRENCY);
   const pullRequestSlots = yield* Semaphore.make(PULL_REQUEST_RECLASSIFY_CONCURRENCY);
   const running = new Map<ThreadId, Deferred.Deferred<void>>();
@@ -114,6 +138,25 @@ const make = Effect.gen(function* () {
       const oldest = lastClassified.keys().next().value;
       if (oldest !== undefined) lastClassified.delete(oldest);
     }
+  };
+
+  const withDeployments = (projectId: ProjectId) => (link: ThreadPullRequestLink) => {
+    const pullRequest = linkedPullRequestForClassification(link);
+    if (pullRequest.state !== "merged") return Effect.succeed(pullRequest);
+    const { host, repository, number } = link;
+    return deploymentsOf({ projectId, host, repository, number }).pipe(
+      Effect.provideService(VcsProcess.Background, true),
+      Effect.map((deployments) =>
+        deployments.length === 0 ? pullRequest : { ...pullRequest, deployments },
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read the deployments of a merged pull request", {
+          repository,
+          number,
+          cause,
+        }).pipe(Effect.as(pullRequest)),
+      ),
+    );
   };
 
   const classify = Effect.fn("ThreadDeliveryStatusService.classify")(function* (input: {
@@ -229,7 +272,11 @@ const make = Effect.gen(function* () {
     const previousMatchedRuleIds = (projection.thread.deliveryStatus?.matches ?? [])
       .map((match) => match.id)
       .filter((id) => persistentRuleIds.has(id));
-    const linkedPullRequests = linkedPullRequestsForClassification(projection.thread);
+    const linkedPullRequests = yield* Effect.forEach(
+      visibleThreadPullRequests(threadPullRequestsOf(projection.thread)),
+      withDeployments(projection.thread.projectId),
+      { concurrency: "unbounded" },
+    );
 
     const result = yield* textGeneration
       .classifyThreadDeliveryStatus({

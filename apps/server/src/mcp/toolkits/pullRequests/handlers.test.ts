@@ -219,6 +219,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         start: () => Effect.die("unused"),
         drain: Effect.void,
         requestSync: (key) => Ref.update(syncRequests, (recorded) => [...recorded, key.number]),
+        syncUnmerged: () => Effect.void,
       }),
     ),
     Layer.succeed(

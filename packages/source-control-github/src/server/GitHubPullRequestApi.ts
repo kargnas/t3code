@@ -116,6 +116,7 @@ import {
   LenientPullRequestSearchWithStacks,
   pageRows,
   pullRequestLookup,
+  toPullRequestDeployments,
   toLabelCandidates,
   toRepositoryAuthors,
   toRepositoryReferences,
@@ -177,6 +178,7 @@ import {
   type ProviderChangeRequestActivity,
   type ProviderRemarkCursor,
   type ProviderChangeRequestSummary,
+  type ProviderDeployment,
   type ProviderCheckLog,
   type ProviderArtifacts,
   type ProviderArtifactsInput,
@@ -737,6 +739,12 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestWatchFingerprint | null, GitHubPullRequestApiError>;
+    readonly getPullRequestDeployments: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<ReadonlyArray<ProviderDeployment>, GitHubPullRequestApiError>;
     readonly pullRequestEvents: Effect.Success<typeof GitHubPullRequestEvents.make>;
 
     readonly revalidateChecks: Effect.Success<typeof makeChecksRevalidator>;
@@ -2751,6 +2759,26 @@ export const make = Effect.gen(function* () {
       );
     };
 
+  const deploymentsResolver = GraphQLResolver.aliased(client.PullRequestDeployments, {
+    batchKey: GitHubGraphQlClient.batchKey,
+  }).pipe(
+    RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
+    RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
+  );
+  const getPullRequestDeployments: GitHubPullRequestApi["Service"]["getPullRequestDeployments"] = (
+    input,
+  ) => {
+    const lookup = pullRequestLookup(input);
+    if (lookup === null) return Effect.succeed([]);
+    return GraphQLResolver.request(lookup, deploymentsResolver).pipe(
+      Effect.map((result) => {
+        const pullRequest = result.repository?.pullRequest;
+        return pullRequest == null ? [] : toPullRequestDeployments(pullRequest);
+      }),
+      (effect) => batchedRead({ ...input, operation: "getPullRequestDeployments" }, effect),
+    );
+  };
+
   const statsResolver = GraphQLResolver.aliased(client.PullRequestStats, {
     batchKey: GitHubGraphQlClient.batchKey,
   }).pipe(RequestResolver.batchN(STAT_ALIASES_PER_REQUEST));
@@ -3039,6 +3067,7 @@ export const make = Effect.gen(function* () {
 
     getPullRequestSummary,
     getPullRequestWatchFingerprint,
+    getPullRequestDeployments,
     pullRequestEvents: yield* GitHubPullRequestEvents.make,
 
     getPullRequestDetail,

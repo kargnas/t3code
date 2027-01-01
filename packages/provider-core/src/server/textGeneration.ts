@@ -143,6 +143,10 @@ export interface ThreadDeliveryStatusLinkedPullRequest {
   readonly closedAt?: string | null | undefined;
   readonly updatedAt?: string | null | undefined;
   readonly syncedAt?: string | undefined;
+  /** Environments that the merge commit was deployed to successfully, as the host records them. */
+  readonly deployments?:
+    | ReadonlyArray<{ readonly environment: string; readonly deployedAt: string }>
+    | undefined;
 }
 
 export interface ThreadDeliveryStatusClassificationInput {
