@@ -318,14 +318,10 @@ function formatUpdateEverythingToastDescription(text: string) {
   );
 }
 
-export function showUpdateEverythingResult(
-  result: UpdateEverythingResult,
-  m: M,
-  appVersion: string = APP_VERSION,
-): void {
+function updateEverythingToast(result: UpdateEverythingResult, m: M, appVersion: string) {
   const view = getUpdateEverythingToastView(result, appVersion, m);
-  if (!view) return;
-  toastManager.add(
+  return (
+    view &&
     stackedThreadToast({
       type: view.type,
       title: view.title,
@@ -335,14 +331,24 @@ export function showUpdateEverythingResult(
             data: { copyText: view.description },
           }
         : {}),
-    }),
+    })
   );
+}
+
+export function showUpdateEverythingResult(
+  result: UpdateEverythingResult,
+  m: M,
+  appVersion: string = APP_VERSION,
+): string | null {
+  const toast = updateEverythingToast(result, m, appVersion);
+  return toast && toastManager.add(toast);
 }
 
 function followHandedOffServers(
   servers: ReadonlyArray<HandedOffServer>,
   trackSwitch: boolean,
   m: M,
+  onSettled: (environmentId: EnvironmentId) => void,
 ): void {
   if (servers.length === 0) return;
   setUpdateEverythingRun(() => ({
@@ -392,6 +398,7 @@ function followHandedOffServers(
       appAtomRegistry.set(stateAtom, { status: "idle" });
       releaseState();
       settleUpdateRunMachine(server.environmentId, failure);
+      onSettled(server.environmentId);
       if (failure === null) updatedServers += 1;
       else failures.push(m(msg`${{ machine: server.label }}: ${{ failure }}`));
       remaining -= 1;
@@ -464,14 +471,22 @@ export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
   const saved = takeSavedUpdateEverythingResult();
   if (saved) {
     const handedOff = saved.handedOff ?? [];
-    void readRunningAppVersion(window.desktopBridge).then((appVersion) =>
-      showUpdateEverythingResult(
-        { ...saved, restarting: handedOff.map((server) => server.label) },
-        m,
-        appVersion,
-      ),
-    );
-    followHandedOffServers(handedOff, saved.trackSwitch === true, m);
+    const restarting = new Map(handedOff.map((server) => [server.environmentId, server.label]));
+    const result = () => ({ ...saved, restarting: [...restarting.values()] });
+    const shown = readRunningAppVersion(window.desktopBridge).then((appVersion) => ({
+      appVersion,
+      toastId: showUpdateEverythingResult(result(), m, appVersion),
+    }));
+    followHandedOffServers(handedOff, saved.trackSwitch === true, m, (environmentId) => {
+      restarting.delete(environmentId);
+      void shown.then(({ appVersion, toastId }) => {
+        if (toastId === null) return;
+        toastManager.update(toastId, {
+          description: undefined,
+          ...updateEverythingToast(result(), m, appVersion),
+        });
+      });
+    });
   }
 
   let notifiedNotAppliedVersion: string | null = null;
