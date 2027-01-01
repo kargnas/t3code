@@ -5,7 +5,6 @@ import {
   BOT_QUESTIONS_FILE,
   botAnswersAwaitRecord,
   botListRevision,
-  botQuestionAnswer,
   botQuestionAnswers,
   botQuestionAnswersSendingAtom,
   botQuestionDraftsAtom,
@@ -21,6 +20,7 @@ import {
   botTodoFileRevisionAtom,
   droppedBotAnswerKeys,
   findBotQuestionMessage,
+  isBotQuestionOpen,
   sendBotQuestionAnswers,
   withBotQuestionDraft,
   withoutBotAnswersSent,
@@ -62,14 +62,12 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type FocusEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
 
 import { jumpToBotMessage } from "../../botMessageJump";
-import { useStableCallback } from "../../hooks/useStableCallback";
 import { ignoreStrayPresses } from "../../lib/strayPresses";
 import { cn, newMessageId } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
@@ -231,7 +229,8 @@ export function useBotQuestionAnswers(input: {
   const sending = useAtomValue(botQuestionAnswersSendingAtom(environmentId));
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [failure, setFailure] = useState<string | null>(null);
-  const [openedAs, setOpenedAs] = useState<ReadonlyMap<string, OutcomeKind | null>>(new Map());
+  const [toggledAs, setToggledAs] = useState<ReadonlyMap<string, OutcomeKind | null>>(new Map());
+  const [still, setStill] = useState(prefersNoMotion);
   const { open, sent } = botQuestionRows(shown, sentDrafts);
 
   const unlock = (keys: ReadonlyArray<string>) =>
@@ -261,9 +260,12 @@ export function useBotQuestionAnswers(input: {
     sent,
     sending,
     failure,
-    openedAs,
-    setOpenedAs: (question: BotQuestion, kind: OutcomeKind | null) =>
-      setOpenedAs((current) => new Map(current).set(botQuestionKey(question), kind)),
+    toggledAs,
+    setToggledAs: (question: BotQuestion, kind: OutcomeKind | null) =>
+      setToggledAs((current) => new Map(current).set(botQuestionKey(question), kind)),
+    /** Whether the questions that fold or open do so at once. */
+    still,
+    setStill,
     /** For every question's controls: a send in flight anywhere holds them all. */
     disabled: !canOperate || botShell === null || sending,
     editDraft: (question: BotQuestion, change: BotQuestionDraft) =>
@@ -344,9 +346,16 @@ function QuestionCard({
   const botShell = useQuietThreadShell(botRef);
   const answers = useBotQuestionAnswers({ botRef, botShell, pending, shown: questions });
   const compact = surface === "floating";
+  const holdPlace = useContext(BotQuestionPlaceContext);
+  const rowsRef = useRef<HTMLUListElement>(null);
+  const send = () =>
+    settleRows([...(rowsRef.current?.children ?? [])], false, holdPlace, (still) => {
+      answers.setStill(still);
+      void answers.send();
+    });
   const content = (
     <>
-      <ul className="m-0 flex list-none flex-col divide-y divide-border/60 p-0">
+      <ul ref={rowsRef} className="m-0 flex list-none flex-col divide-y divide-border/60 p-0">
         {questions.map((question) => (
           <BotQuestionRow
             key={botQuestionKey(question)}
@@ -362,7 +371,7 @@ function QuestionCard({
           <span role="alert" className="min-w-0 flex-1 text-2xs text-destructive-foreground">
             {answers.failure}
           </span>
-          <SendAnswersButton answers={answers} size={compact ? "xs" : "sm"} />
+          <SendAnswersButton answers={answers} send={send} size={compact ? "xs" : "sm"} />
         </div>
       )}
     </>
@@ -423,10 +432,12 @@ export function BotQuestionsInTimeline({
 
 export function SendAnswersButton({
   answers,
+  send,
   size,
   className,
 }: {
   readonly answers: BotQuestionAnswers;
+  readonly send?: () => void;
   readonly size: "xs" | "sm";
   readonly className?: string;
 }) {
@@ -441,7 +452,7 @@ export function SendAnswersButton({
       className={className}
       disabled={answers.disabled || count === 0}
       onClick={({ nativeEvent }) => {
-        void answers.send();
+        void (send ?? answers.send)();
         if (nativeEvent.detail > 0) ignoreStrayPresses(nativeEvent);
       }}
     >
@@ -552,14 +563,10 @@ function OwnAnswerInput({
   question,
   answers,
   compact,
-  onEdit,
-  onEnter,
 }: {
   readonly question: BotQuestion;
   readonly answers: BotQuestionAnswers;
   readonly compact: boolean;
-  readonly onEdit: (change: BotQuestionDraft) => void;
-  readonly onEnter: () => void;
 }) {
   const gt = useGT();
   const key = botQuestionKey(question);
@@ -574,14 +581,7 @@ function OwnAnswerInput({
       disabled={answers.disabled}
       placeholder={gt`Your own answer`}
       aria-label={gt`Your own answer`}
-      onChange={(event) => onEdit({ custom: event.currentTarget.value })}
-      onKeyDown={(event) => {
-        const { isComposing, keyCode } = event.nativeEvent;
-        if (event.key !== "Enter" || isComposing || keyCode === 229) return;
-        // The key would go on to the button that has the focus once the question has folded.
-        event.preventDefault();
-        onEnter();
-      }}
+      onChange={(event) => answers.editDraft(question, { custom: event.currentTarget.value })}
     />
   );
 }
@@ -606,7 +606,7 @@ const OPEN_LOOK = { Icon: CircleHelpIcon, tone: "text-warning-foreground", struc
 
 const topOf = (element: Element) => element.getBoundingClientRect().top;
 
-function listAround(row: HTMLElement) {
+function listAround(row: Element) {
   let list = row.parentElement;
   while (list !== null && !/auto|scroll/.test(getComputedStyle(list).overflowY)) {
     list = list.parentElement;
@@ -615,6 +615,38 @@ function listAround(row: HTMLElement) {
 }
 
 const prefersNoMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * Folds or opens rows that follow each other. When they begin above the list, the one at its top
+ * edge stays there, or the fold would take all of them out of sight.
+ */
+function settleRows(
+  rows: ReadonlyArray<Element>,
+  opens: boolean,
+  holdPlace: ((opens: boolean) => number) | null,
+  act: (still: boolean) => void,
+) {
+  const list = rows[0] === undefined ? null : listAround(rows[0]);
+  if (list === null) {
+    flushSync(() => act(prefersNoMotion()));
+    return;
+  }
+  const covered =
+    holdPlace?.(opens) ?? (Number.parseFloat(getComputedStyle(list).scrollPaddingTop) || 0);
+  // When a fold shortens the list at its end, Chromium gives that scroll back as the list grows
+  // again, which would move the question that opens. A scroll makes it forget.
+  const scrolled = list.scrollTop;
+  list.scrollTop = scrolled - 1;
+  list.scrollTop = scrolled;
+  const edge = topOf(list);
+  const atEdge = rows.find((row) => row.getBoundingClientRect().bottom > edge) ?? rows.at(-1)!;
+  const { top, height } = atEdge.getBoundingClientRect();
+  const foldsAbove = !opens && topOf(rows[0]!) < edge;
+  flushSync(() => act(foldsAbove || prefersNoMotion()));
+  if (!foldsAbove) return;
+  const folded = atEdge.getBoundingClientRect().height < height;
+  list.scrollTop += topOf(atEdge) - (folded ? edge + covered : top);
+}
 
 /** Safari gives the click it passes on from a label no `detail`, and passes one on after a drag. */
 function pressLabel(event: ReactMouseEvent, onPress: (press: MouseEvent) => void) {
@@ -682,8 +714,8 @@ function FoldingText({
 }
 
 /**
- * One question. Once it has an outcome it folds to its number and first line with the outcome under
- * it, and opens again on a press.
+ * One question. Once it is sent, set aside or closed it folds to its number and first line with the
+ * outcome under it, and opens again on a press.
  */
 export function BotQuestionRow({
   botRef,
@@ -714,100 +746,42 @@ export function BotQuestionRow({
   const holdPlace = useContext(BotQuestionPlaceContext);
   const rowRef = useRef<HTMLLIElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const editedRef = useRef(false);
-  const [still, setStill] = useState(prefersNoMotion);
 
   const outcome = botQuestionOutcome(question, draft);
   const kind = outcome?.kind ?? null;
-  const open = kind === null || answers.openedAs.get(key) === kind;
+  const toggledAs = answers.toggledAs.get(key) ?? null;
+  const open = isBotQuestionOpen(outcome, toggledAs);
   // Its content stays in sight while the question folds. Undefined while it was never open here.
   const [lastOpenKind, setLastOpenKind] = useState(open ? kind : undefined);
   if (open && lastOpenKind !== kind) setLastOpenKind(kind);
   const editable = lastOpenKind === null || lastOpenKind === "picked";
-  const moves = !still && lastOpenKind !== undefined;
+  const answering = open && (kind === null || kind === "picked");
+  const moves = !answers.still && lastOpenKind !== undefined;
   const { Icon, tone, struck } = kind === null ? OPEN_LOOK : OUTCOME_LOOKS[kind];
   const { disabled } = answers;
   const line = compact ? "h-4" : "h-5";
   const size = compact ? "text-xs" : "text-sm";
 
-  const settle = (press: MouseEvent | null, openedAs: OutcomeKind | null, act?: () => void) => {
-    const row = rowRef.current;
-    const list = row === null ? null : listAround(row);
-    const scrolled = list?.scrollTop ?? 0;
-    const covered =
-      holdPlace?.(openedAs !== null) ??
-      (list === null ? 0 : Number.parseFloat(getComputedStyle(list).scrollPaddingTop) || 0);
-    const above = row === null || list === null ? 0 : topOf(list) - topOf(row);
-    const foldsAbove = openedAs === null && above > 0;
-    // Typing in one question can end with a press far below it, whose place matters then.
-    const inSight = row !== null && row.offsetHeight > above;
-    if (list !== null) {
-      // When a fold shortens the list at its end, Chromium gives that scroll back as the list grows
-      // again, which would move the question that opens. A scroll makes it forget.
-      list.scrollTop = scrolled - 1;
-      list.scrollTop = scrolled;
-    }
-    const hadFocus = row !== null && row.contains(row.ownerDocument.activeElement);
-    const pressed = press !== null && press.detail > 0;
-    editedRef.current = false;
-    flushSync(() => {
-      setStill(foldsAbove || prefersNoMotion());
-      answers.setOpenedAs(question, openedAs);
+  const settle = (press: MouseEvent, opens: boolean, act?: () => void) => {
+    const row = rowRef.current!;
+    const hadFocus = row.contains(row.ownerDocument.activeElement);
+    const pressed = press.detail > 0;
+    settleRows([row], opens, holdPlace, (still) => {
+      answers.setStill(still);
+      answers.setToggledAs(question, act === undefined && toggledAs !== kind ? kind : null);
       act?.();
     });
-    if (list !== null && foldsAbove && inSight) list.scrollTop = scrolled - above - covered;
     if (hadFocus) toggleRef.current?.focus({ preventScroll: true, focusVisible: !pressed });
     if (pressed) ignoreStrayPresses(press);
   };
-  const toggle = (press: MouseEvent) => settle(press, open ? null : kind);
-  const edit = useStableCallback((change: BotQuestionDraft) => {
-    editedRef.current = true;
-    answers.editDraft(question, change);
-  });
-  const decide = useStableCallback((press: MouseEvent | null, pick?: BotQuestionDraft) => {
-    if (botQuestionAnswer(question, { ...draft, ...pick }) === null) return false;
-    settle(press, null, () => answers.editDraft(question, { ...pick, decided: true }));
-    return true;
-  });
-  const decideOnLeave = (event: FocusEvent<HTMLLIElement>) => {
-    const row = event.currentTarget;
-    const page = row.ownerDocument;
-    if (!editedRef.current || row.contains(event.relatedTarget) || !page.hasFocus()) return;
-    const leave = (press: MouseEvent | null) =>
-      void setTimeout(() => {
-        if (!editedRef.current || row.contains(page.activeElement)) return;
-        if (decide(null) && press !== null) ignoreStrayPresses(press);
-      });
-    // A thread pop-out's page is in quirks mode, where a bare `:active` matches links only.
-    if (!page.documentElement.matches("html:active")) {
-      leave(null);
-      return;
-    }
-    // Folding under a press that is still down would move its target away.
-    const landing = new AbortController();
-    for (const type of ["pointerup", "mouseup", "pointercancel"] as const) {
-      page.addEventListener(
-        type,
-        (press) => {
-          landing.abort();
-          leave(press);
-        },
-        { capture: true, signal: landing.signal },
-      );
-    }
-  };
+  const toggle = (press: MouseEvent) => settle(press, !open);
+  const pick = (choice: string) => answers.editDraft(question, { choice, custom: "" });
 
   const picked = draft?.custom?.trim() ? null : (draft?.choice ?? null);
   const ignoreFailure = draft?.ignoreFailure;
   const ignorable = open && question.status === "pending" && draft?.sent === undefined;
   return (
-    <li
-      ref={rowRef}
-      // A press beside its controls keeps the focus in the question.
-      tabIndex={-1}
-      className="flex list-none items-start gap-2 px-2 py-1.5 whitespace-pre-line outline-none"
-      onBlur={decideOnLeave}
-    >
+    <li ref={rowRef} className="flex list-none items-start gap-2 px-2 py-1.5 whitespace-pre-line">
       <span className={cn("flex shrink-0 items-center", line)}>
         <Icon aria-hidden className={cn("size-3.5", tone)} />
       </span>
@@ -827,7 +801,7 @@ export function BotQuestionRow({
             className="min-w-0 flex-1"
             textClassName={cn(
               size,
-              kind === null ? "text-foreground" : "text-muted-foreground",
+              answering ? "text-foreground" : "text-muted-foreground",
               struck && "line-through",
             )}
           >
@@ -851,49 +825,42 @@ export function BotQuestionRow({
                     aria-label={gt({ context: "ignore a bot question" })`Ignore`}
                     aria-describedby={textId}
                     disabled={disabled}
-                    onClick={() => {
-                      // Its dialog borrows the focus, which does not leave the question then.
-                      const edited = editedRef.current;
-                      editedRef.current = false;
-                      void answers.ignore(question).then(() => {
-                        editedRef.current = edited;
-                      });
-                    }}
+                    onClick={() => void answers.ignore(question)}
                   />
                 }
               >
                 <XIcon />
               </SharedTooltipTrigger>
             ) : null}
-            {kind === null ? null : (
-              <CollapsibleTrigger
-                ref={toggleRef}
-                id={toggleId}
-                aria-labelledby={textId}
-                aria-describedby={outcomeId}
-                onKeyDown={(event) => {
-                  // An Enter still held from the answer that folded the question.
-                  if (event.key === "Enter" && event.repeat) event.preventDefault();
-                }}
-                render={<Button size="icon-xs" variant="ghost" />}
-              >
-                <ChevronDownIcon
-                  aria-hidden
-                  className={cn(
-                    "transition-transform motion-reduce:transition-none",
-                    !open && "-rotate-90",
-                  )}
-                />
-              </CollapsibleTrigger>
-            )}
+            <CollapsibleTrigger
+              ref={toggleRef}
+              id={toggleId}
+              aria-labelledby={textId}
+              aria-describedby={outcomeId}
+              // Keeps its room, or the first answer would move the options under the pointer.
+              className={cn(kind === null && "invisible")}
+              onKeyDown={(event) => {
+                // An Enter still held from the button that folded the question.
+                if (event.key === "Enter" && event.repeat) event.preventDefault();
+              }}
+              render={<Button size="icon-xs" variant="ghost" />}
+            >
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "transition-transform motion-reduce:transition-none",
+                  !open && "-rotate-90",
+                )}
+              />
+            </CollapsibleTrigger>
           </span>
         </span>
-        {outcome === null ? null : (
+        {outcome === null || answering ? null : (
           <FoldingText
             id={outcomeId}
             toggleId={toggleId}
             onPress={toggle}
-            folded={!open || kind === "picked"}
+            folded={!open}
             moves={moves}
             line="h-4"
             className={cn("mt-1", moves && "starting:h-0")}
@@ -902,7 +869,7 @@ export function BotQuestionRow({
             <LinkedText text={botQuestionOutcomeText(outcome, m)} botRef={botRef} />
           </FoldingText>
         )}
-        <CollapsiblePanel animate={!still} inert={!open}>
+        <CollapsiblePanel animate={!answers.still} inert={!open}>
           <div className="flex flex-col gap-1 pt-1">
             {question.reason === null ? null : (
               <span className="text-2xs text-muted-foreground wrap-anywhere">
@@ -915,7 +882,7 @@ export function BotQuestionRow({
                   aria-labelledby={textId}
                   disabled={disabled}
                   value={picked}
-                  onValueChange={(value) => edit({ choice: String(value), custom: "" })}
+                  onValueChange={(value) => pick(String(value))}
                   onKeyDownCapture={ignoreKeysOffRadios}
                   onKeyDown={ignoreKeysOffRadios}
                 >
@@ -925,15 +892,8 @@ export function BotQuestionRow({
                       key={option}
                       id={`${textId}-${index}`}
                       className={cn("flex cursor-pointer items-start gap-2 text-foreground", size)}
-                      // An arrow key also picks, but only Space, which presses the radio, gets here.
-                      onClick={(event) =>
-                        pressLabel(event, (press) => {
-                          if (!disabled) decide(press, { choice: option, custom: "" });
-                        })
-                      }
                       onKeyDown={(event) => {
-                        if (event.key !== "Enter" || !isOnRadio(event.target)) return;
-                        decide(null, { choice: option, custom: "" });
+                        if (event.key === "Enter" && isOnRadio(event.target)) pick(option);
                       }}
                     >
                       <span className={cn("flex shrink-0 items-center", line)}>
@@ -955,13 +915,7 @@ export function BotQuestionRow({
                     </label>
                   ))}
                 </RadioGroup>
-                <OwnAnswerInput
-                  question={question}
-                  answers={answers}
-                  compact={compact}
-                  onEdit={edit}
-                  onEnter={() => decide(null)}
-                />
+                <OwnAnswerInput question={question} answers={answers} compact={compact} />
               </>
             ) : question.options.length === 0 ? null : (
               <ul className={cn("m-0 list-disc space-y-1 ps-4 text-muted-foreground", size)}>
@@ -984,7 +938,7 @@ export function BotQuestionRow({
                     questionTextId={textId}
                     disabled={disabled}
                     onClick={({ nativeEvent }) =>
-                      settle(nativeEvent, null, () =>
+                      settle(nativeEvent, false, () =>
                         answers.editDraft(question, { skipped: true }),
                       )
                     }
@@ -995,7 +949,7 @@ export function BotQuestionRow({
                     questionTextId={textId}
                     disabled={disabled}
                     onClick={({ nativeEvent }) =>
-                      settle(nativeEvent, null, () => void answers.decline(question))
+                      settle(nativeEvent, false, () => void answers.decline(question))
                     }
                   />
                 </>
@@ -1005,9 +959,7 @@ export function BotQuestionRow({
                   variant="ghost"
                   disabled={disabled}
                   onClick={({ nativeEvent }) =>
-                    settle(nativeEvent, "picked", () =>
-                      answers.editDraft(question, { skipped: false }),
-                    )
+                    settle(nativeEvent, true, () => answers.editDraft(question, { skipped: false }))
                   }
                 >
                   {gt`Put back`}
@@ -1018,7 +970,7 @@ export function BotQuestionRow({
                   variant="ghost"
                   disabled={disabled}
                   onClick={({ nativeEvent }) =>
-                    settle(nativeEvent, "picked", () => answers.unlock([key]))
+                    settle(nativeEvent, true, () => answers.unlock([key]))
                   }
                 >
                   {gt`Answer again`}

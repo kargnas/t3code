@@ -1023,9 +1023,10 @@ it("opens the links of a question without answering it", async () => {
   await expectNothingPicked();
 
   await userEvent.click(screen.getByText(/사용$/));
+  const question = screen.getByRole("button", { name: /^#1/ });
+  await userEvent.click(question);
   const answer = screen.getByText("Answer: 초안 사용");
   await expect.element(answer).toBeVisible();
-  const question = screen.getByRole("button", { name: /^#1/ });
   await userEvent.click(answer.getByRole("link", { name: "초안" }));
   expect(opened.slice(2)).toEqual(["https://example.com/draft"]);
   await expect.element(question).toHaveAttribute("aria-expanded", "false");
@@ -1275,14 +1276,15 @@ it("keeps an answered question open until it is sent, and hands no stray press t
   await userEvent.click(screen.getByRole("button", { name: "Put back" }));
   await expect.element(ownAnswer(2)).toHaveValue("at noon");
 
-  fixture.startTurnSpy.mockReturnValueOnce(Effect.fail(new Error("offline")) as never);
+  fixture.startTurnSpy.mockReturnValueOnce(Effect.fail("offline") as never);
   const send = screen.getByRole("button", { name: "Send 2 answers" });
   await userEvent.click(send);
   await expect.element(screen.getByText("offline")).toBeVisible();
   await expect.element(option("first of 1")).toBeChecked();
   await expect.element(ownAnswer(2)).toHaveValue("at noon");
 
-  await userEvent.click(send);
+  send.element().focus();
+  await userEvent.keyboard("{Enter}");
   await expectFolded(1, "Sent “first of 1”, waiting for the bot to record it");
   await expectFolded(2, "Sent “at noon”, waiting for the bot to record it");
   await expect.element(option("first of 3")).toBeVisible();
