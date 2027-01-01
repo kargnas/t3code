@@ -38,17 +38,17 @@ export function ThreadSummaryNote({ threadRef }: { readonly threadRef: ScopedThr
     <div className="chat-content-lane py-3">
       <section
         aria-labelledby={headingId}
-        className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-2.5 text-sm leading-relaxed wrap-anywhere"
+        className="flex flex-col gap-1.5 rounded-lg border border-border bg-foreground/8 px-3 py-2.5 text-sm leading-relaxed wrap-anywhere"
       >
         <h3
           id={headingId}
-          className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+          className="flex items-center gap-1.5 text-xs font-medium text-foreground/75"
         >
           <TextIcon aria-hidden className="size-3.5 shrink-0" />
           <T context="heading of a short summary of the whole thread">Summary</T>
         </h3>
         {state.type === "writing" ? (
-          <p className="flex items-center gap-2 text-muted-foreground">
+          <p className="flex items-center gap-2 text-foreground/75">
             <Spinner aria-hidden size="sm" className="shrink-0" />
             <T context="the thread summary is being written">Writing summary…</T>
           </p>
@@ -56,7 +56,7 @@ export function ThreadSummaryNote({ threadRef }: { readonly threadRef: ScopedThr
           <>
             <p dir={textDirection(state.summary.text)}>{state.summary.text}</p>
             {state.summary.userAction === null ? (
-              <p className="flex items-center gap-2 text-muted-foreground">
+              <p className="flex items-center gap-2 text-foreground/75">
                 <CheckIcon aria-hidden className="size-3.5 shrink-0" />
                 <T context="thread summary: no step of the work waits on the user">
                   Nothing left for you
