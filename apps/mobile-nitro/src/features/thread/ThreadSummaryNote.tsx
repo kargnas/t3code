@@ -5,7 +5,7 @@ import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -39,8 +39,9 @@ const INDICATOR_LAYOUT = { width: 16, height: 16 } as const;
 function useThreadSummaryInSight(threadRef: ScopedThreadRef) {
   const focused = useIsFocused();
   const foreground = useAppForeground();
+  const language = useLocale();
   const inSight = focused && foreground;
-  const answer = useAtomValue(threadSummaryAtom(inSight ? threadRef : null));
+  const answer = useAtomValue(threadSummaryAtom(inSight ? threadRef : null, language));
   const [state, setState] = useState(answer);
   if (answer !== null && state !== answer) setState(answer);
   return state;

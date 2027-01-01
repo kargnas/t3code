@@ -4,7 +4,7 @@ import type { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { BranchNamingOptions } from "@t3tools/contracts/settings";
-import type { ThreadSummary } from "@t3tools/contracts/threadSummary";
+import type { ThreadSummary, ThreadSummaryLanguage } from "@t3tools/contracts/threadSummary";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 
@@ -179,6 +179,8 @@ export interface ThreadSummaryGenerationInput {
   latestTurn: string;
   /** Oldest first and as long as the thread is; the prompt bounds what it sends. */
   messages: ReadonlyArray<ThreadSummaryMessage>;
+  /** Null writes in the language of the user's messages. */
+  language: ThreadSummaryLanguage | null;
   linkedPullRequests: ReadonlyArray<ThreadDeliveryStatusLinkedPullRequest>;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;

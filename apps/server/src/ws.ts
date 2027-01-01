@@ -4109,6 +4109,7 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.subscribeThreadSummary]: (input) =>
             threadSummary.subscribe({
               threadId: input.threadId,
+              language: input.language ?? null,
               mayGenerate: currentSession.scopes.includes(AuthOrchestrationOperateScope),
             }),
           [WS_METHODS.workflowsSubscribe]: (input) =>

@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/environment";
 import type {
   SubscribeThreadSummaryInput,
+  ThreadSummaryLanguage,
   ThreadSummaryState,
 } from "@t3tools/contracts/threadSummary";
 import { threadSummaryRevision } from "@t3tools/shared/threadSummary";
@@ -20,9 +21,10 @@ const NOT_ASKED: Atom.Atom<ThreadSummaryState | null> = Atom.make(null).pipe(
 );
 
 /**
- * The summary of the thread as it stands now. Reading the atom is what asks the server for it, and
- * the answer can cost a model call, so pass null while the thread is out of sight. The value is null
- * only then: keep drawing the last one, as the thread can still show for a moment.
+ * The summary of the thread as it stands now, in the app's language. Reading the atom is what asks
+ * the server for it, and the answer can cost a model call, so pass null while the thread is out of
+ * sight. The value is null only then: keep drawing the last one, as the thread can still show for a
+ * moment.
  */
 export function createThreadSummaryAtoms(options: {
   readonly summaryAtom: (target: {
@@ -50,15 +52,18 @@ export function createThreadSummaryAtoms(options: {
         : null;
     }).pipe(Atom.withLabel(`thread-summary:revision:${key}`));
   });
-  const family = Atom.family((key: string) => {
+  const family = Atom.family((languageAndThread: string) => {
+    const [language, key]: [ThreadSummaryLanguage, string] = JSON.parse(languageAndThread);
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get): ThreadSummaryState => {
       const revision = get(revisionFamily(key));
       if (revision === null) return NO_SUMMARY;
-      const result = get(options.summaryAtom({ environmentId, input: { threadId, revision } }));
+      const input = { threadId, revision, language };
+      const result = get(options.summaryAtom({ environmentId, input }));
       // Not the last answer: the thread may have moved on while it was out of sight.
       return AsyncResult.getOrElse(result, () => NO_SUMMARY);
-    }).pipe(Atom.withLabel(`thread-summary:${key}`));
+    }).pipe(Atom.withLabel(`thread-summary:${language}:${key}`));
   });
-  return (ref: ScopedThreadRef | null) => (ref === null ? NOT_ASKED : family(threadKey(ref)));
+  return (ref: ScopedThreadRef | null, language: ThreadSummaryLanguage) =>
+    ref === null ? NOT_ASKED : family(JSON.stringify([language, threadKey(ref)]));
 }

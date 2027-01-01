@@ -1,4 +1,4 @@
-import type { ThreadSummary } from "@t3tools/contracts/threadSummary";
+import type { ThreadSummary, ThreadSummaryLanguage } from "@t3tools/contracts/threadSummary";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Schema from "effect/Schema";
 
@@ -85,13 +85,23 @@ function conversationSection(messages: ReadonlyArray<ThreadSummaryMessage>): str
   ].join("\n\n");
 }
 
+const nameOf = (language: ThreadSummaryLanguage, inLanguage: string) =>
+  new Intl.DisplayNames(inLanguage, { type: "language" }).of(language);
+
+/** Ends the prompt: ahead of a long thread, the model forgets it and answers in the thread's language. */
+function readerSection(language: ThreadSummaryLanguage): string {
+  return `End of the thread. The reader only reads ${nameOf(language, "en")} (${nameOf(language, language)}): write text and userAction in it, and translate what the thread says in another language.`;
+}
+
 export function buildThreadSummaryPrompt(input: ThreadSummaryGenerationInput) {
   const prompt = [
     "Write the note shown under the last message of a coding thread. Someone who comes back to the thread after days must learn from it what the thread is about, how far the work got, and whether something waits on them, without reading the thread again.",
     "Return only a JSON object with the keys text and userAction.",
     "- text: one or two short sentences, at most 200 characters in all. Say what the thread is about, then where the work stands now. Open with the subject itself, never with words such as 'this thread'.",
     "- userAction: the one thing the work now waits on the user for, such as an answer, a decision, a review, a merge, or an install, as a short instruction to them of at most 100 characters. Use an empty string when nothing waits on them. Offers of extra work and steps the agent will take itself are not user actions.",
-    "- Write in the language the user's own messages are in.",
+    input.language === null
+      ? "- Write in the language the user's own messages are in."
+      : "- Keep code names, commands, paths, and error messages exactly as the thread has them.",
     "- Cover the whole thread, not only its last message. Where messages disagree, the later one and the live pull request states are right.",
     "- State only what the thread says. Do not call work done that was only planned, tried, or stopped halfway.",
     "- Use plain text without Markdown, headings, or labels. Name concrete things, such as a pull request number or a version, when they matter.",
@@ -103,6 +113,7 @@ export function buildThreadSummaryPrompt(input: ThreadSummaryGenerationInput) {
     "",
     "Thread, oldest message first:",
     conversationSection(input.messages),
+    ...(input.language === null ? [] : ["", readerSection(input.language)]),
   ].join("\n");
   return {
     prompt,

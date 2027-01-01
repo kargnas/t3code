@@ -31,11 +31,35 @@ it("drops the summary of a thread that moved on while it was out of sight", () =
     threadShellAtom: () => shellAtom,
   });
   const registry = AtomRegistry.make();
-  expect(registry.get(summaryAtom(ref))).toEqual(summary);
-  expect(registry.get(summaryAtom(null))).toBeNull();
+  expect(registry.get(summaryAtom(ref, "en"))).toEqual(summary);
+  expect(registry.get(summaryAtom(null, "en"))).toBeNull();
 
   registry.set(shellAtom, afterRun("run:2"));
-  expect(registry.get(summaryAtom(ref))).toEqual({ type: "none" });
+  expect(registry.get(summaryAtom(ref, "en"))).toEqual({ type: "none" });
+});
+
+it("shows a thread's summary in the language of the app", () => {
+  const ref = { environmentId: EnvironmentId.make("env-summary"), threadId: v2ThreadId };
+  const shellAtom = Atom.make({
+    source: { ...v2ThreadShell, latestRunId: RunId.make("run:1"), visibleItemCount: 2 },
+  });
+  const configAtom = Atom.make({ environment: { capabilities: { threadSummary: true } } });
+  const written = (text: string): ThreadSummaryState => ({
+    type: "ready",
+    summary: { text, userAction: null },
+  });
+  const summaryAtom = createThreadSummaryAtoms({
+    summaryAtom: Atom.family(({ input }) =>
+      Atom.make<AsyncResult.AsyncResult<ThreadSummaryState>>(
+        AsyncResult.success(written(`in ${input.language}`)),
+      ),
+    ),
+    serverConfigAtom: () => configAtom,
+    threadShellAtom: () => shellAtom,
+  });
+  const registry = AtomRegistry.make();
+  expect(registry.get(summaryAtom(ref, "ko"))).toEqual(written("in ko"));
+  expect(registry.get(summaryAtom(ref, "pt-BR"))).toEqual(written("in pt-BR"));
 });
 
 it("asks again only for what changes a thread's summary, and never for threads without one", () => {

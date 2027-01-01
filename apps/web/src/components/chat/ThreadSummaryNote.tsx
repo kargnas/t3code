@@ -3,7 +3,7 @@ import { createThreadSummaryAtoms } from "@t3tools/client-runtime/state/thread-s
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { textDirection } from "@t3tools/shared/textDirection";
 
-import { T } from "gt-react";
+import { T, useLocale } from "gt-react";
 import { CheckIcon, TextIcon, UserRoundIcon } from "lucide-react";
 import { use, useId, useState, useSyncExternalStore } from "react";
 
@@ -23,6 +23,7 @@ const threadSummaryAtom = createThreadSummaryAtoms({
 
 export function ThreadSummaryNote({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const headingId = useId();
+  const language = useLocale();
   const hidden = use(HiddenThreadContext);
   const view = useOwnerWindow();
   const inView = useSyncExternalStore(
@@ -30,7 +31,7 @@ export function ThreadSummaryNote({ threadRef }: { readonly threadRef: ScopedThr
     () => isPageInView(view),
   );
   const inSight = inView && !hidden;
-  const answer = useAtomValue(threadSummaryAtom(inSight ? threadRef : null));
+  const answer = useAtomValue(threadSummaryAtom(inSight ? threadRef : null, language));
   const [state, setState] = useState(answer);
   if (answer !== null && state !== answer) setState(answer);
   if (state === null || state.type === "none") return null;

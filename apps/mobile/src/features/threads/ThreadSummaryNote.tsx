@@ -3,7 +3,7 @@ import { createThreadSummaryAtoms } from "@t3tools/client-runtime/state/thread-s
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useIsFocused } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -24,8 +24,9 @@ const threadSummaryAtom = createThreadSummaryAtoms({
 function useThreadSummaryInSight(threadRef: ScopedThreadRef) {
   const screenIsFocused = useIsFocused();
   const appIsActive = useAppActive();
+  const language = useLocale();
   const inSight = screenIsFocused && appIsActive;
-  const answer = useAtomValue(threadSummaryAtom(inSight ? threadRef : null));
+  const answer = useAtomValue(threadSummaryAtom(inSight ? threadRef : null, language));
   const [state, setState] = useState(answer);
   if (answer !== null && state !== answer) setState(answer);
   return state;

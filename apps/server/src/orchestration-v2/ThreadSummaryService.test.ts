@@ -94,6 +94,11 @@ const layerRuntime = Layer.mergeAll(
   ServerSettings.layerTest(),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
+interface Visit {
+  readonly mayGenerate?: boolean;
+  readonly language?: string;
+}
+
 type Reply = (prompt: string) => Effect.Effect<string, TextGenerationError>;
 
 /** A server process: a second one shares the first one's files but none of its memory. */
@@ -131,10 +136,12 @@ const startServer = Effect.fn(function* (reply: Reply) {
       ),
     ),
   );
-  const open = (options?: { readonly mayGenerate: boolean }) =>
+  const open = (visit: Visit = {}) =>
     ThreadSummaryService.ThreadSummaryService.pipe(
       Effect.flatMap((summaries) =>
-        Stream.runCollect(summaries.subscribe({ threadId, mayGenerate: true, ...options })),
+        Stream.runCollect(
+          summaries.subscribe({ threadId, mayGenerate: true, language: null, ...visit }),
+        ),
       ),
       Effect.map((states): ReadonlyArray<ThreadSummaryState> => Array.from(states)),
       Effect.provideContext(context),
@@ -152,17 +159,16 @@ const startServer = Effect.fn(function* (reply: Reply) {
       yield* TestClock.adjust("1 second");
       yield* Fiber.interrupt(client);
     }),
-    /** What each of `clients` sees when they open the thread together and stay. */
-    stay: Effect.fn(function* (clients: number) {
+    /** What each of the clients sees when they open the thread together and stay. */
+    stay: Effect.fn(function* (...visits: ReadonlyArray<Visit>) {
       yield* Queue.clear(looked);
-      const fibers = yield* Effect.replicateEffect(open(), clients);
-      yield* Queue.takeN(looked, clients);
+      const fibers = yield* Effect.forEach(visits, open);
+      yield* Queue.takeN(looked, visits.length);
       yield* TestClock.adjust("2 seconds");
       return yield* Effect.forEach(fibers, (fiber) => Fiber.join(fiber));
     }),
     /** For a thread whose answer needs no wait. */
-    read: (options?: { readonly mayGenerate: boolean }) =>
-      Effect.flatMap(open(options), (fiber) => Fiber.join(fiber)),
+    read: (visit?: Visit) => Effect.flatMap(open(visit), (fiber) => Fiber.join(fiber)),
   };
 });
 
@@ -344,7 +350,7 @@ describe("ThreadSummaryService", () => {
       assert.strictEqual(calls, 0);
 
       const written: ReadonlyArray<ThreadSummaryState> = [{ type: "writing" }, ready("Summary 1")];
-      assert.deepStrictEqual(yield* server.stay(2), [written, written]);
+      assert.deepStrictEqual(yield* server.stay({}, {}), [written, written]);
       assert.strictEqual(calls, 1);
       assert.include(generate.mock.calls[0]?.[0], "User: Fix the login\n\nAgent: Fixed it.");
 
@@ -358,8 +364,37 @@ describe("ThreadSummaryService", () => {
       assert.strictEqual(calls, 1);
 
       yield* recordTurn(2, { user: "Now the logout", replies: ["On it.", "Done."] });
-      assert.deepStrictEqual((yield* server.stay(1))[0]?.at(-1), ready("Summary 2"));
+      assert.deepStrictEqual((yield* server.stay({}))[0]?.at(-1), ready("Summary 2"));
       assert.strictEqual(calls, 2);
+    }).pipe(Effect.provide(layerRuntime)),
+  );
+
+  it.effect("writes each language a thread is opened in once", () =>
+    Effect.gen(function* () {
+      const generate = vi.fn<Reply>((prompt) =>
+        Effect.succeed(prompt.includes("Korean") ? "로그인을 고쳤습니다." : "Login fixed."),
+      );
+      const korean = ready("로그인을 고쳤습니다.");
+      const english = ready("Login fixed.");
+      const server = yield* startServer(generate);
+      yield* createThread;
+      yield* recordTurn(1, { user: "Fix the login", replies: ["Fixed it."] });
+
+      assert.deepStrictEqual(yield* server.stay({ language: "ko" }, { language: "en" }), [
+        [{ type: "writing" }, korean],
+        [{ type: "writing" }, english],
+      ]);
+      const restarted = yield* startServer(generate);
+      assert.deepStrictEqual(yield* restarted.read({ language: "ko" }), [korean]);
+      assert.deepStrictEqual(yield* restarted.read({ language: "en" }), [english]);
+      const readOnly = yield* restarted.read({ language: "fr", mayGenerate: false });
+      assert.strictEqual(readOnly[0]?.type, "ready");
+      assert.strictEqual(generate.mock.calls.length, 2);
+
+      yield* recordTurn(2, { user: "And now?", replies: ["Works."] });
+      assert.deepStrictEqual(yield* server.read({ language: "en", mayGenerate: false }), [
+        { type: "none" },
+      ]);
     }).pipe(Effect.provide(layerRuntime)),
   );
 
@@ -372,7 +407,7 @@ describe("ThreadSummaryService", () => {
       );
       yield* createThread;
       yield* recordTurn(1, { user: "Fix the login", replies: ["Fixed it."] });
-      const client = yield* Effect.forkScoped(server.stay(1));
+      const client = yield* Effect.forkScoped(server.stay({}));
       yield* Deferred.await(asked);
       yield* server.forget;
       yield* Deferred.succeed(answer, "Too late");
@@ -390,12 +425,12 @@ describe("ThreadSummaryService", () => {
       yield* createThread;
       yield* recordTurn(1, { user: "Fix the login", replies: ["Fixed it."] });
       const failed: ReadonlyArray<ThreadSummaryState> = [{ type: "writing" }, { type: "none" }];
-      assert.deepStrictEqual(yield* server.stay(1), [failed]);
-      assert.deepStrictEqual(yield* server.stay(1), [failed]);
+      assert.deepStrictEqual(yield* server.stay({}), [failed]);
+      assert.deepStrictEqual(yield* server.stay({}), [failed]);
       assert.strictEqual(generate.mock.calls.length, 1);
 
       yield* recordTurn(2, { user: "And now?", replies: ["Works."] });
-      yield* server.stay(1);
+      yield* server.stay({});
       assert.strictEqual(generate.mock.calls.length, 2);
     }).pipe(Effect.provide(layerRuntime)),
   );
